@@ -1,0 +1,161 @@
+import { Blocks, Bot, Cookie, Globe, Network, Users } from "lucide-react";
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { CommandPalette } from "@/components/CommandPalette";
+import { BugReportDialog, ErrorBoundary, Onboarding, OpenLinkDialog, TipBanner, Toasts, WhatsNew } from "@/components/Overlays";
+import { Sidebar } from "@/components/Sidebar";
+import { Button, EmptyState } from "@/components/ui";
+import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
+import { checkForUpdates, runAction } from "@/lib/actions";
+import { api, events, on, type Settings } from "@/lib/ipc";
+import { comboFromEvent, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
+import { type PageId, useApp } from "@/lib/store";
+import { LogsPage } from "@/pages/LogsPage";
+import { PlaceholderPage } from "@/pages/PlaceholderPage";
+import { SettingsPage } from "@/pages/SettingsPage";
+import { recordingShortcut, ShortcutsPage } from "@/pages/ShortcutsPage";
+
+function useTheme() {
+  const theme = useApp((s) => s.settings?.theme ?? "system");
+  const accent = useApp((s) => s.settings?.accentColor ?? "#6d5efc");
+  const scale = useApp((s) => s.settings?.uiScale ?? 1);
+  const setDark = useApp((s) => s.setDark);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && media.matches);
+      document.documentElement.classList.toggle("dark", dark);
+      setDark(dark);
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme, setDark]);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--accent", accent);
+  }, [accent]);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--ui-scale", String(scale));
+  }, [scale]);
+}
+
+function useGlobalShortcuts() {
+  const shortcuts = useApp((s) => s.settings?.shortcuts);
+  useEffect(() => {
+    if (!shortcuts) return;
+    const byCombo = new Map<string, ShortcutAction>();
+    for (const [id, combo] of Object.entries(resolveShortcuts(shortcuts))) {
+      if (combo) byCombo.set(combo, id as ShortcutAction);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (recordingShortcut || e.repeat) return;
+      const combo = comboFromEvent(e);
+      if (!combo) return;
+      const action = byCombo.get(combo);
+      if (!action) return;
+      // Plain typing keys stay with text fields; modifier combos work everywhere.
+      e.preventDefault();
+      runAction(action);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcuts]);
+}
+
+function useBackendEvents() {
+  useEffect(() => {
+    const app = useApp.getState();
+    const subs = [
+      on<Settings>(events.settingsChanged, (s) => useApp.getState().setSettingsLocal(s)),
+      on<string[]>(events.link, (links) => {
+        useApp.getState().addLinks(links);
+        useApp.getState().sound("notify");
+      }),
+      on<string>(events.tray, (action) => {
+        if (action === "settings") app.navigate("settings");
+        else if (action === "new-profile") runAction("newProfile");
+        else if (action.startsWith("profile:")) app.navigate("profiles");
+      }),
+    ];
+    return () => subs.forEach((p) => void p.then((f) => f()));
+  }, []);
+}
+
+/** Things to do once after the window has settings. */
+function useStartup() {
+  useEffect(() => {
+    const { settings, info, addLinks, setWhatsNewOpen, updateSettings } = useApp.getState();
+    if (!settings || !info) return;
+    void api.takePendingLinks().then((links) => links.length && addLinks(links));
+    if (settings.onboardingDone && settings.lastSeenVersion && settings.lastSeenVersion !== info.version) {
+      setWhatsNewOpen(true);
+    }
+    if (settings.lastSeenVersion !== info.version) void updateSettings({ lastSeenVersion: info.version });
+    if (settings.checkUpdatesOnStart) {
+      const timer = window.setTimeout(() => void checkForUpdates(false), 4000);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
+}
+
+const PAGE_ICONS = { profiles: Users, proxies: Network, extensions: Blocks, cookies: Cookie, automation: Bot, browsers: Globe } as const;
+
+function Page({ page }: { page: PageId }) {
+  switch (page) {
+    case "settings":
+      return <SettingsPage />;
+    case "logs":
+      return <LogsPage />;
+    case "shortcuts":
+      return <ShortcutsPage />;
+    default:
+      return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
+  }
+}
+
+export default function App() {
+  const { t } = useTranslation();
+  const page = useApp((s) => s.page);
+  useTheme();
+  useGlobalShortcuts();
+  useBackendEvents();
+  useStartup();
+
+  return (
+    <div className="flex h-full flex-col">
+      <TitleBar />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar />
+        <main className="flex min-w-0 flex-1 flex-col">
+          <TipBanner />
+          <div className="min-h-0 flex-1">
+            <ErrorBoundary
+              key={page}
+              fallback={(reset) => (
+                <EmptyState
+                  icon={<span className="text-2xl">!</span>}
+                  title={t("errors.boundaryTitle")}
+                  body={t("errors.boundaryBody")}
+                  action={
+                    <Button variant="primary" onClick={reset}>
+                      {t("errors.reload")}
+                    </Button>
+                  }
+                />
+              )}
+            >
+              <Page page={page} />
+            </ErrorBoundary>
+          </div>
+        </main>
+      </div>
+      <CommandPalette />
+      <Onboarding />
+      <WhatsNew />
+      <BugReportDialog />
+      <OpenLinkDialog />
+      <Toasts />
+      <ResizeHandles />
+    </div>
+  );
+}

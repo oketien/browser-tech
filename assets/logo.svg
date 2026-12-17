@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c6cff"/>
+      <stop offset="1" stop-color="#3b2fc9"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+  <!-- a mask: two eye openings, the anti-detect "disguise" -->
+  <path d="M232 430c0-58 47-98 105-98h350c58 0 105 40 105 98v30c0 118-84 214-188 214-56 0-92-30-92-30s-36 30-92 30c-104 0-188-96-188-214z" fill="#ffffff"/>
+  <ellipse cx="392" cy="470" rx="72" ry="52" fill="#3b2fc9"/>
+  <ellipse cx="632" cy="470" rx="72" ry="52" fill="#3b2fc9"/>
+  <path d="M300 336l-36-120 120 84zM724 336l36-120-120 84z" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,298 @@
+//! Logging: daily log files, a live feed for the log viewer, and redaction of
+//! secrets (proxy passwords, tokens) before anything is written anywhere.
+
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use once_cell::sync::{Lazy, OnceCell};
+use parking_lot::Mutex;
+use regex::Regex;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Subscriber};
+use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{reload, EnvFilter, Layer, Registry};
+
+use crate::paths;
+
+const LIVE_CAPACITY: usize = 2000;
+pub const LOG_EVENT: &str = "log://entry";
+const FILE_PREFIX: &str = "camou-manager.log";
+
+static LIVE: Lazy<Mutex<VecDeque<LogEntry>>> = Lazy::new(|| Mutex::new(VecDeque::with_capacity(LIVE_CAPACITY)));
+static APP: OnceCell<AppHandle> = OnceCell::new();
+static FILTER_HANDLE: OnceCell<reload::Handle<EnvFilter, Registry>> = OnceCell::new();
+static GUARD: OnceCell<tracing_appender::non_blocking::WorkerGuard> = OnceCell::new();
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+  pub ts: String,
+  pub level: String,
+  pub target: String,
+  pub message: String,
+}
+
+static REDACTIONS: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+  vec![
+    // scheme://user:pass@host
+    (Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^:/@\s]+):([^@\s/]+)@").unwrap(), "${1}${2}:***@"),
+    // host:port:user:pass (common proxy list format)
+    (
+      Regex::new(r"\b([A-Za-z0-9.-]+\.[A-Za-z0-9-]+|\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5}):([^:\s]+):([^:\s]+)").unwrap(),
+      "${1}:${2}:${3}:***",
+    ),
+    // password=..., "token": "...", api_key: ...
+    (
+      Regex::new(r#"(?i)("?(?:password|passwd|pwd|pass|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)"?\s*[:=]\s*"?)((?:(?:bearer|basic)\s+)?[^"\s,;&}]+)"#)
+        .unwrap(),
+      "${1}***",
+    ),
+    // Authorization: Bearer xxx
+    (Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").unwrap(), "${1} ***"),
+  ]
+});
+
+/// Hide secrets in a line of text.
+pub fn redact(input: &str) -> String {
+  let mut out = input.to_string();
+  for (re, replacement) in REDACTIONS.iter() {
+    out = re.replace_all(&out, *replacement).into_owned();
+  }
+  out
+}
+
+struct MessageVisitor {
+  message: String,
+  fields: String,
+}
+
+impl Visit for MessageVisitor {
+  fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+    if field.name() == "message" {
+      let _ = write!(self.message, "{value:?}");
+    } else {
+      let _ = write!(self.fields, " {}={:?}", field.name(), value);
+    }
+  }
+  fn record_str(&mut self, field: &Field, value: &str) {
+    if field.name() == "message" {
+      self.message.push_str(value);
+    } else {
+      let _ = write!(self.fields, " {}={}", field.name(), value);
+    }
+  }
+}
+
+/// Feeds the in-memory ring buffer and the frontend's live log view.
+struct LiveLayer;
+
+impl<S: Subscriber> Layer<S> for LiveLayer {
+  fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+    let mut visitor = MessageVisitor { message: String::new(), fields: String::new() };
+    event.record(&mut visitor);
+    let entry = LogEntry {
+      ts: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false),
+      level: event.metadata().level().to_string(),
+      target: event.metadata().target().to_string(),
+      message: redact(&format!("{}{}", visitor.message, visitor.fields)),
+    };
+    {
+      let mut live = LIVE.lock();
+      if live.len() == LIVE_CAPACITY {
+        live.pop_front();
+      }
+      live.push_back(entry.clone());
+    }
+    if let Some(app) = APP.get() {
+      let _ = app.emit(LOG_EVENT, &entry);
+    }
+  }
+}
+
+/// A writer that redacts each formatted line before it reaches the file.
+struct RedactingWriter<W: std::io::Write>(W);
+
+impl<W: std::io::Write> std::io::Write for RedactingWriter<W> {
+  fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    let text = String::from_utf8_lossy(buf);
+    self.0.write_all(redact(&text).as_bytes())?;
+    Ok(buf.len())
+  }
+  fn flush(&mut self) -> std::io::Result<()> {
+    self.0.flush()
+  }
+}
+
+fn filter_for(level: &str) -> EnvFilter {
+  let level = match level {
+    "trace" => "trace",
+    "debug" => "debug",
+    _ => "info",
+  };
+  // Our own crate at the chosen level, everything else at warn.
+  EnvFilter::new(format!("warn,camou_manager_lib={level},camou_manager={level}"))
+}
+
+pub fn init(level: &str) {
+  let logs_dir = paths::get().logs_dir.clone();
+  let appender = tracing_appender::rolling::Builder::new()
+    .rotation(tracing_appender::rolling::Rotation::DAILY)
+    .filename_prefix(FILE_PREFIX)
+    .build(&logs_dir)
+    .expect("logs folder is writable");
+  let (non_blocking, guard) = tracing_appender::non_blocking(appender);
+  let _ = GUARD.set(guard);
+
+  let (filter, handle) = reload::Layer::new(filter_for(level));
+  let _ = FILTER_HANDLE.set(handle);
+
+  let file_layer = tracing_subscriber::fmt::layer()
+    .with_ansi(false)
+    .with_target(true)
+    .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
+    .with_writer(move || RedactingWriter(non_blocking.clone()));
+
+  let stderr_layer = cfg!(debug_assertions).then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+
+  let _ = tracing_subscriber::registry()
+    .with(filter)
+    .with(file_layer)
+    .with(stderr_layer)
+    .with(LiveLayer)
+    .try_init();
+
+  std::panic::set_hook(Box::new(|info| {
+    tracing::error!(target: "camou_manager_lib::panic", "panic: {info}");
+  }));
+}
+
+pub fn attach_app(app: AppHandle) {
+  let _ = APP.set(app);
+}
+
+pub fn set_level(level: &str) {
+  if let Some(handle) = FILTER_HANDLE.get() {
+    let _ = handle.reload(filter_for(level));
+  }
+}
+
+pub fn live_entries() -> Vec<LogEntry> {
+  LIVE.lock().iter().cloned().collect()
+}
+
+pub fn log_from_frontend(level: &str, message: &str) {
+  let message = redact(message);
+  match level {
+    "error" => tracing::error!(target: "camou_manager_lib::ui", "{message}"),
+    "warn" => tracing::warn!(target: "camou_manager_lib::ui", "{message}"),
+    "debug" => tracing::debug!(target: "camou_manager_lib::ui", "{message}"),
+    _ => tracing::info!(target: "camou_manager_lib::ui", "{message}"),
+  }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogFile {
+  pub name: String,
+  pub size: u64,
+  pub modified: String,
+}
+
+pub fn log_files() -> Vec<LogFile> {
+  let mut files: Vec<LogFile> = std::fs::read_dir(&paths::get().logs_dir)
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter(|e| e.file_name().to_string_lossy().starts_with(FILE_PREFIX))
+    .filter_map(|e| {
+      let meta = e.metadata().ok()?;
+      let modified: chrono::DateTime<chrono::Local> = meta.modified().ok()?.into();
+      Some(LogFile {
+        name: e.file_name().to_string_lossy().into_owned(),
+        size: meta.len(),
+        modified: modified.to_rfc3339(),
+      })
+    })
+    .collect();
+  files.sort_by(|a, b| b.name.cmp(&a.name));
+  files
+}
+
+fn log_path(name: &str) -> Option<PathBuf> {
+  // Only plain file names from the logs folder; no path tricks.
+  if name.contains(['/', '\\']) || name.contains("..") || !name.starts_with(FILE_PREFIX) {
+    return None;
+  }
+  Some(paths::get().logs_dir.join(name))
+}
+
+/// The last `max_lines` lines of a log file.
+pub fn read_log_file(name: &str, max_lines: usize) -> anyhow::Result<Vec<String>> {
+  let path = log_path(name).ok_or_else(|| anyhow::anyhow!("invalid log file name"))?;
+  let text = std::fs::read_to_string(path)?;
+  let lines: Vec<&str> = text.lines().collect();
+  let start = lines.len().saturating_sub(max_lines);
+  Ok(lines[start..].iter().map(|l| l.to_string()).collect())
+}
+
+/// Delete log files older than `days`.
+pub fn prune(days: u32) {
+  let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(u64::from(days) * 86_400);
+  for entry in std::fs::read_dir(&paths::get().logs_dir).into_iter().flatten().flatten() {
+    let is_log = entry.file_name().to_string_lossy().starts_with(FILE_PREFIX);
+    let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < cutoff);
+    if is_log && old {
+      let _ = std::fs::remove_file(entry.path());
+    }
+  }
+}
+
+pub fn clear_files() -> usize {
+  let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+  let mut removed = 0;
+  for entry in std::fs::read_dir(&paths::get().logs_dir).into_iter().flatten().flatten() {
+    let name = entry.file_name().to_string_lossy().into_owned();
+    // Today's file is open for writing; empty it instead of deleting it.
+    if name.starts_with(FILE_PREFIX) {
+      if name.ends_with(&today) {
+        let _ = std::fs::write(entry.path(), b"");
+      } else if std::fs::remove_file(entry.path()).is_ok() {
+        removed += 1;
+      }
+    }
+  }
+  LIVE.lock().clear();
+  removed
+}
+
+#[cfg(test)]
+mod tests {
+  use super::redact;
+
+  #[test]
+  fn redacts_url_credentials() {
+    assert_eq!(redact("socks5://bob:hunter2@1.2.3.4:1080"), "socks5://bob:***@1.2.3.4:1080");
+  }
+
+  #[test]
+  fn redacts_proxy_list_format() {
+    assert_eq!(redact("proxy 1.2.3.4:8080:bob:hunter2 ok"), "proxy 1.2.3.4:8080:bob:*** ok");
+    assert_eq!(redact("gate.example.com:7000:user-1:pa55"), "gate.example.com:7000:user-1:***");
+  }
+
+  #[test]
+  fn redacts_key_values_and_bearer() {
+    assert_eq!(redact(r#"{"password": "abc", "x": 1}"#), r#"{"password": "***", "x": 1}"#);
+    assert_eq!(redact("token=abcdef&x=1"), "token=***&x=1");
+    assert_eq!(redact("Authorization: Bearer abcdefghijk"), "Authorization: ***");
+  }
+
+  #[test]
+  fn leaves_plain_text_alone() {
+    assert_eq!(redact("opened profile Shop 1 in 2.3s"), "opened profile Shop 1 in 2.3s");
+  }
+}

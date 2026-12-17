@@ -1,0 +1,164 @@
+mod commands;
+mod default_browser;
+mod diagnostics;
+mod logging;
+mod paths;
+mod settings;
+mod tray;
+mod updater;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_window_state::StateFlags;
+
+/// The app was started with --hidden (at login) and should stay in the tray.
+pub(crate) static STARTED_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// The frontend has rendered and listens for events.
+pub(crate) static FRONTEND_READY: AtomicBool = AtomicBool::new(false);
+/// Links that arrived before the frontend could take them.
+pub(crate) static PENDING_LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub const LINK_EVENT: &str = "link://open";
+
+pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
+  tracing::info!("quitting");
+  app.exit(0);
+}
+
+/// Hand links from the OS to the window, or keep them until it is ready.
+fn deliver_links<R: Runtime>(app: &AppHandle<R>, links: Vec<String>) {
+  if links.is_empty() {
+    return;
+  }
+  tracing::info!(count = links.len(), "links received");
+  tray::show_main_window(app);
+  if FRONTEND_READY.load(Ordering::SeqCst) {
+    let _ = app.emit(LINK_EVENT, &links);
+  } else {
+    PENDING_LINKS.lock().extend(links);
+  }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+  let app = tauri::Builder::default()
+    // First, so a second launch hands its links to this one and exits.
+    .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+      let links = default_browser::links_from_args(argv);
+      if links.is_empty() {
+        tray::show_main_window(app);
+      } else {
+        deliver_links(app, links);
+      }
+    }))
+    .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_opener::init())
+    .plugin(tauri_plugin_os::init())
+    .plugin(tauri_plugin_process::init())
+    .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(
+      tauri_plugin_window_state::Builder::new()
+        .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
+        .build(),
+    )
+    .setup(|app| {
+      paths::init(app.path().app_data_dir()?)?;
+      let s = settings::load();
+      logging::init(&s.log_level);
+      logging::attach_app(app.handle().clone());
+      logging::prune(s.log_retention_days);
+      tracing::info!(
+        version = %app.package_info().version,
+        portable = paths::get().portable,
+        os = std::env::consts::OS,
+        "starting"
+      );
+
+      let args: Vec<String> = std::env::args().collect();
+      let hidden = args.iter().any(|a| a == "--hidden") && s.start_minimized && s.show_tray_icon;
+      STARTED_HIDDEN.store(hidden, Ordering::SeqCst);
+      PENDING_LINKS.lock().extend(default_browser::links_from_args(args));
+
+      if s.show_tray_icon {
+        tray::create(app.handle())?;
+      }
+      // The OS entry follows the setting, also when it was changed elsewhere.
+      if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
+        commands::sync_autostart(app.handle(), s.launch_at_login);
+      }
+
+      // If the frontend never reports in (a crash in the page), show the
+      // window anyway so the user is not left with nothing.
+      let handle = app.handle().clone();
+      std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        if !FRONTEND_READY.load(Ordering::SeqCst) && !STARTED_HIDDEN.load(Ordering::SeqCst) {
+          tracing::warn!("frontend did not report ready; showing the window");
+          tray::show_main_window(&handle);
+        }
+      });
+      Ok(())
+    })
+    .on_window_event(|window, event| {
+      if let WindowEvent::CloseRequested { api, .. } = event {
+        let s = settings::get();
+        if window.label() == "main" && s.close_to_tray && s.show_tray_icon {
+          api.prevent_close();
+          let _ = window.hide();
+        }
+      }
+    })
+    .invoke_handler(tauri::generate_handler![
+      commands::app_info,
+      commands::frontend_ready,
+      commands::take_pending_links,
+      commands::get_settings,
+      commands::update_settings,
+      commands::reset_settings,
+      commands::autostart_enabled,
+      commands::log_entries,
+      commands::log_files,
+      commands::read_log_file,
+      commands::clear_logs,
+      commands::log_from_frontend,
+      commands::get_diagnostics,
+      commands::export_bug_report,
+      commands::open_app_folder,
+      commands::default_browser_status,
+      commands::set_default_browser,
+      commands::check_update,
+      commands::install_update,
+      commands::set_running_profiles,
+      commands::quit_app,
+      commands::show_window,
+      commands::hide_window,
+    ])
+    .build(tauri::generate_context!())
+    .expect("error while building the app");
+
+  app.run(|app, event| {
+    let _ = &app; // only the macOS arms use it
+    match event {
+    #[cfg(target_os = "macos")]
+    RunEvent::Opened { urls } => {
+      deliver_links(app, urls.into_iter().map(|u| u.to_string()).collect());
+    }
+    #[cfg(target_os = "macos")]
+    RunEvent::Reopen { .. } => tray::show_main_window(app),
+    RunEvent::ExitRequested { api, code, .. } => {
+      // The last window closing is not a quit while the tray icon stays.
+      let s = settings::get();
+      if code.is_none() && s.close_to_tray && s.show_tray_icon {
+        api.prevent_exit();
+      }
+    }
+    RunEvent::Exit => tracing::info!("exited"),
+    _ => {}
+    }
+  });
+}
