@@ -20,8 +20,24 @@ pub struct ProxySettings {
   pub port: u16,
   pub username: String,
   pub password: String,
-  /// A proxy from the proxy library (group F); wins over the fields above.
+  /// A proxy from the proxy library (group F); wins over the fields above,
+  /// which keep a copy of it.
   pub proxy_id: Option<String>,
+  /// Hosts that skip the proxy ("*.example.com", "10.0.0.5").
+  pub bypass: Vec<String>,
+  /// Change the exit every so many minutes while it runs (0: only by hand).
+  pub rotate_every_min: u32,
+  /// Rotate through the library's proxies of this group.
+  pub rotate_group: Option<String>,
+  /// Call the library proxy's change-IP link to rotate.
+  pub rotate_link: bool,
+}
+
+impl ProxySettings {
+  /// Has rotation of any kind been set up?
+  pub fn rotates(&self) -> bool {
+    self.rotate_group.as_deref().is_some_and(|g| !g.is_empty()) || self.rotate_link
+  }
 }
 
 impl ProxySettings {
@@ -374,6 +390,8 @@ pub fn sanitize(p: &mut ProfileSettings) {
   p.proxy.host = clip(p.proxy.host.trim(), 255);
   p.proxy.username = clip(&p.proxy.username, 255);
   p.proxy.password = clip(&p.proxy.password, 255);
+  p.proxy.bypass = p.proxy.bypass.iter().map(|h| clip(h.trim(), 255).to_lowercase()).filter(|h| !h.is_empty()).take(500).collect();
+  p.proxy.rotate_every_min = p.proxy.rotate_every_min.min(24 * 60);
   for v in [&mut p.locale, &mut p.timezone] {
     if v.mode != "manual" {
       v.mode = "auto".into();

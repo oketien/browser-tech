@@ -20,6 +20,7 @@ import {
   Globe,
   Layers,
   LayoutGrid,
+  Network,
   Library,
   Lock,
   LockOpen,
@@ -1480,6 +1481,9 @@ function SelectionBar({ ids, inTrash }: { ids: string[]; inTrash: boolean }) {
               <LayoutGrid size={13} /> {t("profiles.run.arrange")}
             </Button>
           )}
+          <Button size="sm" onClick={() => open({ kind: "assignProxies", ids })}>
+            <Network size={13} /> {t("proxies.assignShort")}
+          </Button>
           <Button size="sm" onClick={() => open({ kind: "bulkEdit", ids })}>
             <Pencil size={13} /> {t("profiles.actions.bulkEditShort")}
           </Button>

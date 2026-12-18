@@ -200,7 +200,7 @@ pub async fn from_file(input: FileImport) -> Result<Value> {
         port: p["port"].as_u64().unwrap_or(0).min(65535) as u16,
         username: p["username"].as_str().unwrap_or("").into(),
         password: p["password"].as_str().unwrap_or("").into(),
-        proxy_id: None,
+        ..Default::default()
       },
     );
     let name = r["name"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("Imported {}", i + 1), str::to_string);

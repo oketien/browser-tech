@@ -400,8 +400,18 @@ export async function check(p: CheckParams): Promise<{ issues: Issue[]; ip: Reco
   if (p.lookup === true) {
     let address: string | null = null;
     try {
-      const { publicIP } = await import("camoucore/ip.js");
-      address = await publicIP(typeof p.proxy === "string" && p.proxy ? p.proxy : undefined);
+      const { upstreamOf } = await import("./relay.js");
+      const upstream = p.proxy ? upstreamOf(p.proxy) : null;
+      if (p.proxy && !upstream) throw new Error("the proxy is not valid");
+      if (upstream) {
+        const { check } = await import("./proxycheck.js");
+        const r = await check({ proxy: upstream, lookup: false });
+        if (!r.ok) throw new Error(r.error ?? "the proxy did not answer");
+        address = r.ip;
+      } else {
+        const { publicIP } = await import("camoucore/ip.js");
+        address = await publicIP(undefined);
+      }
     } catch (e) {
       issues.push({ level: "error", code: p.proxy ? "proxy_failed" : "offline", params: { message: e instanceof Error ? e.message : String(e) } });
     }

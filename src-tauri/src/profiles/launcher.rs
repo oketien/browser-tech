@@ -65,6 +65,12 @@ pub fn init() {
       Some("profile-state") => on_state(event.clone()),
       Some("engine-exit") => on_engine_exit(),
       // A new preview picture: the window reloads it.
+      // The exit changed while it ran (rotation): kept in its history.
+      Some("profile-rotated") => {
+        if let Some(id) = event.get("id").and_then(Value::as_str).filter(|id| valid_id(id)) {
+          super::log_history(id, "rotated", json!({ "proxy": event["proxy"], "link": event["link"] }));
+        }
+      }
       Some("profile-preview") => {
         if let Some(id) = event.get("id").and_then(Value::as_str) {
           if valid_id(id) {
@@ -274,38 +280,10 @@ fn free_space() -> Option<u64> {
 
 const MIN_FREE: u64 = 300 * 1024 * 1024;
 
-fn proxy_params(p: &Profile) -> Result<Option<Value>> {
-  let pr = &p.proxy;
-  if pr.proxy_id.is_some() && pr.host.is_empty() {
-    return Err(coded("proxy", "the saved proxy this profile uses is not available yet"));
-  }
-  if !pr.is_set() || pr.host.is_empty() {
-    return Ok(None);
-  }
-  let scheme = match pr.kind.as_str() {
-    "http" | "https" | "socks4" | "socks5" => pr.kind.as_str(),
-    other => return Err(coded("proxy", format!("unknown proxy type {other}"))),
-  };
-  let mut v = json!({ "server": format!("{scheme}://{}:{}", pr.host, pr.port) });
-  if !pr.username.is_empty() {
-    v["username"] = json!(pr.username);
-    v["password"] = json!(pr.password);
-  }
-  Ok(Some(v))
-}
-
-/// The proxy as a URL with its login, for the engine to reach the IP through it.
-fn proxy_url(p: &Profile) -> Option<String> {
-  let v = proxy_params(p).ok().flatten()?;
-  let server = v["server"].as_str()?.to_string();
-  match (v["username"].as_str(), v["password"].as_str()) {
-    (Some(u), pw) => {
-      let enc = |x: &str| x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-      let (scheme, rest) = server.split_once("://")?;
-      Some(format!("{scheme}://{}:{}@{rest}", enc(u), enc(pw.unwrap_or(""))))
-    }
-    _ => Some(server),
-  }
+/// The proxy for the engine: {kind, host, port, username, password}, and its
+/// rotation. A library proxy that was deleted is an error, never "no proxy".
+fn proxy_params(p: &Profile) -> Result<Option<(Value, Option<Value>)>> {
+  super::proxies::resolve(&p.proxy)
 }
 
 /// Does the profile's fingerprint agree with its engine, system, language,
@@ -323,7 +301,7 @@ pub async fn check(id: &str, lookup: bool) -> Result<Value> {
     "os": p.os,
     "locale": manual(&p.locale),
     "timezone": manual(&p.timezone),
-    "proxy": if lookup { proxy_url(&p) } else { None },
+    "proxy": if lookup { proxy_params(&p)?.map(|(u, _)| u) } else { None },
     "lookup": lookup,
   });
   engine::get().call("fingerprint.check", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))
@@ -398,10 +376,13 @@ async fn open(p: &Profile) -> Result<Value> {
       return Err(coded("fingerprint", format!("the fingerprint does not fit this profile ({})", errors.join(", "))));
     }
   }
-  let proxy = proxy_params(p)?;
-  if proxy.is_some() {
-    check_proxy(&p.proxy.host, p.proxy.port).await?;
-  }
+  let (proxy, rotation) = match proxy_params(p)? {
+    Some((u, r)) => {
+      check_proxy(u["host"].as_str().unwrap_or(""), u["port"].as_u64().unwrap_or(0) as u16).await?;
+      (Some(u), r)
+    }
+    None => (None, None),
+  };
   let wants_geoip = !passthrough && (p.timezone.mode == "auto" || p.locale.mode == "auto" || p.geolocation.mode == "auto");
   let geoip = if wants_geoip {
     engine::get()
@@ -447,6 +428,8 @@ async fn open(p: &Profile) -> Result<Value> {
     "ephemeral": p.ephemeral,
     "os": if p.os == "auto" { Value::Null } else { json!(p.os) },
     "proxy": proxy,
+    "bypass": p.proxy.bypass,
+    "rotation": rotation,
     "geoip": geoip,
     "locale": manual(&p.locale),
     "timezone": manual(&p.timezone),
@@ -556,7 +539,7 @@ pub fn is_shutting_down() -> bool {
 /// Engine calls the window makes on a running profile.
 pub async fn control(id: &str, method: &str, mut params: Value) -> Result<Value> {
   check_id(id)?;
-  if !matches!(method, "openUrl" | "tabs" | "tabAction" | "screenshot" | "setWindow" | "traffic") {
+  if !matches!(method, "openUrl" | "tabs" | "tabAction" | "screenshot" | "setWindow" | "traffic" | "rotate") {
     return Err(coded("bad_request", format!("unknown action {method}")));
   }
   if run_info(id).is_none() {
@@ -578,23 +561,20 @@ mod tests {
 
   fn with_proxy(kind: &str, user: &str, pass: &str) -> Profile {
     let mut p = Profile::default();
-    p.proxy = ProxySettings { kind: kind.into(), host: "10.0.0.1".into(), port: 1080, username: user.into(), password: pass.into(), proxy_id: None };
+    p.proxy = ProxySettings { kind: kind.into(), host: "10.0.0.1".into(), port: 1080, username: user.into(), password: pass.into(), ..Default::default() };
     p
   }
 
   #[test]
   fn proxy_for_the_engine() {
-    let v = proxy_params(&with_proxy("socks5", "u", "p")).unwrap().unwrap();
-    assert_eq!(v["server"], "socks5://10.0.0.1:1080");
-    assert_eq!(v["username"], "u");
+    let (v, rot) = proxy_params(&with_proxy("socks5", "u", "p")).unwrap().unwrap();
+    assert_eq!(v, json!({ "kind": "socks5", "host": "10.0.0.1", "port": 1080, "username": "u", "password": "p" }));
+    assert!(rot.is_none());
     assert!(proxy_params(&with_proxy("none", "", "")).unwrap().is_none());
     assert!(proxy_params(&with_proxy("ftp", "", "")).is_err());
-  }
-
-  #[test]
-  fn proxy_url_escapes_the_login() {
-    let url = proxy_url(&with_proxy("http", "me@x", "p:ss/w")).unwrap();
-    assert_eq!(url, "http://me%40x:p%3Ass%2Fw@10.0.0.1:1080");
-    assert_eq!(proxy_url(&with_proxy("http", "", "")).unwrap(), "http://10.0.0.1:1080");
+    // A library proxy that is gone never turns into "no proxy".
+    let mut p = with_proxy("socks5", "u", "p");
+    p.proxy.proxy_id = Some("gone".into());
+    assert!(proxy_params(&p).is_err());
   }
 }

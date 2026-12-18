@@ -18,6 +18,7 @@ pub mod importer;
 pub mod launcher;
 pub mod library;
 pub mod model;
+pub mod proxies;
 pub mod secure;
 pub mod zipdir;
 
@@ -46,7 +47,7 @@ pub const JOB_EVENT: &str = "profiles://job";
 const SEALED_MAGIC: &[u8; 8] = b"CAMOUSEA";
 
 static APP: OnceCell<AppHandle> = OnceCell::new();
-static STORE: Lazy<RwLock<Store>> = Lazy::new(|| RwLock::new(Store::default()));
+pub(crate) static STORE: Lazy<RwLock<Store>> = Lazy::new(|| RwLock::new(Store::default()));
 /// Keys of the locked profiles unlocked in this session.
 static KEYS: Lazy<Mutex<HashMap<String, SecretKey>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 /// Profiles whose browser is open (group E keeps this current).
@@ -100,6 +101,7 @@ pub fn init(app: &AppHandle) {
   if let Err(e) = load() {
     tracing::error!("could not load profiles: {e:#}");
   }
+  proxies::load();
   std::thread::spawn(|| loop {
     let days = settings::get().trash_retention_days;
     match purge_trash(days) {
@@ -184,7 +186,7 @@ fn save_library(lib: &Library) -> Result<()> {
 
 /// Write a profile: secrets go to secrets.enc when it is locked (and only
 /// while unlocked: a sealed profile's secrets are not in memory to write).
-fn write_profile(p: &Profile) -> Result<()> {
+pub(crate) fn write_profile(p: &Profile) -> Result<()> {
   let dir = profile_dir(&p.id);
   std::fs::create_dir_all(&dir)?;
   let mut disk = p.clone();
@@ -209,7 +211,7 @@ fn read_secrets(id: &str, key: &SecretKey) -> Result<Secrets> {
 
 /* ------------------------------------------------------------ events */
 
-fn app() -> Option<&'static AppHandle> {
+pub(crate) fn app() -> Option<&'static AppHandle> {
   APP.get()
 }
 
@@ -262,7 +264,7 @@ pub fn view(p: &Profile) -> Value {
   v
 }
 
-fn emit_changed(upserted: &[String], removed: &[String]) {
+pub(crate) fn emit_changed(upserted: &[String], removed: &[String]) {
   let Some(app) = app() else { return };
   let store = STORE.read();
   let views: Vec<Value> = upserted.iter().filter_map(|id| store.profiles.get(id)).map(view).collect();

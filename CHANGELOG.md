@@ -23,6 +23,13 @@
 - Bookmark dùng chung của nhóm hiện thành một thư mục trên thanh bookmark của mọi profile trong nhóm, cập nhật mỗi lần mở.
 - Đổi nhân giữ được đăng nhập: cookie và bookmark được chuyển sang nhân mới.
 - Nhập profile từ Chrome, Edge, Brave, Chromium, Firefox trên máy (kèm cookie và bookmark) hoặc từ file danh sách của AdsPower, Dolphin, GoLogin và công cụ khác (CSV, TSV, TXT, JSON).
+- Trang Proxy: kho proxy dùng chung cho nhiều profile, chia theo nhóm, tìm theo tên, host, IP, quốc gia, nhà mạng, lọc theo trạng thái.
+- Nhập proxy hàng loạt bằng cách dán hoặc từ file (URL, host:port:user:pass, user:pass@host:port, host:port@user:pass, "kiểu host port user pass", tên sau " # "), bỏ dòng trùng, báo dòng không đọc được; xuất ra clipboard hoặc file.
+- Kiểm tra proxy: sống hay chết, độ trễ, IP ra, quốc gia, thành phố, múi giờ, nhà mạng, loại IP (dân cư, di động, datacenter). Kiểm tra đi qua chính proxy đó.
+- Gán proxy cho nhiều profile: ít dùng nhất trước (không profile nào dùng chung IP khi còn proxy trống), lần lượt hoặc ngẫu nhiên.
+- Xoay IP trong lúc trình duyệt đang mở: luân phiên trong một nhóm proxy hoặc gọi link đổi IP của nhà cung cấp, tự động mỗi N phút hoặc bằng nút "Đổi IP".
+- Hỗ trợ HTTP, HTTPS, SOCKS4 và SOCKS5 có mật khẩu cho cả hai nhân, qua proxy trung gian trên máy (mật khẩu ngẫu nhiên, đếm byte gửi và nhận).
+- Danh sách host đi thẳng không qua proxy theo từng profile.
 - Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
 - Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
 - Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.

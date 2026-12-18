@@ -587,3 +587,60 @@ pub async fn profiles_preview_import_file(path: String) -> CmdResult<Value> {
 pub async fn profiles_import_file(input: super::importer::FileImport) -> CmdResult<Value> {
   super::importer::from_file(input).await.map_err(err)
 }
+
+/* ------------------------------------------------------------ proxy library (53 to 57) */
+
+#[tauri::command]
+pub fn proxies_list() -> Vec<Value> {
+  super::proxies::list()
+}
+
+#[tauri::command]
+pub fn proxies_save(entry: super::proxies::ProxyEntry) -> CmdResult<super::proxies::ProxyEntry> {
+  super::proxies::save_entry(entry).map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_delete(ids: Vec<String>) -> CmdResult<usize> {
+  super::proxies::delete(&ids).map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_set_group(ids: Vec<String>, group: String) -> CmdResult<()> {
+  super::proxies::set_group(&ids, &group).map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_import(input: super::proxies::ImportInput) -> CmdResult<Value> {
+  super::proxies::import(input).map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_export(ids: Vec<String>, format: String) -> String {
+  super::proxies::export(&ids, &format)
+}
+
+#[tauri::command]
+pub fn proxies_read_file(path: String) -> CmdResult<String> {
+  super::proxies::read_list_file(&path).map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_export_file(ids: Vec<String>, format: String, path: String) -> CmdResult<usize> {
+  super::proxies::export_file(&ids, &format, &path).map_err(err)
+}
+
+#[tauri::command]
+pub async fn proxies_check(ids: Vec<String>, lookup: bool) -> CmdResult<Value> {
+  super::proxies::check(ids, lookup).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn proxies_check_settings(proxy: super::model::ProxySettings) -> CmdResult<Value> {
+  super::proxies::check_one(&proxy, true).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_assign(input: super::proxies::AssignInput) -> CmdResult<super::BulkResult> {
+  super::proxies::assign(input).map_err(err)
+}

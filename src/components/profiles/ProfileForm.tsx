@@ -1,11 +1,12 @@
 /**
  * Create one or many profiles, or edit one. The same form makes templates.
  */
-import { AlertTriangle, ClipboardPaste, Dices, Save } from "lucide-react";
+import { AlertTriangle, Dices, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askText } from "@/components/Prompt";
 import { FingerprintCheck, FingerprintFields, PrivacyFields } from "@/components/profiles/FingerprintFields";
+import { ProxyTab } from "@/components/proxies/ProxyTab";
 import { RichTextEditor } from "@/components/profiles/RichText";
 import { Badge, Button, Checkbox, Dialog, Input, Segmented, Select, Switch, Textarea, cx } from "@/components/ui";
 import { defaultBuild, useBrowsers } from "@/lib/browsers";
@@ -14,11 +15,9 @@ import {
   type ClearKind,
   defaultSettings,
   errorText,
-  parseProxy,
   type Profile,
   type ProfileSettings,
   profilesApi,
-  type ProxyKind,
   settingsOf,
   type TargetOs,
   type Template,
@@ -164,7 +163,6 @@ export function ProfileForm({
   const [encryptData, setEncryptData] = useState(false);
   const [saving, setSaving] = useState(false);
   const [templateName, setTemplateName] = useState(template?.name ?? "");
-  const [proxyPaste, setProxyPaste] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const patch = (p: Partial<ProfileSettings>) => setS((x) => ({ ...x, ...p }));
@@ -190,7 +188,7 @@ export function ProfileForm({
   const validate = (): string | null => {
     if (mode === "template" && !templateName.trim()) return t("profiles.form.errors.templateName");
     if (osProblem) return t("profiles.form.errors.os", { engine: s.engine, os: OS_LABEL[s.os] });
-    if (s.proxy.kind !== "none" && (!s.proxy.host.trim() || !s.proxy.port)) return t("profiles.form.errors.proxy");
+    if (!s.proxy.proxyId && s.proxy.kind !== "none" && (!s.proxy.host.trim() || !s.proxy.port)) return t("profiles.form.errors.proxy");
     if (s.geolocation.mode === "manual" && (Math.abs(s.geolocation.latitude) > 90 || Math.abs(s.geolocation.longitude) > 180))
       return t("profiles.form.errors.geo");
     if (mode === "create" && password && password !== password2) return t("profiles.form.errors.passwordMatch");
@@ -411,66 +409,7 @@ export function ProfileForm({
             </div>
           )}
 
-          {tab === "proxy" && (
-            <div>
-              <Row label={t("profiles.form.proxyPaste")} hint={t("profiles.form.proxyPasteHint")}>
-                <div className="flex gap-2">
-                  <Input className="flex-1" value={proxyPaste} placeholder="socks5://user:pass@1.2.3.4:1080" onChange={(e) => setProxyPaste(e.target.value)} />
-                  <Button
-                    onClick={() => {
-                      const parsed = parseProxy(proxyPaste);
-                      if (!parsed) setError(t("profiles.form.errors.proxyParse"));
-                      else {
-                        setError(null);
-                        patch({ proxy: { ...s.proxy, ...parsed } });
-                        setProxyPaste("");
-                      }
-                    }}
-                  >
-                    <ClipboardPaste size={14} /> {t("profiles.form.apply")}
-                  </Button>
-                </div>
-              </Row>
-              <Row label={t("profiles.form.proxyType")}>
-                <Select<ProxyKind>
-                  value={s.proxy.kind}
-                  onChange={(kind) => patch({ proxy: { ...s.proxy, kind } })}
-                  options={[
-                    { value: "none", label: t("profiles.form.proxyNone") },
-                    { value: "http", label: "HTTP" },
-                    { value: "https", label: "HTTPS" },
-                    { value: "socks4", label: "SOCKS4" },
-                    { value: "socks5", label: "SOCKS5" },
-                  ]}
-                />
-              </Row>
-              {s.proxy.kind !== "none" && (
-                <>
-                  <Row label={t("profiles.form.proxyHost")}>
-                    <div className="flex gap-2">
-                      <Input className="flex-1" value={s.proxy.host} onChange={(e) => patch({ proxy: { ...s.proxy, host: e.target.value.trim() } })} />
-                      <Input
-                        className="w-24"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        placeholder={t("profiles.form.port")}
-                        value={s.proxy.port || ""}
-                        onChange={(e) => patch({ proxy: { ...s.proxy, port: Math.max(0, Math.min(65535, Number(e.target.value) || 0)) } })}
-                      />
-                    </div>
-                  </Row>
-                  <Row label={t("profiles.form.proxyUser")}>
-                    <Input className="w-full" value={s.proxy.username} autoComplete="off" onChange={(e) => patch({ proxy: { ...s.proxy, username: e.target.value } })} />
-                  </Row>
-                  <Row label={t("profiles.form.proxyPass")}>
-                    <Input className="w-full" type="password" autoComplete="new-password" value={s.proxy.password} onChange={(e) => patch({ proxy: { ...s.proxy, password: e.target.value } })} />
-                  </Row>
-                  <p className="mt-2 text-xs text-muted">{t("profiles.form.proxyLater")}</p>
-                </>
-              )}
-            </div>
-          )}
+          {tab === "proxy" && <ProxyTab value={s.proxy} onChange={(proxy) => patch({ proxy })} setError={setError} />}
 
           {tab === "location" && (
             <div>

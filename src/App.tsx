@@ -16,6 +16,7 @@ import { type PageId, useApp } from "@/lib/store";
 import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
+import { ProxiesPage } from "@/pages/ProxiesPage";
 import { ProfilesPage } from "@/pages/ProfilesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { recordingShortcut, ShortcutsPage } from "@/pages/ShortcutsPage";
@@ -126,6 +127,8 @@ function Page({ page }: { page: PageId }) {
       return <BrowsersPage />;
     case "profiles":
       return <ProfilesPage />;
+    case "proxies":
+      return <ProxiesPage />;
     default:
       return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
   }

@@ -366,6 +366,10 @@ function Tabs({ id }: { id: string }) {
 interface TrafficInfo {
   requests: number;
   bytes: number;
+  up: number | null;
+  down: number | null;
+  /** Through the local relay: where it goes now, and its trouble. */
+  proxy: { upstream: string; failures: number; lastError: string | null; open: number; rotates: boolean } | null;
   hosts: { host: string; requests: number; bytes: number }[];
 }
 
@@ -387,14 +391,52 @@ function Traffic({ id }: { id: string }) {
       clearInterval(timer);
     };
   }, [id]);
+  const [rotating, setRotating] = useState(false);
   if (!info) return null;
   const max = Math.max(1, ...info.hosts.map((h) => h.bytes));
+  const rotate = async () => {
+    setRotating(true);
+    try {
+      const r = await profilesApi.control<{ proxy: string | null }>(id, "rotate", {});
+      useApp.getState().toast("success", r.proxy ? t("proxies.rotatedTo", { proxy: r.proxy }) : t("proxies.rotated"));
+    } catch (e) {
+      useApp.getState().toast("error", errorText(e));
+    } finally {
+      setRotating(false);
+    }
+  };
   return (
     <Section title={t("profiles.run.trafficNow")}>
       <div className="mb-2 text-sm">
         <span className="font-medium">{formatBytes(info.bytes)}</span>
         <span className="text-muted"> · {t("profiles.run.requests", { count: info.requests })}</span>
+        {info.up !== null && info.down !== null && (
+          <span className="text-muted">
+            {" "}
+            · ↑ {formatBytes(info.up)} ↓ {formatBytes(info.down)}
+          </span>
+        )}
       </div>
+      {info.proxy && (
+        <div className="mb-3 rounded-lg bg-panel-2 p-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate font-mono" title={info.proxy.upstream}>
+              {info.proxy.upstream}
+            </span>
+            {info.proxy.rotates && (
+              <Button size="sm" disabled={rotating} onClick={() => void rotate()}>
+                <RefreshCw size={12} className={rotating ? "animate-spin" : ""} />
+                {t("proxies.rotateNow")}
+              </Button>
+            )}
+          </div>
+          {info.proxy.failures > 0 && (
+            <div className="mt-1 text-danger" title={info.proxy.lastError ?? ""}>
+              {t("proxies.relayFailures", { count: info.proxy.failures })}: {info.proxy.lastError}
+            </div>
+          )}
+        </div>
+      )}
       <ul className="flex flex-col gap-1">
         {info.hosts.map((h) => (
           <li key={h.host} className="text-xs">

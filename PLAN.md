@@ -118,19 +118,20 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 51. Cài đặt tải file: hỏi nơi lưu, thư mục riêng theo profile
 52. Chặn quảng cáo và tracker theo DNS, DNS riêng cho từng profile (DoH)
 
-## F. Proxy, VPN và mạng
-53. Kho proxy: thêm, sửa, xóa, nhóm proxy
-54. Nhập proxy hàng loạt (nhiều định dạng: host:port:user:pass, URL...), xuất proxy
-55. Kiểm tra proxy: sống hay chết, IP ra, quốc gia, độ trễ, loại IP
-56. Gán proxy cho profile, chia proxy tự động cho nhiều profile
-57. Xoay proxy (đổi IP theo thời gian hoặc theo link đổi IP của nhà cung cấp)
-58. Hỗ trợ HTTP, HTTPS, SOCKS4, SOCKS5 có mật khẩu
+## F. Proxy, VPN và mạng (F1 xong bản đầu 18/12/2026; còn 59, 60, phần UDP của 61, 61b)
+53. Kho proxy: thêm, sửa, xóa, nhóm proxy (xong: proxies.json, mỗi profile giữ một bản sao để xóa proxy không làm profile mất proxy)
+54. Nhập proxy hàng loạt (nhiều định dạng: host:port:user:pass, URL...), xuất proxy (xong: dán hoặc từ file, bỏ dòng trùng, báo dòng hỏng; xuất ra clipboard hoặc file 0600)
+55. Kiểm tra proxy: sống hay chết, IP ra, quốc gia, độ trễ, loại IP (xong: đi qua chính proxy đó, ip-api rồi ipify, 8 proxy cùng lúc)
+56. Gán proxy cho profile, chia proxy tự động cho nhiều profile (xong: ít dùng nhất trước, lần lượt, ngẫu nhiên)
+57. Xoay proxy (đổi IP theo thời gian hoặc theo link đổi IP của nhà cung cấp) (xong: luân phiên trong nhóm proxy, gọi link đổi IP, tự động mỗi N phút hoặc bằng nút, không cần mở lại trình duyệt)
+58. Hỗ trợ HTTP, HTTPS, SOCKS4, SOCKS5 có mật khẩu (xong)
 59. Hỗ trợ V2Ray, Xray (VMess, VLESS, Trojan, Shadowsocks), nhập bằng link
 60. VPN WireGuard và AmneziaWG theo từng profile, kiểm tra VPN
-61. Proxy trung gian chạy trên máy: mỗi profile một cổng, đếm lưu lượng, cho phép proxy UDP (HTTP/3, WebRTC)
+61. Proxy trung gian chạy trên máy: mỗi profile một cổng, đếm lưu lượng, cho phép proxy UDP (HTTP/3, WebRTC) (xong phần TCP: engine/src/relay.ts, HTTP CONNECT trên 127.0.0.1 với mật khẩu ngẫu nhiên. Còn UDP: relay cần nói SOCKS5 với UDP ASSOCIATE)
+   - SOCKS5 đi thẳng vào trình duyệt để giữ UDP khi không xoay: Camouwolf luôn được; Camoucat chỉ khi proxy không có mật khẩu, vì Camoucat 159.0-beta.48 bỏ qua mật khẩu SOCKS5 camoucore gửi (Firefox chỉ đề nghị "không mật khẩu"). Các trường hợp khác đi qua relay.
 61b. Tin chứng chỉ CA riêng của proxy theo từng profile
-62. Danh sách tên miền đi thẳng không qua proxy
-63. Lấy giờ, ngôn ngữ, vị trí theo IP proxy khi mở
+62. Danh sách tên miền đi thẳng không qua proxy (xong)
+63. Lấy giờ, ngôn ngữ, vị trí theo IP proxy khi mở (xong từ nhóm D: camoucore geoip đi qua proxy hoặc relay)
 
 ## G. Cookie và dữ liệu trang web
 64. Xem, sửa, xóa cookie từng profile

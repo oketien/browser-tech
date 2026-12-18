@@ -10,6 +10,7 @@ import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
 import * as profileData from "./profileData.js";
+import * as proxycheck from "./proxycheck.js";
 import * as transfer from "./transfer.js";
 import { log, serve } from "./rpc.js";
 
@@ -71,6 +72,8 @@ serve({
   "profile.screenshot": (p) => launch.screenshot(p),
   "profile.setWindow": (p) => launch.setWindow(p),
   "profile.traffic": (p) => launch.traffic(p),
+  "profile.rotate": (p) => launch.rotate(p),
+  "proxy.check": (p) => proxycheck.check(p as { proxy?: unknown; lookup?: unknown }),
 
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),

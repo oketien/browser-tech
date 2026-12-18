@@ -17,6 +17,7 @@ import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
 import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
 import { BROWSERS_DIR, DATA_DIR, TMP_DIR } from "./config.js";
 import * as bookmarks from "./bookmarks.js";
+import * as relay from "./relay.js";
 import * as transfer from "./transfer.js";
 import { ensureWolfAddons } from "./browsers.js";
 import { properties } from "./fingerprint.js";
@@ -42,8 +43,12 @@ export interface LaunchParams {
   /** Keep the data in memory (a tmpfs where there is one) and delete it on close. */
   ephemeral?: unknown;
   os?: unknown;
-  /** Playwright's format: {server, username?, password?}. */
+  /** The profile's proxy: {kind, host, port, username?, password?}; the browser reaches it through a local relay. */
   proxy?: unknown;
+  /** Hosts that skip the proxy: ["*.example.com", "10.0.0.5"]. */
+  bypass?: unknown;
+  /** Change the proxy while it runs: {everyMin?, pool?: [proxy...], url?: "provider's change-IP link", drop?: bool}. */
+  rotation?: unknown;
   /** Place the identity by its IP (needs the GeoIP database). */
   geoip?: unknown;
   locale?: unknown;
@@ -90,6 +95,7 @@ interface Session {
   ephemeralDir: string | null;
   screenshotFile: string | null;
   timers: NodeJS.Timeout[];
+  rotation: Rotation | null;
   misses: number;
   crashedPages: number;
   traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
@@ -131,14 +137,37 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
 }
 
-function proxyOf(v: unknown): { server: string; username?: string; password?: string } | null {
+function proxyOf(v: unknown): relay.Upstream | null {
   if (!v || typeof v !== "object") return null;
-  const p = v as Record<string, unknown>;
-  if (typeof p.server !== "string" || !/^(https?|socks[45]):\/\/[^\s/]+:\d+$/.test(p.server)) throw new RpcError("the proxy address is not valid", "bad_request");
-  const out: { server: string; username?: string; password?: string } = { server: p.server };
-  if (typeof p.username === "string" && p.username) out.username = p.username;
-  if (typeof p.password === "string" && p.password) out.password = p.password;
-  return out;
+  const u = relay.upstreamOf(v);
+  if (!u || u.kind === "direct") throw new RpcError("the proxy address is not valid", "bad_request");
+  return u;
+}
+
+interface Rotation {
+  everyMs: number;
+  pool: relay.Upstream[];
+  url: string | null;
+  drop: boolean;
+  next: number;
+}
+
+function rotationOf(v: unknown, first: relay.Upstream | null): Rotation | null {
+  if (!v || typeof v !== "object" || !first) return null;
+  const o = v as Record<string, unknown>;
+  const pool = Array.isArray(o.pool) ? o.pool.map(relay.upstreamOf).filter((x): x is relay.Upstream => !!x && x.kind !== "direct") : [];
+  const url = typeof o.url === "string" && /^https?:\/\//i.test(o.url.trim()) ? o.url.trim() : null;
+  const everyMin = typeof o.everyMin === "number" && o.everyMin > 0 ? Math.max(1, Math.min(24 * 60, o.everyMin)) : 0;
+  if (!pool.length && !url) return null;
+  return { everyMs: everyMin * 60_000, pool, url, drop: o.drop !== false, next: 1 };
+}
+
+function bypassOf(v: unknown): string | undefined {
+  const list = strings(v)
+    .map((h) => h.trim().toLowerCase())
+    .filter((h) => /^[*a-z0-9.:\-[\]]+$/.test(h))
+    .slice(0, 500);
+  return list.length ? list.join(",") : undefined;
 }
 
 /** A URL a start page or "open link" may take: web pages and about:/file: views. */
@@ -366,7 +395,10 @@ function finish(s: Session, state: "closed" | "crashed", reason?: string) {
   for (const t of s.timers) clearInterval(t);
   sessions.delete(s.id);
   const runSeconds = Math.round((Date.now() - s.startedAt) / 1000);
-  const traffic = { requests: s.traffic.requests, bytes: s.traffic.bytes };
+  const relayed = relay.stats(s.id);
+  void relay.stop(s.id);
+  // The relay sees every byte (websockets too); the page events only finished requests.
+  const traffic = { requests: s.traffic.requests, bytes: relayed ? relayed.up + relayed.down : s.traffic.bytes };
   // The app encrypts or clears the folder on "closed": only once nothing writes to it.
   void waitGone(s.userDataDir).then(() => {
     removeQuietly(s.ephemeralDir);
@@ -441,7 +473,8 @@ export async function launch(p: LaunchParams) {
     user_data_dir: userDataDir,
     executable_path: executable,
     headless: p.headless === true,
-    proxy: proxy ?? undefined,
+    // Filled in below with the local relay.
+    proxy: undefined,
     block_images: p.blockImages === true,
     block_webrtc: p.blockWebrtc === true,
     block_webgl: p.blockWebgl === true,
@@ -476,6 +509,7 @@ export async function launch(p: LaunchParams) {
     ephemeralDir,
     screenshotFile,
     timers: [],
+    rotation: null,
     misses: 0,
     crashedPages: 0,
     traffic: { requests: 0, bytes: 0, hosts: new Map() },
@@ -484,6 +518,23 @@ export async function launch(p: LaunchParams) {
   emit(s, "starting");
 
   const imports = { cookies: 0, bookmarks: 0, cookiesFailed: 0 };
+  if (proxy) {
+    const rotation = rotationOf(p.rotation, proxy);
+    const bypass = bypassOf(p.bypass);
+    // SOCKS5 can carry UDP (WebRTC, HTTP/3), which the local relay (HTTP)
+    // cannot: hand it to the browser when it can log in itself. Camouwolf
+    // can; Camoucat 159 offers the proxy no login method, so only a SOCKS5
+    // without a login goes to it directly.
+    const direct = proxy.kind === "socks5" && !rotation && (engine === "camouwolf" || !proxy.username);
+    if (direct) {
+      const host = proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host;
+      opts.proxy = { server: `socks5://${host}:${proxy.port}`, ...(proxy.username ? { username: proxy.username, password: proxy.password ?? "" } : {}), bypass };
+    } else {
+      const r = await relay.start(id, proxy);
+      opts.proxy = { server: r.server, username: r.username, password: r.password, bypass };
+      s.rotation = rotation;
+    }
+  }
   let context: BrowserContext;
   try {
     if (engine === "camoucat" && (managed?.marks.length || importMarks.length) && !bookmarks.hasPlaces(userDataDir)) {
@@ -520,6 +571,7 @@ export async function launch(p: LaunchParams) {
     }
   } catch (e) {
     sessions.delete(id);
+    void relay.stop(id);
     removeQuietly(ephemeralDir);
     const message = e instanceof Error ? e.message : String(e);
     emit(s, "closed", { error: message });
@@ -582,6 +634,7 @@ export async function launch(p: LaunchParams) {
   if (p.windowBounds && engine === "camouwolf") await placeWindow(context, p.windowBounds).catch(() => undefined);
 
   s.timers.push(setInterval(() => void heartbeat(s), HEARTBEAT_MS));
+  if (s.rotation?.everyMs) s.timers.push(setInterval(() => void rotate({ id }).catch(() => undefined), s.rotation.everyMs));
   if (screenshotFile) {
     s.timers.push(setInterval(() => void preview(s), PREVIEW_EVERY_MS));
     setTimeout(() => void preview(s), 8000);
@@ -754,5 +807,42 @@ export function traffic(p: { id?: unknown; top?: unknown }) {
     .map(([host, v]) => ({ host, ...v }))
     .sort((a, b) => b.bytes - a.bytes)
     .slice(0, top);
-  return { requests: s.traffic.requests, bytes: s.traffic.bytes, since: s.startedAt, hosts };
+  const r = relay.stats(s.id);
+  return {
+    requests: s.traffic.requests,
+    bytes: r ? r.up + r.down : s.traffic.bytes,
+    up: r?.up ?? null,
+    down: r?.down ?? null,
+    proxy: r ? { upstream: r.upstream, failures: r.failures, lastError: r.lastError, open: r.open, rotates: !!s.rotation } : null,
+    since: s.startedAt,
+    hosts,
+  };
+}
+
+/** Changes the exit now: the next proxy of the pool, and/or the provider's change-IP link. */
+export async function rotate(p: { id?: unknown }) {
+  const s = session(p.id);
+  const rot = s.rotation;
+  if (!rot) throw new RpcError("this profile has no proxy rotation", "unsupported");
+  let changedTo: string | null = null;
+  if (rot.pool.length) {
+    const u = rot.pool[rot.next % rot.pool.length];
+    rot.next++;
+    relay.setUpstream(s.id, u, rot.drop);
+    changedTo = `${u.kind}://${u.host}:${u.port}`;
+  }
+  let link: { status: number } | null = null;
+  if (rot.url) {
+    // The provider's own link, called from this machine as its dashboard would be.
+    const res = await fetch(rot.url, { signal: AbortSignal.timeout(20_000) }).catch((e: Error) => {
+      throw new RpcError(`the change-IP link failed: ${e.message}`, "network");
+    });
+    link = { status: res.status };
+    await res.body?.cancel();
+    if (!res.ok) throw new RpcError(`the change-IP link answered ${res.status}`, "network");
+    // Open connections still use the old exit until they close.
+    if (rot.drop && !rot.pool.length) relay.dropConnections(s.id);
+  }
+  notify({ type: "profile-rotated", id: s.id, proxy: changedTo, link });
+  return { proxy: changedTo, link };
 }

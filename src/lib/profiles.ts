@@ -23,7 +23,17 @@ export interface ProxySettings {
   username: string;
   password: string;
   proxyId: string | null;
+  /** Hosts that skip the proxy. */
+  bypass: string[];
+  /** Change the exit every so many minutes while open (0: by hand only). */
+  rotateEveryMin: number;
+  /** Rotate through the library proxies of this group. */
+  rotateGroup: string | null;
+  /** Call the library proxy's change-IP link. */
+  rotateLink: boolean;
 }
+
+export const NO_PROXY: ProxySettings = { kind: "none", host: "", port: 0, username: "", password: "", proxyId: null, bypass: [], rotateEveryMin: 0, rotateGroup: null, rotateLink: false };
 
 export interface AutoValue {
   mode: "auto" | "manual";
@@ -276,7 +286,7 @@ export function defaultSettings(engine: EngineId = "camouwolf"): ProfileSettings
     tags: [],
     statusId: null,
     notes: "",
-    proxy: { kind: "none", host: "", port: 0, username: "", password: "", proxyId: null },
+    proxy: { ...NO_PROXY },
     locale: { mode: "auto", value: "" },
     timezone: { mode: "auto", value: "" },
     geolocation: { mode: "auto", latitude: 0, longitude: 0, accuracy: 100 },
@@ -297,7 +307,7 @@ export function settingsOf(p: Profile): ProfileSettings {
     tags: [...p.tags],
     statusId: p.statusId,
     notes: p.notes,
-    proxy: { ...p.proxy },
+    proxy: { ...NO_PROXY, ...p.proxy },
     locale: { ...p.locale },
     timezone: { ...p.timezone },
     geolocation: { ...p.geolocation },
@@ -416,7 +426,7 @@ export const profilesApi = {
   closeMany: (ids: string[]) => invoke<void>("profiles_close_many", { ids }),
   kill: (id: string) => invoke<void>("profile_kill", { id }),
   check: (id: string, lookup: boolean) => invoke<CheckReport>("profile_check", { id, lookup }),
-  control: <T = unknown>(id: string, action: "openUrl" | "tabs" | "tabAction" | "screenshot" | "setWindow" | "traffic", params?: Record<string, unknown>) =>
+  control: <T = unknown>(id: string, action: "openUrl" | "tabs" | "tabAction" | "screenshot" | "setWindow" | "traffic" | "rotate", params?: Record<string, unknown>) =>
     invoke<T>("profile_control", { id, action, params }),
   dataUsage: (id: string) => invoke<DataUsage>("profiles_data_usage", { id }),
   clearData: (id: string, kinds: ClearKind[]) => invoke<{ freed: number; removed: number }>("profiles_clear_data", { id, kinds }),
@@ -516,6 +526,7 @@ export type Dialog =
   | { kind: "export"; ids: string[] }
   | { kind: "import"; path?: string }
   | { kind: "importOther" }
+  | { kind: "assignProxies"; ids: string[] }
   | { kind: "library"; tab: "groups" | "statuses" | "tags" | "templates" }
   | { kind: "bookmarks"; groupId: string }
   | { kind: "switchEngine"; ids: string[] }
