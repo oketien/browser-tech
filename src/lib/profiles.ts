@@ -89,6 +89,8 @@ export interface ProfileSettings {
   fingerprintOptions: Record<string, unknown>;
   ephemeral: boolean;
   clearOnClose: ClearOnClose;
+  /** Extension library ids (the group's load too). */
+  extensions: string[];
 }
 
 export interface CheckIssue {
@@ -200,6 +202,7 @@ export interface Group {
   color: string;
   order: number;
   bookmarks: Bookmark[];
+  extensions: string[];
   createdAt: string;
 }
 
@@ -317,6 +320,7 @@ export function defaultSettings(engine: EngineId = "camouwolf"): ProfileSettings
     fingerprintOptions: {},
     ephemeral: false,
     clearOnClose: { cookies: false, history: false, cache: false, siteData: false, sessions: false, downloads: false },
+    extensions: [],
   };
 }
 
@@ -338,6 +342,7 @@ export function settingsOf(p: Profile): ProfileSettings {
     fingerprintOptions: { ...p.fingerprintOptions },
     ephemeral: p.ephemeral,
     clearOnClose: { ...p.clearOnClose },
+    extensions: [...(p.extensions ?? [])],
   };
 }
 
@@ -550,6 +555,8 @@ export type Dialog =
   | { kind: "import"; path?: string }
   | { kind: "importOther" }
   | { kind: "assignProxies"; ids: string[] }
+  | { kind: "assignExtensions"; ids: string[] }
+  | { kind: "groupExtensions"; groupId: string }
   | { kind: "library"; tab: "groups" | "statuses" | "tags" | "templates" }
   | { kind: "bookmarks"; groupId: string }
   | { kind: "switchEngine"; ids: string[] }

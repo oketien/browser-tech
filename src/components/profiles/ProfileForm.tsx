@@ -1,15 +1,17 @@
 /**
  * Create one or many profiles, or edit one. The same form makes templates.
  */
-import { AlertTriangle, Dices, Save } from "lucide-react";
+import { AlertTriangle, Dices, Plus, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askText } from "@/components/Prompt";
+import { AddExtensionDialog, ExtensionChecklist } from "@/components/extensions/ExtensionDialogs";
 import { FingerprintCheck, FingerprintFields, PrivacyFields } from "@/components/profiles/FingerprintFields";
 import { ProxyTab } from "@/components/proxies/ProxyTab";
 import { RichTextEditor } from "@/components/profiles/RichText";
 import { Badge, Button, Checkbox, Dialog, Input, Segmented, Select, Switch, Textarea, cx } from "@/components/ui";
 import { defaultBuild, useBrowsers } from "@/lib/browsers";
+import { useExtensions, wireExtensions } from "@/lib/extensions";
 import type { EngineId } from "@/lib/ipc";
 import {
   type ClearKind,
@@ -25,7 +27,7 @@ import {
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
-type Tab = "general" | "proxy" | "location" | "startup" | "fingerprint" | "privacy" | "security" | "notes";
+type Tab = "general" | "proxy" | "location" | "startup" | "fingerprint" | "privacy" | "extensions" | "security" | "notes";
 
 const OS_LABEL: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const CLEAR_KINDS: ClearKind[] = ["cookies", "history", "cache", "siteData", "sessions", "downloads"];
@@ -181,6 +183,7 @@ export function ProfileForm({
     { id: "fingerprint", label: t("profiles.form.tabs.fingerprint") },
     { id: "startup", label: t("profiles.form.tabs.startup") },
     { id: "privacy", label: t("profiles.form.tabs.privacy") },
+    { id: "extensions", label: t("profiles.form.tabs.extensions") },
     ...(mode === "create" ? [{ id: "security" as Tab, label: t("profiles.form.tabs.security") }] : []),
     { id: "notes", label: t("profiles.form.tabs.notes") },
   ];
@@ -588,6 +591,8 @@ export function ProfileForm({
             </div>
           )}
 
+          {tab === "extensions" && <ExtensionsTab engine={s.engine} groupId={s.groupId} value={s.extensions ?? []} onChange={(extensions) => patch({ extensions })} />}
+
           {tab === "security" && mode === "create" && (
             <div>
               <p className="mb-2 text-xs text-muted">{t("profiles.password.explain")}</p>
@@ -617,5 +622,38 @@ export function ProfileForm({
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** The library's extensions for the profile's engine; the group's come ticked. */
+function ExtensionsTab({ engine, groupId, value, onChange }: { engine: EngineId; groupId: string | null; value: string[]; onChange: (ids: string[]) => void }) {
+  const { t } = useTranslation();
+  const list = useExtensions((x) => x.list);
+  const loaded = useExtensions((x) => x.loaded);
+  const refresh = useExtensions((x) => x.refresh);
+  const group = useProfiles((x) => x.library.groups.find((g) => g.id === groupId));
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    wireExtensions();
+    if (!loaded) void refresh();
+  }, [loaded, refresh]);
+  const mine = list.filter((e) => e.engine === engine).sort((a, b) => a.name.localeCompare(b.name));
+  const locked = new Map((group?.extensions ?? []).map((id) => [id, group?.name ?? ""] as [string, string]));
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted">{t("profiles.form.extensionsHint", { engine: engine === "camouwolf" ? "Camouwolf" : "Camoucat" })}</p>
+      <ExtensionChecklist list={mine} value={value} onChange={onChange} locked={locked} />
+      <Button size="sm" onClick={() => setAdding(true)}>
+        <Plus size={14} /> {t("extensions.addTitle")}
+      </Button>
+      {adding && (
+        <AddExtensionDialog
+          onClose={() => setAdding(false)}
+          onAdded={(e) => {
+            if (e.engine === engine) onChange([...new Set([...value, e.id])]);
+          }}
+        />
+      )}
+    </div>
   );
 }

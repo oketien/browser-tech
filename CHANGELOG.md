@@ -59,3 +59,6 @@
 - Kiểm tra đăng nhập: số cookie, cookie hết hạn và sắp hết hạn của mọi profile, nhận ra profile đang đăng nhập Google, Facebook, Instagram, TikTok, X, LinkedIn, Amazon, GitHub, Reddit, Microsoft, Shopee.
 - Nuôi cookie: robot mở profile theo lịch (mỗi N phút hoặc giờ, hằng ngày theo giờ và thứ) và lướt các trang bạn chọn như người thật, có nhật ký từng lần chạy.
 - Dữ liệu trang: xem localStorage và IndexedDB của từng trang; sửa, thêm, xóa khi profile đang mở.
+- Extension: thêm từ Chrome Web Store (cho Camouwolf), addons.mozilla.org (cho Camoucat, có tìm kiếm) hoặc từ file .crx, .xpi, .zip, thư mục; gán cho profile hoặc cả nhóm.
+- Extension giữ nguyên dữ liệu (ví, mật khẩu) khi cập nhật; tự cập nhật mỗi 6 giờ hoặc bấm tay.
+- Cảnh báo extension có thể làm lộ IP (đổi proxy, đổi WebRTC, nói chuyện với chương trình VPN trên máy), cả khi gán và khi kiểm tra profile.

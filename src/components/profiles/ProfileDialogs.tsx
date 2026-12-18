@@ -2,6 +2,7 @@
  * Every dialog the profiles page opens, shown from one place by the store's
  * `dialog` value.
  */
+import { AssignExtensionsDialog, GroupExtensionsDialog } from "@/components/extensions/ExtensionDialogs";
 import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FileArchive, Lock, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -1155,6 +1156,10 @@ export function ProfileDialogs() {
       return <ImportOtherDialog />;
     case "assignProxies":
       return <AssignProxiesDialog profileIds={dialog.ids} onClose={close} />;
+    case "assignExtensions":
+      return <AssignExtensionsDialog profileIds={dialog.ids} onClose={close} />;
+    case "groupExtensions":
+      return <GroupExtensionsDialog groupId={dialog.groupId} onClose={close} />;
     case "library":
       return <LibraryDialog tab={dialog.tab} />;
     case "bookmarks":

@@ -18,6 +18,7 @@ pub mod importer;
 pub mod launcher;
 pub mod library;
 pub mod model;
+pub mod extensions;
 pub mod proxies;
 pub mod robot;
 pub mod sitedata;
@@ -104,6 +105,7 @@ pub fn init(app: &AppHandle) {
     tracing::error!("could not load profiles: {e:#}");
   }
   proxies::load();
+  extensions::load();
   std::thread::spawn(|| loop {
     let days = settings::get().trash_retention_days;
     match purge_trash(days) {
@@ -610,7 +612,7 @@ pub async fn create(input: CreateInput) -> Result<JobResult> {
 /* ------------------------------------------------------------ edit */
 
 /// Keys a locked profile still lets you change: where it is filed.
-const ORGANIZE_KEYS: &[&str] = &["groupId", "tags", "statusId", "pinned", "order"];
+const ORGANIZE_KEYS: &[&str] = &["groupId", "tags", "statusId", "pinned", "order", "extensions"];
 
 pub async fn update(id: &str, patch: Value) -> Result<Value> {
   check_id(id)?;

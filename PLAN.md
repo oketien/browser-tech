@@ -154,11 +154,15 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Chạy trong tab đang mở đúng trang đó nếu có, không thì mở tab nền (Camouwolf không giành focus). Mã gửi qua kênh điều khiển, không dùng eval trong trang, nên trang có CSP chặt vẫn đọc được.
    - Firefox để lại cơ sở dữ liệu rỗng phiên bản 0 khi mở một tên không có rồi hủy: được xóa đi ngay và bỏ qua khi liệt kê.
 
-## H. Extension
-70. Kho extension: Chrome Web Store và file .crx cho Camouwolf; addons.mozilla.org và file .xpi cho Camoucat
-71. Gán extension cho profile hoặc nhóm
-72. Tự cập nhật extension
-73. Phát hiện extension VPN hoặc proxy có thể làm lộ IP
+## H. Extension (xong bản đầu 18/12/2026)
+70. Kho extension: Chrome Web Store và file .crx cho Camouwolf; addons.mozilla.org và file .xpi cho Camoucat (xong: trang Extension, extensions.json, engine/src/extensions.ts)
+   - Thêm bằng link hoặc ID trên Chrome Web Store, tìm và thêm trên addons.mozilla.org (có số người dùng, điểm), danh sách extension phổ biến có sẵn ID ở cả hai kho, hoặc từ file .crx, .xpi, .zip, thư mục đã giải nén. File tải về được so SHA-256 kho đưa.
+   - Mỗi extension giải nén một lần vào extensions/<id>/<phiên bản>-<n>/ rồi dùng chung cho mọi profile được gán.
+   - Giữ danh tính để giữ dữ liệu (ví, mật khẩu): Camouwolf ghi khóa công khai lấy từ file .crx vào manifest nên ID trùng ID trên kho; Firefox ghi browser_specific_settings.gecko.id. Extension từ file không có khóa thì được tạo khóa một lần và giữ cho các bản sau. Đã thử: dữ liệu extension còn nguyên sau khi đổi thư mục, cả hai nhân.
+   - Báo khi manifest không hợp nhân (Camouwolf chỉ chạy Manifest V3; Camoucat cần background dạng script).
+71. Gán extension cho profile hoặc nhóm (xong: gán hoặc gỡ cho nhiều profile và nhóm cùng lúc, tab Extension trong form profile, "Extension…" ở menu chuột phải, "Extension của nhóm…" ở menu nhóm; profile chỉ nạp extension cùng nhân; khung chi tiết profile liệt kê extension đang nạp)
+72. Tự cập nhật extension (xong: 2 phút sau khi mở ứng dụng rồi mỗi 6 giờ, hoặc bấm tay; tắt được từng extension; bản trước được giữ cho profile đang mở và dọn ở lần mở ứng dụng sau; bản mới xin thêm quyền nguy hiểm thì báo ngay; extension từ file cập nhật bằng "Thay bằng file mới…")
+73. Phát hiện extension VPN hoặc proxy có thể làm lộ IP (xong: đọc manifest: quyền proxy hoặc vpnProvider (cao), privacy tức đổi được WebRTC (vừa), nativeMessaging (vừa), tên hoặc mô tả giống VPN (vừa); hiện trên danh sách, khi gán, trong chi tiết, và trong "Kiểm tra" vân tay của profile có proxy. Đã thử với Browsec VPN)
 
 ## I. Tự động hóa và API
 74. API cục bộ (REST): tạo, sửa, mở, đóng profile, lấy địa chỉ điều khiển

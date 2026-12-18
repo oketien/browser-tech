@@ -16,6 +16,7 @@ import { type PageId, useApp } from "@/lib/store";
 import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { CookiesPage } from "@/pages/CookiesPage";
+import { ExtensionsPage } from "@/pages/ExtensionsPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { ProxiesPage } from "@/pages/ProxiesPage";
 import { ProfilesPage } from "@/pages/ProfilesPage";
@@ -130,6 +131,8 @@ function Page({ page }: { page: PageId }) {
       return <ProfilesPage />;
     case "proxies":
       return <ProxiesPage />;
+    case "extensions":
+      return <ExtensionsPage />;
     case "cookies":
       return <CookiesPage />;
     default:

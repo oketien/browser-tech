@@ -12,6 +12,7 @@ import * as launch from "./launch.js";
 import * as links from "./links.js";
 import * as profileData from "./profileData.js";
 import * as cookies from "./cookies.js";
+import * as extensions from "./extensions.js";
 import * as storage from "./storage.js";
 import * as robot from "./robot.js";
 import * as proxycheck from "./proxycheck.js";
@@ -97,6 +98,10 @@ serve({
   "storage.idbList": (p) => storage.idbList(p as storage.Params),
   "storage.idbRead": (p) => storage.idbRead(p as storage.Params),
   "storage.idbWrite": (p) => storage.idbWrite(p as storage.Params),
+  "extensions.search": (p) => extensions.search(p as { query?: unknown; lang?: unknown; page?: unknown }),
+  "extensions.add": (p) => extensions.add(p as Parameters<typeof extensions.add>[0]),
+  "extensions.checkUpdates": (p) => extensions.checkUpdates(p as { items?: unknown }),
+  "extensions.prune": (p) => extensions.prune(p as { entryId?: unknown; keep?: unknown }),
   "robot.browse": (p) => robot.browse(p as robot.BrowseParams),
   "robot.cancel": (p) => robot.cancel(p as { jobId?: unknown }),
   "profileData.clear": (p) => profileData.clear(p),

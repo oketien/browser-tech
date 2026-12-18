@@ -308,7 +308,14 @@ pub async fn check(id: &str, lookup: bool) -> Result<Value> {
     "proxy": proxy,
     "lookup": lookup,
   });
-  engine::get().call("fingerprint.check", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))
+  let mut report = engine::get().call("fingerprint.check", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))?;
+  // Extensions that can send traffic past the proxy (73), when there is one to bypass.
+  if p.proxy.kind != "none" {
+    if let Some(list) = report.get_mut("issues").and_then(Value::as_array_mut) {
+      list.extend(super::extensions::issues(&p));
+    }
+  }
+  Ok(report)
 }
 
 fn screen_bounds(o: &Value) -> Option<Value> {
@@ -441,6 +448,7 @@ async fn open(p: &Profile, headless: bool) -> Result<Value> {
     "downloadsDir": downloads_dir(id),
     "screenshotFile": profile_dir(id).join("screenshot.jpg"),
     "ephemeral": p.ephemeral,
+    "extensions": super::extensions::launch_dirs(p),
     "os": if p.os == "auto" { Value::Null } else { json!(p.os) },
     "proxy": proxy,
     "certificates": p.proxy.certificates,

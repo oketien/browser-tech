@@ -262,7 +262,7 @@ function bypassOf(v: unknown): string | undefined {
 /** A URL a start page or "open link" may take: web pages and about:/file: views. */
 export function safeUrl(u: string): string {
   const s = u.trim();
-  if (/^(https?|file|about|chrome|data):/i.test(s)) {
+  if (/^(https?|file|about|chrome|chrome-extension|data):/i.test(s)) {
     if (/^(javascript|data):/i.test(s)) throw new RpcError(`refusing to open ${s.slice(0, 20)}…`, "bad_request");
     return s;
   }

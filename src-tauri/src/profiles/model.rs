@@ -169,6 +169,8 @@ pub struct ProfileSettings {
   pub fingerprint_options: Value,
   pub ephemeral: bool,
   pub clear_on_close: ClearOnClose,
+  /// Ids from the extension library (extensions.json); the group's come on top.
+  pub extensions: Vec<String>,
 }
 
 impl Default for ProfileSettings {
@@ -190,6 +192,7 @@ impl Default for ProfileSettings {
       fingerprint_options: Value::Object(Default::default()),
       ephemeral: false,
       clear_on_close: ClearOnClose::default(),
+      extensions: Vec::new(),
     }
   }
 }
@@ -215,6 +218,7 @@ pub struct Profile {
   pub fingerprint_options: Value,
   pub ephemeral: bool,
   pub clear_on_close: ClearOnClose,
+  pub extensions: Vec<String>,
 
   /// Summary of fingerprint.json (the engine writes the full record).
   pub fingerprint: Option<Value>,
@@ -262,6 +266,7 @@ impl Default for Profile {
       fingerprint_options: s.fingerprint_options,
       ephemeral: false,
       clear_on_close: ClearOnClose::default(),
+      extensions: Vec::new(),
       fingerprint: None,
       totp: Vec::new(),
       lock: None,
@@ -327,6 +332,7 @@ impl Profile {
     self.fingerprint_options = s.fingerprint_options.clone();
     self.ephemeral = s.ephemeral;
     self.clear_on_close = s.clear_on_close.clone();
+    self.extensions = s.extensions.clone();
   }
 
   pub fn settings(&self) -> ProfileSettings {
@@ -347,6 +353,7 @@ impl Profile {
       fingerprint_options: self.fingerprint_options.clone(),
       ephemeral: self.ephemeral,
       clear_on_close: self.clear_on_close.clone(),
+      extensions: self.extensions.clone(),
     }
   }
 

@@ -741,3 +741,43 @@ pub fn robot_log(limit: usize) -> Vec<super::robot::Entry> {
 pub fn robot_clear_log() -> CmdResult<()> {
   super::robot::clear_log().map_err(err)
 }
+
+#[tauri::command]
+pub fn extensions_list() -> Vec<Value> {
+  super::extensions::list()
+}
+
+#[tauri::command]
+pub async fn extensions_search(query: String, page: u32) -> CmdResult<Value> {
+  super::extensions::search(&query, page).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn extensions_add(input: super::extensions::AddInput) -> CmdResult<super::extensions::ExtensionEntry> {
+  super::extensions::add(input).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn extensions_set(input: super::extensions::SetInput) -> CmdResult<()> {
+  super::extensions::set(input).map_err(err)
+}
+
+#[tauri::command]
+pub async fn extensions_delete(ids: Vec<String>) -> CmdResult<usize> {
+  super::extensions::delete(ids).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn extensions_assign(input: super::extensions::AssignInput) -> CmdResult<super::BulkResult> {
+  super::extensions::assign(input).map_err(err)
+}
+
+#[tauri::command]
+pub async fn extensions_check_updates(ids: Option<Vec<String>>) -> CmdResult<Vec<Value>> {
+  super::extensions::check_updates(ids).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn extensions_update(ids: Vec<String>) -> CmdResult<Value> {
+  super::extensions::update(ids).await.map_err(err)
+}

@@ -184,6 +184,8 @@ export function Kbd({ children }: { children: ReactNode }) {
   );
 }
 
+const openDialogs: object[] = [];
+
 export function Dialog({
   open,
   onClose,
@@ -214,14 +216,18 @@ export function Dialog({
     const prev = document.activeElement as HTMLElement | null;
     // A child with autoFocus has already taken focus; keep it there.
     if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+    // Escape closes the dialog on top only, not the one it was opened from.
+    const token = {};
+    openDialogs.push(token);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissRef.current) {
+      if (e.key === "Escape" && dismissRef.current && openDialogs[openDialogs.length - 1] === token) {
         e.stopPropagation();
         closeRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
+      openDialogs.splice(openDialogs.indexOf(token), 1);
       window.removeEventListener("keydown", onKey, true);
       prev?.focus?.();
     };

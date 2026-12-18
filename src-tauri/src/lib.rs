@@ -94,6 +94,7 @@ pub fn run() {
       profiles::init(app.handle());
       profiles::launcher::init();
       profiles::robot::init();
+      profiles::extensions::init();
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
@@ -195,6 +196,14 @@ pub fn run() {
       profiles::commands::profiles_import_browsers,
       profiles::commands::profiles_preview_import_file,
       profiles::commands::profiles_import_file,
+      profiles::commands::extensions_list,
+      profiles::commands::extensions_search,
+      profiles::commands::extensions_add,
+      profiles::commands::extensions_set,
+      profiles::commands::extensions_delete,
+      profiles::commands::extensions_assign,
+      profiles::commands::extensions_check_updates,
+      profiles::commands::extensions_update,
       profiles::commands::proxies_list,
       profiles::commands::proxies_save,
       profiles::commands::proxies_delete,

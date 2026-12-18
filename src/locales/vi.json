@@ -197,7 +197,8 @@
         "startup": "Trang khởi động",
         "privacy": "Riêng tư",
         "security": "Mật khẩu",
-        "notes": "Ghi chú"
+        "notes": "Ghi chú",
+        "extensions": "Extension"
       },
       "templateName": "Tên mẫu",
       "fromTemplate": "Dùng mẫu",
@@ -277,7 +278,8 @@
         "proxyParse": "Không đọc được proxy này.",
         "geo": "Vĩ độ phải trong khoảng ±90, kinh độ ±180.",
         "passwordMatch": "Hai mật khẩu không giống nhau."
-      }
+      },
+      "extensionsHint": "Extension {{engine}} trong kho. Extension của nhóm được nạp sẵn; tích thêm extension riêng cho profile này."
     },
     "clear": {
       "cookies": "Cookie",
@@ -641,7 +643,11 @@
         "offline": "Không lấy được IP: {{message}}",
         "timezone_vs_ip": "Múi giờ {{zone}} lệch với múi giờ của IP ({{ipZone}})",
         "locale_vs_ip": "Ngôn ngữ {{locale}} khác quốc gia của IP ({{region}})",
-        "geoip_missing": "Chưa tải cơ sở dữ liệu GeoIP nên không so được với IP"
+        "geoip_missing": "Chưa tải cơ sở dữ liệu GeoIP nên không so được với IP",
+        "extension_proxy": "Extension {{name}} có quyền đổi proxy: trang web có thể thấy IP khác với proxy của profile",
+        "extension_privacy": "Extension {{name}} có quyền đổi cài đặt WebRTC: có thể lộ IP thật",
+        "extension_native": "Extension {{name}} nói chuyện với chương trình trên máy: lưu lượng có thể đi ngoài proxy",
+        "extension_vpn_like": "Extension {{name}} trông giống VPN hoặc proxy: kiểm tra trước khi dùng cùng proxy"
       },
       "adblock": "Chặn quảng cáo (uBlock Origin)",
       "adblockHint": "Addon mặc định của camoucore, nhiều người dùng thật cũng cài.",
@@ -1407,5 +1413,128 @@
       "someFailed_one": "{{count}} trang lỗi",
       "someFailed_other": "{{count}} trang lỗi"
     }
+  },
+  "extensions": {
+    "menu": "Extension…",
+    "groupMenu": "Extension của nhóm…",
+    "addTitle": "Thêm extension",
+    "add": "Thêm",
+    "added": "Đã thêm {{name}} {{version}}",
+    "exists": "Extension này đã có trong kho",
+    "fetching": "Đang tải và giải nén extension…",
+    "source": {
+      "cws": "Chrome Web Store",
+      "amo": "Firefox Add-ons",
+      "file": "Từ file"
+    },
+    "addHint": {
+      "cws": "Dán link hoặc ID của extension trên Chrome Web Store. Extension từ kho này dùng cho profile Camouwolf.",
+      "amo": "Tìm hoặc dán link trên addons.mozilla.org. Extension từ kho này dùng cho profile Camoucat.",
+      "file": "Chọn file .crx (Chrome), .xpi (Firefox), .zip hoặc thư mục extension đã giải nén. Extension từ file không tự cập nhật."
+    },
+    "refPlaceholder": {
+      "cws": "https://chromewebstore.google.com/detail/… hoặc ID 32 ký tự",
+      "amo": "https://addons.mozilla.org/…/addon/… hoặc tên trong link"
+    },
+    "openStore": "Mở kho trong trình duyệt",
+    "searchAmo": "Tìm trên addons.mozilla.org",
+    "search": "Tìm",
+    "noResults": "Không tìm thấy extension nào",
+    "inLibrary": "Đã có",
+    "storePage": "Trang trên kho",
+    "popular": "Extension phổ biến",
+    "chooseFile": "Chọn file…",
+    "chooseFolder": "Chọn thư mục…",
+    "fileKinds": "Extension",
+    "forEngine": "Dùng cho",
+    "notFit": "{{name}} có thể không chạy được trên nhân này (Camouwolf chỉ chạy Manifest V3; Camoucat cần background dạng script)",
+    "notFitShort": "Có thể không chạy",
+    "emptyTitle": "Chưa có extension nào",
+    "emptyBody": "Thêm extension từ Chrome Web Store, Firefox Add-ons hoặc từ file, rồi gán cho profile hoặc cả nhóm.",
+    "filter": {
+      "all": "Tất cả",
+      "camouwolf": "Camouwolf",
+      "camoucat": "Camoucat",
+      "risky": "Có thể lộ IP",
+      "updates": "Có bản mới"
+    },
+    "sideNote": "Extension được tải một lần rồi dùng chung cho mọi profile được gán. Dữ liệu của extension (ví, mật khẩu…) nằm riêng trong từng profile và vẫn giữ nguyên khi extension cập nhật.",
+    "searchLibrary": "Tìm trong kho extension",
+    "noMatch": "Không có extension nào khớp",
+    "enabled": "Bật",
+    "enable": "Bật",
+    "disable": "Tắt",
+    "disabledNote": "Đang tắt: không profile nào nạp",
+    "assign": "Gán",
+    "unassign": "Gỡ khỏi profile…",
+    "details": "Chi tiết",
+    "updateNow": "Cập nhật ngay",
+    "autoUpdateOn": "Bật tự cập nhật",
+    "autoUpdateOff": "Tắt tự cập nhật",
+    "replaceFile": "Thay bằng file mới…",
+    "replaced": "Đã thay {{name}} bằng bản {{version}}",
+    "checkUpdates": "Kiểm tra cập nhật",
+    "updateAll_other": "Cập nhật tất cả ({{count}})",
+    "updatesFound_other": "Có {{count}} extension có bản mới",
+    "upToDate": "Mọi extension đều là bản mới nhất",
+    "updated_other": "Đã cập nhật {{count}} extension",
+    "newRisks": "{{name}} bản mới xin thêm quyền: {{risks}}. Hãy xem lại trước khi dùng với proxy.",
+    "newVersion": "Có bản {{version}}",
+    "newVersionShort": "Bản mới {{version}}",
+    "deleteTitle_other": "Xóa {{count}} extension?",
+    "deleteUsed": "Extension sẽ bị gỡ khỏi mọi profile và nhóm đang dùng. Dữ liệu của extension trong từng profile vẫn còn.",
+    "selected_other": "Đã chọn {{count}}",
+    "usedProfiles_other": "{{count}} profile",
+    "usedGroups": "nhóm {{names}}",
+    "unused": "Chưa gán cho profile nào",
+    "assignTitle_other": "Gán {{count}} extension",
+    "assignForProfiles_other": "Extension cho {{count}} profile",
+    "modeAdd": "Thêm vào",
+    "modeRemove": "Gỡ ra",
+    "assignRun": "Gán",
+    "unassignRun": "Gỡ",
+    "assigned_other": "Đã gán cho {{count}} profile và {{groups}} nhóm",
+    "unassigned_other": "Đã gỡ khỏi {{count}} profile và {{groups}} nhóm",
+    "skippedEngine_other": "{{count}} profile bị bỏ qua vì khác nhân với extension",
+    "forChosenProfiles_other": "Áp dụng cho {{count}} profile đã chọn",
+    "engineNote": "Profile chỉ nạp extension cùng nhân: Camouwolf nạp extension Chrome, Camoucat nạp extension Firefox. Nhóm nhận cả hai loại; mỗi profile trong nhóm nạp loại hợp với nó.",
+    "offEngine": "Có profile đã chọn khác nhân với các extension này: các profile đó sẽ không nhận.",
+    "noneForEngine": "Kho chưa có extension nào cho nhân này",
+    "fromGroup": "Từ nhóm {{name}}",
+    "groupTitle": "Extension của nhóm {{name}}",
+    "groupHint": "Mọi profile trong nhóm nạp các extension này, cộng với extension riêng của từng profile.",
+    "risksTitle": "Nguy cơ lộ IP",
+    "noRisks": "Không thấy quyền nào có thể đưa lưu lượng ra ngoài proxy.",
+    "riskOptional": "(chỉ khi bạn cho phép trong extension)",
+    "risk": {
+      "proxy": "Có quyền đổi proxy của trình duyệt: lưu lượng có thể đi qua máy chủ của extension hoặc đi thẳng, trang web sẽ thấy IP khác với proxy của profile.",
+      "privacy": "Có quyền đổi cài đặt WebRTC: có thể làm lộ IP thật qua WebRTC.",
+      "native": "Nói chuyện được với chương trình trên máy (như ứng dụng VPN): có thể đưa lưu lượng ra ngoài proxy.",
+      "vpn_like": "Tên hoặc mô tả giống extension VPN hay proxy: kiểm tra kỹ trước khi dùng cùng proxy.",
+      "all_traffic": "Xem và chặn được mọi request trên mọi trang (bình thường với trình chặn quảng cáo, ví tiền điện tử)."
+    },
+    "riskShort": {
+      "proxy": "Đổi proxy",
+      "privacy": "WebRTC",
+      "native": "Chương trình ngoài",
+      "vpn_like": "Giống VPN",
+      "all_traffic": "Mọi request"
+    },
+    "d": {
+      "id": "ID",
+      "permissions": "Quyền",
+      "hosts": "Trang được truy cập",
+      "manifest": "Phiên bản manifest",
+      "usedBy": "Profile dùng riêng",
+      "groups": "Nhóm dùng",
+      "autoUpdate": "Tự cập nhật",
+      "fileNoUpdate": "Không (thêm từ file)",
+      "checked": "Kiểm tra lần cuối",
+      "file": "File gốc",
+      "added": "Ngày thêm",
+      "folder": "Thư mục"
+    },
+    "existsFile": "Extension từ file này đã có trong kho. Để cập nhật, dùng “Thay bằng file mới…” trong menu của nó.",
+    "autoUpdated_other": "Đã tự cập nhật {{count}} extension: {{names}}"
   }
 }

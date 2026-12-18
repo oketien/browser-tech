@@ -44,6 +44,8 @@ import {
   withUnlock,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
+import { ExtIcon, RiskBadge } from "@/components/extensions/ExtIcon";
+import { useExtensions, wireExtensions } from "@/lib/extensions";
 
 const OS_LABEL: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
@@ -594,6 +596,9 @@ export function ProfileDetails({ id }: { id: string }) {
                 ? t("profiles.form.block")
                 : `${p.geolocation.latitude}, ${p.geolocation.longitude}`}
           </Item>
+          <Item label={t("profiles.form.tabs.extensions")}>
+            <ProfileExtensions engine={p.engine} own={p.extensions ?? []} groupExts={group?.extensions ?? []} />
+          </Item>
           <Item label={t("profiles.form.startUrls")}>{p.sealed ? t("profiles.details.hidden") : p.startUrls.length ? p.startUrls.join(", ") : "—"}</Item>
           <Item label={t("profiles.details.created")}>{dateTime(p.createdAt, lang)}</Item>
           <Item label={t("profiles.details.lastOpened")}>{dateTime(p.lastOpenedAt, lang)}</Item>
@@ -665,5 +670,30 @@ export function ProfileDetails({ id }: { id: string }) {
         </Section>
       </div>
     </aside>
+  );
+}
+
+/** The extensions the profile loads: its group's and its own, for its engine. */
+function ProfileExtensions({ engine, own, groupExts }: { engine: string; own: string[]; groupExts: string[] }) {
+  const list = useExtensions((s) => s.list);
+  const loaded = useExtensions((s) => s.loaded);
+  const refresh = useExtensions((s) => s.refresh);
+  useEffect(() => {
+    wireExtensions();
+    if (!loaded) void refresh();
+  }, [loaded, refresh]);
+  const ids = [...new Set([...groupExts, ...own])];
+  const used = list.filter((e) => ids.includes(e.id) && e.engine === engine && e.enabled);
+  if (!used.length) return <>—</>;
+  return (
+    <span className="flex flex-col gap-1">
+      {used.map((e) => (
+        <span key={e.id} className="inline-flex items-center gap-1.5">
+          <ExtIcon src={e.icon} size={14} />
+          <span className="truncate">{e.name}</span>
+          <RiskBadge e={e} />
+        </span>
+      ))}
+    </span>
   );
 }

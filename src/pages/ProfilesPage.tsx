@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   Columns3,
+  Blocks,
   Cookie,
   Copy,
   Dices,
@@ -390,6 +391,11 @@ function GroupsPanel() {
               onSelect: () =>
                 openDialog({ kind: "bookmarks", groupId: group.id }),
             },
+            {
+              label: t("extensions.groupMenu"),
+              icon: <Blocks size={13} />,
+              onSelect: () => openDialog({ kind: "groupExtensions", groupId: group.id }),
+            },
             { separator: true },
             {
               label: t("profiles.groups.delete"),
@@ -700,6 +706,11 @@ function rowMenu(ids: string[]): MenuItem[] {
     });
   }
   items.push(
+    {
+      label: t("extensions.menu"),
+      icon: <Blocks size={13} />,
+      onSelect: () => open({ kind: "assignExtensions", ids }),
+    },
     {
       label: t("profiles.actions.moveTo"),
       icon: <FolderInput size={13} />,
