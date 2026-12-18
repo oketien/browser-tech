@@ -2,18 +2,21 @@ import { Blocks, Bot, Cookie, Globe, Network, Users } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { CommandPalette } from "@/components/CommandPalette";
+import { PromptHost } from "@/components/Prompt";
 import { BugReportDialog, ErrorBoundary, Onboarding, OpenLinkDialog, TipBanner, Toasts, WhatsNew } from "@/components/Overlays";
 import { Sidebar } from "@/components/Sidebar";
 import { Button, EmptyState } from "@/components/ui";
 import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
 import { subscribeBrowserEvents } from "@/lib/browsers";
+import { subscribeProfileEvents, useProfiles } from "@/lib/profiles";
 import { api, events, on, type Settings } from "@/lib/ipc";
 import { comboFromEvent, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { type PageId, useApp } from "@/lib/store";
 import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
+import { ProfilesPage } from "@/pages/ProfilesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { recordingShortcut, ShortcutsPage } from "@/pages/ShortcutsPage";
 
@@ -76,13 +79,18 @@ function useBackendEvents() {
       on<string>(events.tray, (action) => {
         if (action === "settings") app.navigate("settings");
         else if (action === "new-profile") runAction("newProfile");
-        else if (action.startsWith("profile:")) app.navigate("profiles");
+        else if (action.startsWith("profile:")) {
+          app.navigate("profiles");
+          useProfiles.getState().setDetails(action.slice("profile:".length));
+        }
       }),
     ];
     const unsubBrowsers = subscribeBrowserEvents();
+    const unsubProfiles = subscribeProfileEvents();
     return () => {
       subs.forEach((p) => void p.then((f) => f()));
       unsubBrowsers();
+      unsubProfiles();
     };
   }, []);
 }
@@ -116,6 +124,8 @@ function Page({ page }: { page: PageId }) {
       return <ShortcutsPage />;
     case "browsers":
       return <BrowsersPage />;
+    case "profiles":
+      return <ProfilesPage />;
     default:
       return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
   }
@@ -162,6 +172,7 @@ export default function App() {
       <WhatsNew />
       <BugReportDialog />
       <OpenLinkDialog />
+      <PromptHost />
       <Toasts />
       <ResizeHandles />
     </div>

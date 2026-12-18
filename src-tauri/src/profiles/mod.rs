@@ -1,0 +1,1507 @@
+//! Profiles: the store, and everything done to profiles that needs no
+//! running browser. Launching (group E) builds on `set_running`,
+//! `seal_data`/`unseal_data` and the history log here.
+//!
+//! On disk, one folder per profile under `profiles/`:
+//! - profile.json: the profile; a locked profile leaves its secrets out
+//! - secrets.enc: those secrets, encrypted with the profile password
+//! - fingerprint.json: the full fingerprint record the engine drew
+//! - data/: the browser's user data; data.sealed when encrypted at rest
+//! - downloads/, history.jsonl, screenshot.png
+//!
+//! Errors meant for the window start with a code in brackets
+//! ("[locked] ..."), which it reads to react (ask for the password, ...).
+
+pub mod archive;
+pub mod commands;
+pub mod library;
+pub mod model;
+pub mod secure;
+pub mod zipdir;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use chrono::Utc;
+use once_cell::sync::{Lazy, OnceCell};
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter};
+
+use crate::{engine, paths, settings};
+use library::Library;
+pub use model::*;
+use secure::SecretKey;
+
+pub const CHANGED_EVENT: &str = "profiles://changed";
+pub const LIBRARY_EVENT: &str = "library://changed";
+pub const JOB_EVENT: &str = "profiles://job";
+
+const SEALED_MAGIC: &[u8; 8] = b"CAMOUSEA";
+
+static APP: OnceCell<AppHandle> = OnceCell::new();
+static STORE: Lazy<RwLock<Store>> = Lazy::new(|| RwLock::new(Store::default()));
+/// Keys of the locked profiles unlocked in this session.
+static KEYS: Lazy<Mutex<HashMap<String, SecretKey>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// Profiles whose browser is open (group E keeps this current).
+static RUNNING: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+/// Profiles some job is working on (sealing, cloning, exporting).
+static BUSY: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+static CANCELLED: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+
+#[derive(Default)]
+pub struct Store {
+  pub profiles: BTreeMap<String, Profile>,
+  pub library: Library,
+}
+
+/* ------------------------------------------------------------ errors */
+
+pub fn coded(code: &str, message: impl std::fmt::Display) -> anyhow::Error {
+  anyhow!("[{code}] {message}")
+}
+
+/* ------------------------------------------------------------ paths */
+
+pub fn profile_dir(id: &str) -> PathBuf {
+  paths::get().profiles_dir.join(id)
+}
+
+pub fn data_dir(id: &str) -> PathBuf {
+  profile_dir(id).join("data")
+}
+
+pub fn downloads_dir(id: &str) -> PathBuf {
+  profile_dir(id).join("downloads")
+}
+
+fn library_file() -> PathBuf {
+  paths::get().root.join("library.json")
+}
+
+fn check_id(id: &str) -> Result<()> {
+  if valid_id(id) {
+    Ok(())
+  } else {
+    Err(coded("bad_request", format!("bad profile id {id:?}")))
+  }
+}
+
+/* ------------------------------------------------------------ startup */
+
+pub fn init(app: &AppHandle) {
+  let _ = APP.set(app.clone());
+  if let Err(e) = load() {
+    tracing::error!("could not load profiles: {e:#}");
+  }
+  std::thread::spawn(|| loop {
+    let days = settings::get().trash_retention_days;
+    match purge_trash(days) {
+      Ok(0) => {}
+      Ok(n) => tracing::info!(count = n, "emptied old profiles from the trash"),
+      Err(e) => tracing::warn!("trash cleanup failed: {e:#}"),
+    }
+    std::thread::sleep(Duration::from_secs(6 * 3600));
+  });
+}
+
+fn load() -> Result<()> {
+  let mut library: Library = match std::fs::read(library_file()) {
+    Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+      let backup = library_file().with_extension(format!("broken-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
+      let _ = std::fs::copy(library_file(), &backup);
+      tracing::warn!("library.json unreadable ({e}); kept a copy at {}", backup.display());
+      Library::default()
+    }),
+    Err(_) => Library::default(),
+  };
+  let seeded = library.seeded;
+  library.seed(settings::get().language == "vi");
+  library.sanitize();
+
+  let mut profiles = BTreeMap::new();
+  let dir = &paths::get().profiles_dir;
+  for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+    let entry = entry?;
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let path = entry.path();
+    // Left over from a create, clone or import that did not finish.
+    if name.starts_with(".creating-") || name.starts_with(".importing-") || name.starts_with(".deleting-") {
+      let _ = std::fs::remove_dir_all(&path);
+      continue;
+    }
+    if !valid_id(&name) || !path.join("profile.json").is_file() {
+      continue;
+    }
+    match read_profile(&path) {
+      Ok(mut p) => {
+        p.id = name.clone();
+        sanitize_profile(&mut p);
+        if p.group_id.as_deref().is_some_and(|g| !library.has_group(g)) {
+          p.group_id = None;
+        }
+        if p.status_id.as_deref().is_some_and(|s| !library.has_status(s)) {
+          p.status_id = None;
+        }
+        library.learn_tags(&p.tags);
+        profiles.insert(name, p);
+      }
+      Err(e) => tracing::warn!(profile = %name, "skipped a profile that could not be read: {e:#}"),
+    }
+  }
+  tracing::info!(count = profiles.len(), "profiles loaded");
+  let mut store = STORE.write();
+  store.profiles = profiles;
+  store.library = library;
+  if !seeded {
+    save_library(&store.library)?;
+  }
+  Ok(())
+}
+
+fn read_profile(dir: &Path) -> Result<Profile> {
+  let bytes = std::fs::read(dir.join("profile.json"))?;
+  let mut p: Profile = serde_json::from_slice(&bytes)?;
+  if p.lock.is_some() {
+    // Whatever a hand edit left in the file, a locked profile shows nothing.
+    p.take_secrets();
+  }
+  Ok(p)
+}
+
+/* ------------------------------------------------------------ saving */
+
+fn save_library(lib: &Library) -> Result<()> {
+  paths::write_atomic(&library_file(), &serde_json::to_vec_pretty(lib)?)?;
+  Ok(())
+}
+
+/// Write a profile: secrets go to secrets.enc when it is locked (and only
+/// while unlocked: a sealed profile's secrets are not in memory to write).
+fn write_profile(p: &Profile) -> Result<()> {
+  let dir = profile_dir(&p.id);
+  std::fs::create_dir_all(&dir)?;
+  let mut disk = p.clone();
+  if p.lock.is_some() {
+    let secrets = disk.take_secrets();
+    if let Some(key) = KEYS.lock().get(&p.id) {
+      let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&secrets)?);
+      paths::write_atomic(&dir.join("secrets.enc"), &secure::seal(key, &bytes))?;
+    }
+  }
+  paths::write_atomic(&dir.join("profile.json"), &serde_json::to_vec_pretty(&disk)?)?;
+  Ok(())
+}
+
+fn read_secrets(id: &str, key: &SecretKey) -> Result<Secrets> {
+  match std::fs::read(profile_dir(id).join("secrets.enc")) {
+    Ok(bytes) => Ok(serde_json::from_slice(&secure::open(key, &bytes)?)?),
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Secrets::default()),
+    Err(e) => Err(e.into()),
+  }
+}
+
+/* ------------------------------------------------------------ events */
+
+fn app() -> Option<&'static AppHandle> {
+  APP.get()
+}
+
+pub fn is_sealed(p: &Profile) -> bool {
+  p.lock.is_some() && !KEYS.lock().contains_key(&p.id)
+}
+
+pub fn is_running(id: &str) -> bool {
+  RUNNING.lock().contains(id)
+}
+
+/// What the window sees: no lock salt, no TOTP secrets, plus state flags.
+pub fn view(p: &Profile) -> Value {
+  let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
+  let dir = profile_dir(&p.id);
+  if let Value::Object(o) = &mut v {
+    o.insert(
+      "lock".into(),
+      match &p.lock {
+        Some(l) => json!({ "hint": l.hint, "encryptData": l.encrypt_data }),
+        None => Value::Null,
+      },
+    );
+    o.insert(
+      "totp".into(),
+      Value::Array(
+        p.totp
+          .iter()
+          .map(|t| json!({ "id": t.id, "label": t.label, "issuer": t.issuer, "algorithm": t.algorithm, "digits": t.digits, "period": t.period }))
+          .collect(),
+      ),
+    );
+    o.insert("locked".into(), json!(p.lock.is_some()));
+    o.insert("sealed".into(), json!(is_sealed(p)));
+    o.insert("running".into(), json!(is_running(&p.id)));
+    o.insert("busy".into(), json!(BUSY.lock().contains(&p.id)));
+    o.insert("dataSealed".into(), json!(dir.join("data.sealed").is_file()));
+    let shot = dir.join("screenshot.png");
+    o.insert(
+      "screenshotAt".into(),
+      shot
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .map(|t| json!(chrono::DateTime::<Utc>::from(t)))
+        .unwrap_or(Value::Null),
+    );
+  }
+  v
+}
+
+fn emit_changed(upserted: &[String], removed: &[String]) {
+  let Some(app) = app() else { return };
+  let store = STORE.read();
+  let views: Vec<Value> = upserted.iter().filter_map(|id| store.profiles.get(id)).map(view).collect();
+  let _ = app.emit(CHANGED_EVENT, json!({ "upserted": views, "removed": removed }));
+}
+
+fn emit_library() {
+  if let Some(app) = app() {
+    let _ = app.emit(LIBRARY_EVENT, &STORE.read().library);
+  }
+}
+
+fn emit_job(payload: Value) {
+  if let Some(app) = app() {
+    let _ = app.emit(JOB_EVENT, payload);
+  }
+}
+
+/* ------------------------------------------------------------ history */
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+  pub at: chrono::DateTime<Utc>,
+  pub kind: String,
+  #[serde(default, skip_serializing_if = "Value::is_null")]
+  pub detail: Value,
+}
+
+const HISTORY_MAX_BYTES: u64 = 1 << 20;
+
+pub fn log_history(id: &str, kind: &str, detail: Value) {
+  let file = profile_dir(id).join("history.jsonl");
+  let entry = HistoryEntry { at: Utc::now(), kind: kind.into(), detail };
+  let write = || -> std::io::Result<()> {
+    // Keep the newest half when the log grows past its cap.
+    if file.metadata().map(|m| m.len()).unwrap_or(0) > HISTORY_MAX_BYTES {
+      let text = std::fs::read_to_string(&file).unwrap_or_default();
+      let lines: Vec<&str> = text.lines().collect();
+      let keep = lines[lines.len() / 2..].join("\n") + "\n";
+      paths::write_atomic(&file, keep.as_bytes())?;
+    }
+    let mut f = paths::open_private(&file, true)?;
+    writeln!(f, "{}", serde_json::to_string(&entry).unwrap_or_default())
+  };
+  if let Err(e) = write() {
+    tracing::debug!(profile = id, "history not written: {e}");
+  }
+}
+
+pub fn history(id: &str, limit: usize) -> Result<Vec<HistoryEntry>> {
+  check_id(id)?;
+  let file = profile_dir(id).join("history.jsonl");
+  let Ok(f) = std::fs::File::open(&file) else { return Ok(Vec::new()) };
+  let mut out: Vec<HistoryEntry> =
+    std::io::BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect();
+  out.reverse();
+  out.truncate(limit.max(1));
+  Ok(out)
+}
+
+/* ------------------------------------------------------------ reads */
+
+pub fn list() -> Vec<Value> {
+  STORE.read().profiles.values().map(view).collect()
+}
+
+pub fn get(id: &str) -> Result<Profile> {
+  STORE.read().profiles.get(id).cloned().ok_or_else(|| coded("not_found", format!("no profile {id}")))
+}
+
+pub fn library() -> Library {
+  STORE.read().library.clone()
+}
+
+/// Every profile that names this build (the Browsers page warns before removing it).
+pub fn using_build(engine: &str, build: &str) -> Vec<String> {
+  STORE
+    .read()
+    .profiles
+    .values()
+    .filter(|p| p.deleted_at.is_none() && p.engine == engine && p.browser_version.as_deref() == Some(build))
+    .map(|p| p.name.clone())
+    .collect()
+}
+
+/* ------------------------------------------------------------ guards */
+
+fn require_unlocked(p: &Profile) -> Result<()> {
+  if is_sealed(p) {
+    return Err(coded("locked", format!("“{}” is locked", p.name)));
+  }
+  Ok(())
+}
+
+fn require_idle(p: &Profile) -> Result<()> {
+  if is_running(&p.id) {
+    return Err(coded("running", format!("“{}” is open; close it first", p.name)));
+  }
+  if BUSY.lock().contains(&p.id) {
+    return Err(coded("busy", format!("“{}” is busy with another task", p.name)));
+  }
+  Ok(())
+}
+
+/// Hold a profile for a long task; released on drop.
+struct BusyGuard(Vec<String>);
+
+impl BusyGuard {
+  fn take(ids: &[String]) -> Result<Self> {
+    let mut busy = BUSY.lock();
+    if let Some(id) = ids.iter().find(|id| busy.contains(*id)) {
+      return Err(coded("busy", format!("profile {id} is busy with another task")));
+    }
+    busy.extend(ids.iter().cloned());
+    Ok(Self(ids.to_vec()))
+  }
+}
+
+impl Drop for BusyGuard {
+  fn drop(&mut self) {
+    {
+      let mut busy = BUSY.lock();
+      for id in &self.0 {
+        busy.remove(id);
+      }
+    }
+    // Views sent while the task ran still say "busy"; send them again.
+    emit_changed(&self.0, &[]);
+  }
+}
+
+/* ------------------------------------------------------------ helpers */
+
+fn new_id() -> String {
+  uuid::Uuid::new_v4().to_string()
+}
+
+fn next_order(store: &Store) -> f64 {
+  store.profiles.values().map(|p| p.order).fold(-1.0, f64::max) + 1.0
+}
+
+/// Names for N profiles. `{n}` is the number, `{0n}` the number padded to
+/// the width of the last one, `{name}` the base name, `{date}` today.
+pub fn make_name(pattern: &str, base: &str, number: u32, last: u32, count: u32) -> String {
+  let base = if base.trim().is_empty() { "Profile" } else { base.trim() };
+  let pattern = pattern.trim();
+  let pattern = if pattern.is_empty() {
+    if count <= 1 {
+      return base.to_string();
+    }
+    "{name} {n}"
+  } else {
+    pattern
+  };
+  let width = last.to_string().len();
+  let out = pattern
+    .replace("{0n}", &format!("{number:0width$}"))
+    .replace("{n}", &number.to_string())
+    .replace("{name}", base)
+    .replace("{date}", &chrono::Local::now().format("%Y-%m-%d").to_string());
+  if count > 1 && out == pattern && !pattern.contains("{n}") && !pattern.contains("{0n}") {
+    format!("{out} {number}")
+  } else {
+    out
+  }
+}
+
+fn validate_refs(s: &mut ProfileSettings, lib: &Library) {
+  if s.group_id.as_deref().is_some_and(|g| !lib.has_group(g)) {
+    s.group_id = None;
+  }
+  if s.status_id.as_deref().is_some_and(|x| !lib.has_status(x)) {
+    s.status_id = None;
+  }
+}
+
+/// Deep merge; null removes.
+fn merge(target: &mut Value, patch: Value) {
+  match (target, patch) {
+    (Value::Object(t), Value::Object(p)) => {
+      for (k, v) in p {
+        if v.is_null() {
+          t.remove(&k);
+        } else {
+          merge(t.entry(k).or_insert(Value::Null), v);
+        }
+      }
+    }
+    (t, p) => *t = p,
+  }
+}
+
+/// Draw a fingerprint with the engine into `dir`; the summary.
+async fn draw_fingerprint(engine_id: &str, os: &str, s: &ProfileSettings, dir: &Path) -> Result<Value> {
+  let os = if os == "auto" || os.is_empty() { Value::Null } else { json!(os) };
+  let locale = if s.locale.mode == "manual" && !s.locale.value.is_empty() {
+    json!(s.locale.value.split(',').next().unwrap_or("").trim())
+  } else {
+    Value::Null
+  };
+  let fo = &s.fingerprint_options;
+  let params = json!({
+    "engine": engine_id,
+    "os": os,
+    "locale": locale,
+    "screen": fo.get("screen").cloned().unwrap_or(Value::Null),
+    "cpu": fo.get("cpu").cloned().unwrap_or(Value::Null),
+    "dir": dir,
+  });
+  let timeout = engine::allowed("fingerprint.generate").unwrap_or(Duration::from_secs(180));
+  engine::get().call("fingerprint.generate", params, timeout).await.map_err(|e| coded("fingerprint", e))
+}
+
+/* ------------------------------------------------------------ create */
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CreateInput {
+  pub settings: ProfileSettings,
+  pub count: u32,
+  pub name_pattern: String,
+  pub start_number: u32,
+  pub password: Option<String>,
+  pub password_hint: String,
+  pub encrypt_data: bool,
+  pub job_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobResult {
+  pub job_id: String,
+  pub ids: Vec<String>,
+  pub failed: usize,
+  pub cancelled: bool,
+  pub error: Option<String>,
+}
+
+pub fn cancel_job(job_id: &str) {
+  CANCELLED.lock().insert(job_id.to_string());
+}
+
+fn take_cancelled(job_id: &str) -> bool {
+  CANCELLED.lock().remove(job_id)
+}
+
+pub async fn create(input: CreateInput) -> Result<JobResult> {
+  let mut s = input.settings.clone();
+  sanitize(&mut s);
+  let count = input.count.clamp(1, 500);
+  let start = if input.start_number == 0 { 1 } else { input.start_number };
+  let job_id = input.job_id.clone().unwrap_or_else(new_id);
+  {
+    let mut store = STORE.write();
+    validate_refs(&mut s, &store.library);
+    if store.library.learn_tags(&s.tags) {
+      save_library(&store.library)?;
+      drop(store);
+      emit_library();
+    }
+  }
+  let base_name = if s.name.is_empty() {
+    let n = STORE.read().profiles.len() + 1;
+    format!("Profile {n}")
+  } else {
+    s.name.clone()
+  };
+  let lock = match input.password.as_deref().map(str::trim) {
+    Some(pw) if !pw.is_empty() => {
+      let pw = pw.to_string();
+      let (salt, check, key) = tokio::task::spawn_blocking(move || secure::new_lock(&pw)).await??;
+      Some((LockInfo { salt, check, hint: input.password_hint.trim().chars().take(200).collect(), encrypt_data: input.encrypt_data }, key))
+    }
+    _ => None,
+  };
+
+  let mut ids = Vec::new();
+  let mut failed = 0usize;
+  let mut error = None;
+  let mut cancelled = false;
+  emit_job(json!({ "jobId": job_id, "kind": "create", "done": 0, "total": count, "failed": 0 }));
+  for i in 0..count {
+    if take_cancelled(&job_id) {
+      cancelled = true;
+      break;
+    }
+    let id = new_id();
+    let staging = paths::get().profiles_dir.join(format!(".creating-{id}"));
+    std::fs::create_dir_all(&staging)?;
+    let summary = match draw_fingerprint(&s.engine, &s.os, &s, &staging).await {
+      Ok(v) => v,
+      Err(e) => {
+        let _ = std::fs::remove_dir_all(&staging);
+        failed += 1;
+        error = Some(e.to_string());
+        // The same cause (no engine, an OS this engine cannot claim) would
+        // fail every other one too.
+        tracing::warn!("profile create stopped: {e:#}");
+        break;
+      }
+    };
+    let mut p = Profile { id: id.clone(), ..Default::default() };
+    p.apply_settings(&s);
+    p.name = make_name(&input.name_pattern, &base_name, start + i, start + count - 1, count);
+    p.os = summary.get("os").and_then(Value::as_str).unwrap_or("windows").to_string();
+    p.fingerprint = Some(summary);
+    if let Some((info, key)) = &lock {
+      p.lock = Some(info.clone());
+      KEYS.lock().insert(id.clone(), key.clone());
+    }
+    std::fs::rename(&staging, profile_dir(&id))?;
+    {
+      let mut store = STORE.write();
+      p.order = next_order(&store);
+      write_profile(&p)?;
+      store.profiles.insert(id.clone(), p);
+    }
+    log_history(&id, "created", json!({ "engine": s.engine }));
+    ids.push(id.clone());
+    emit_changed(&[id], &[]);
+    emit_job(json!({ "jobId": job_id, "kind": "create", "done": i + 1, "total": count, "failed": failed }));
+  }
+  take_cancelled(&job_id);
+  emit_job(json!({ "jobId": job_id, "kind": "create", "done": ids.len(), "total": count, "failed": failed, "finished": true, "cancelled": cancelled, "error": error }));
+  if ids.is_empty() {
+    if let Some(e) = &error {
+      bail!("{e}");
+    }
+  }
+  Ok(JobResult { job_id, ids, failed, cancelled, error })
+}
+
+/* ------------------------------------------------------------ edit */
+
+/// Keys a locked profile still lets you change: where it is filed.
+const ORGANIZE_KEYS: &[&str] = &["groupId", "tags", "statusId", "pinned", "order"];
+
+pub async fn update(id: &str, patch: Value) -> Result<Value> {
+  check_id(id)?;
+  let Value::Object(mut patch) = patch else { bail!("[bad_request] the patch must be an object") };
+  for k in PROTECTED_KEYS {
+    patch.remove(*k);
+  }
+  for k in ["locked", "sealed", "running", "busy", "dataSealed", "screenshotAt"] {
+    patch.remove(k);
+  }
+  let before = get(id)?;
+  if !patch.keys().all(|k| ORGANIZE_KEYS.contains(&k.as_str())) {
+    require_unlocked(&before)?;
+  }
+  let os_change = patch.get("os").and_then(Value::as_str).map(str::to_string).filter(|o| o != &before.os && o != "auto");
+  if let Some(os) = &os_change {
+    if !OSES.contains(&os.as_str()) {
+      bail!("[bad_request] unknown OS {os}");
+    }
+    require_idle(&before)?;
+  }
+  patch.remove("os");
+  let changed: Vec<String> = patch.keys().cloned().collect();
+
+  let mut merged = serde_json::to_value(&before)?;
+  merge(&mut merged, Value::Object(patch));
+  let mut after: Profile = serde_json::from_value(merged).map_err(|e| coded("bad_request", e))?;
+  after.id = before.id.clone();
+  sanitize_profile(&mut after);
+  {
+    let mut store = STORE.write();
+    let mut s = after.settings();
+    validate_refs(&mut s, &store.library);
+    after.group_id = s.group_id;
+    after.status_id = s.status_id;
+    after.updated_at = Utc::now();
+    if store.library.learn_tags(&after.tags) {
+      save_library(&store.library)?;
+    }
+    write_profile(&after)?;
+    store.profiles.insert(id.to_string(), after);
+  }
+  emit_library();
+  if !changed.is_empty() {
+    log_history(id, "edited", json!({ "fields": changed }));
+  }
+  if let Some(os) = os_change {
+    regenerate(id, Some(os)).await?;
+  }
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BulkPatch {
+  /// Fields to set on every profile (proxy, groupId, statusId, locale, ...).
+  pub set: serde_json::Map<String, Value>,
+  pub tags_add: Vec<String>,
+  pub tags_remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkResult {
+  pub updated: Vec<String>,
+  /// Locked, open or busy: left as they were.
+  pub skipped: Vec<String>,
+}
+
+pub fn bulk_update(ids: &[String], patch: BulkPatch) -> Result<BulkResult> {
+  let mut set = patch.set;
+  for k in PROTECTED_KEYS.iter().chain(&["os", "name"]) {
+    set.remove(*k);
+  }
+  let organize_only = set.keys().all(|k| ORGANIZE_KEYS.contains(&k.as_str()));
+  let mut result = BulkResult::default();
+  {
+    let mut store = STORE.write();
+    let mut tags_add = Vec::new();
+    for t in &patch.tags_add {
+      let t: String = t.trim().chars().take(50).collect();
+      if !t.is_empty() {
+        tags_add.push(t);
+      }
+    }
+    if store.library.learn_tags(&tags_add) {
+      save_library(&store.library)?;
+    }
+    let lib = store.library.clone();
+    for id in ids {
+      let Some(before) = store.profiles.get(id).cloned() else { continue };
+      if (!organize_only && is_sealed(&before)) || (set.contains_key("engine") && is_running(id)) {
+        result.skipped.push(id.clone());
+        continue;
+      }
+      let mut merged = serde_json::to_value(&before)?;
+      merge(&mut merged, Value::Object(set.clone()));
+      let mut after: Profile = serde_json::from_value(merged).map_err(|e| coded("bad_request", e))?;
+      for t in &tags_add {
+        if !after.tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+          after.tags.push(t.clone());
+        }
+      }
+      after.tags.retain(|t| !patch.tags_remove.iter().any(|r| r.eq_ignore_ascii_case(t)));
+      sanitize_profile(&mut after);
+      let mut s = after.settings();
+      validate_refs(&mut s, &lib);
+      after.group_id = s.group_id;
+      after.status_id = s.status_id;
+      after.updated_at = Utc::now();
+      write_profile(&after)?;
+      store.profiles.insert(id.clone(), after);
+      result.updated.push(id.clone());
+    }
+  }
+  for id in &result.updated {
+    log_history(id, "edited", json!({ "fields": set.keys().collect::<Vec<_>>(), "bulk": true }));
+  }
+  emit_library();
+  emit_changed(&result.updated, &[]);
+  Ok(result)
+}
+
+/// Manual order: the ids in the order they should show.
+pub fn reorder(ids: &[String]) -> Result<()> {
+  let mut store = STORE.write();
+  let mut slots: Vec<f64> = ids.iter().filter_map(|id| store.profiles.get(id)).map(|p| p.order).collect();
+  slots.sort_by(f64::total_cmp);
+  // Reuse the positions the moved profiles held, so profiles not in this
+  // view keep their place relative to them.
+  slots.dedup();
+  while slots.len() < ids.len() {
+    let last = slots.last().copied().unwrap_or(0.0);
+    slots.push(last + 1.0);
+  }
+  for (id, order) in ids.iter().zip(slots) {
+    if let Some(p) = store.profiles.get_mut(id) {
+      if p.order != order {
+        p.order = order;
+        write_profile(p)?;
+      }
+    }
+  }
+  drop(store);
+  emit_changed(ids, &[]);
+  Ok(())
+}
+
+/* ------------------------------------------------------------ fingerprint and engine */
+
+/// A new fingerprint (optionally for another OS); the old one is replaced.
+pub async fn regenerate(id: &str, os: Option<String>) -> Result<Value> {
+  check_id(id)?;
+  let p = get(id)?;
+  require_unlocked(&p)?;
+  require_idle(&p)?;
+  let _busy = BusyGuard::take(&[id.to_string()])?;
+  let os = os.unwrap_or_else(|| p.os.clone());
+  let summary = draw_fingerprint(&p.engine, &os, &p.settings(), &profile_dir(id)).await?;
+  {
+    let mut store = STORE.write();
+    let Some(p) = store.profiles.get_mut(id) else { bail!("[not_found] profile is gone") };
+    p.os = summary.get("os").and_then(Value::as_str).unwrap_or(&os).to_string();
+    p.fingerprint = Some(summary);
+    p.updated_at = Utc::now();
+    write_profile(p)?;
+  }
+  log_history(id, "fingerprint", json!({ "os": os }));
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+/// Move a profile to the other engine: a fingerprint for it, and the old
+/// browser data set aside (data.<engine>) until it is carried over.
+pub async fn switch_engine(id: &str, engine_id: &str, version: Option<String>) -> Result<Value> {
+  check_id(id)?;
+  if !ENGINES.contains(&engine_id) {
+    bail!("[bad_request] unknown engine {engine_id}");
+  }
+  let p = get(id)?;
+  require_unlocked(&p)?;
+  require_idle(&p)?;
+  if p.engine == engine_id {
+    return update(id, json!({ "browserVersion": version })).await;
+  }
+  let _busy = BusyGuard::take(&[id.to_string()])?;
+  let staging = paths::get().profiles_dir.join(format!(".creating-{}", new_id()));
+  std::fs::create_dir_all(&staging)?;
+  let drawn = draw_fingerprint(engine_id, &p.os, &p.settings(), &staging).await;
+  let summary = match drawn {
+    Ok(v) => v,
+    Err(e) => {
+      let _ = std::fs::remove_dir_all(&staging);
+      // Camouwolf cannot claim every OS: retry with any it can.
+      if e.to_string().contains("cannot claim") {
+        std::fs::create_dir_all(&staging)?;
+        match draw_fingerprint(engine_id, "auto", &p.settings(), &staging).await {
+          Ok(v) => v,
+          Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+          }
+        }
+      } else {
+        return Err(e);
+      }
+    }
+  };
+  let dir = profile_dir(id);
+  std::fs::rename(staging.join("fingerprint.json"), dir.join("fingerprint.json"))?;
+  let _ = std::fs::remove_dir_all(&staging);
+  let old_data = data_dir(id);
+  if old_data.exists() {
+    let aside = dir.join(format!("data.{}", p.engine));
+    if aside.exists() {
+      std::fs::remove_dir_all(&aside)?;
+    }
+    std::fs::rename(&old_data, &aside)?;
+  }
+  {
+    let mut store = STORE.write();
+    let Some(p) = store.profiles.get_mut(id) else { bail!("[not_found] profile is gone") };
+    p.previous_engine = Some(p.engine.clone());
+    p.engine = engine_id.to_string();
+    p.browser_version = version;
+    p.os = summary.get("os").and_then(Value::as_str).unwrap_or("windows").to_string();
+    p.fingerprint = Some(summary);
+    p.updated_at = Utc::now();
+    write_profile(p)?;
+  }
+  log_history(id, "engine", json!({ "from": p.engine, "to": engine_id }));
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+/* ------------------------------------------------------------ clone */
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CloneInput {
+  pub id: String,
+  pub count: u32,
+  pub name_pattern: String,
+  /// Copy the browser data (cookies, logins, history) too.
+  pub copy_data: bool,
+  /// Draw a new fingerprint for each copy (two profiles with one
+  /// fingerprint can be linked by sites).
+  pub new_fingerprint: bool,
+  pub job_id: Option<String>,
+}
+
+pub async fn clone_profile(input: CloneInput) -> Result<JobResult> {
+  check_id(&input.id)?;
+  let src = get(&input.id)?;
+  require_unlocked(&src)?;
+  if input.copy_data {
+    require_idle(&src)?;
+  }
+  let count = input.count.clamp(1, 100);
+  let job_id = input.job_id.clone().unwrap_or_else(new_id);
+  let key = KEYS.lock().get(&src.id).cloned();
+  let src_dir = profile_dir(&src.id);
+  let _busy = if input.copy_data { Some(BusyGuard::take(&[src.id.clone()])?) } else { None };
+  let mut ids = Vec::new();
+  let mut error = None;
+  let mut cancelled = false;
+  emit_job(json!({ "jobId": job_id, "kind": "clone", "done": 0, "total": count, "failed": 0 }));
+  for i in 0..count {
+    if take_cancelled(&job_id) {
+      cancelled = true;
+      break;
+    }
+    let id = new_id();
+    let staging = paths::get().profiles_dir.join(format!(".creating-{id}"));
+    std::fs::create_dir_all(&staging)?;
+    let step = async {
+      let summary = if input.new_fingerprint {
+        Some(draw_fingerprint(&src.engine, &src.os, &src.settings(), &staging).await?)
+      } else {
+        let fp = src_dir.join("fingerprint.json");
+        if fp.exists() {
+          std::fs::copy(&fp, staging.join("fingerprint.json"))?;
+        }
+        None
+      };
+      if input.copy_data {
+        let (from, to) = (src_dir.clone(), staging.clone());
+        tokio::task::spawn_blocking(move || -> Result<()> {
+          zipdir::copy_dir(&from.join("data"), &to.join("data"), &zipdir::skip_volatile)?;
+          if from.join("data.sealed").is_file() {
+            std::fs::copy(from.join("data.sealed"), to.join("data.sealed"))?;
+          }
+          Ok(())
+        })
+        .await??;
+      }
+      Ok::<_, anyhow::Error>(summary)
+    };
+    let summary = match step.await {
+      Ok(s) => s,
+      Err(e) => {
+        let _ = std::fs::remove_dir_all(&staging);
+        error = Some(e.to_string());
+        break;
+      }
+    };
+    let mut p = src.clone();
+    p.id = id.clone();
+    p.name = if input.name_pattern.trim().is_empty() {
+      if count == 1 {
+        format!("{} (copy)", src.name)
+      } else {
+        format!("{} (copy {})", src.name, i + 1)
+      }
+    } else {
+      make_name(&input.name_pattern, &src.name, i + 1, count, count)
+    };
+    if let Some(s) = summary {
+      p.os = s.get("os").and_then(Value::as_str).unwrap_or(&src.os).to_string();
+      p.fingerprint = Some(s);
+    }
+    let now = Utc::now();
+    p.created_at = now;
+    p.updated_at = now;
+    p.last_opened_at = None;
+    p.open_count = 0;
+    p.run_seconds = 0;
+    p.deleted_at = None;
+    std::fs::rename(&staging, profile_dir(&id))?;
+    if let Some(k) = &key {
+      KEYS.lock().insert(id.clone(), k.clone());
+    }
+    {
+      let mut store = STORE.write();
+      p.order = next_order(&store);
+      write_profile(&p)?;
+      store.profiles.insert(id.clone(), p);
+    }
+    log_history(&id, "cloned", json!({ "from": src.id, "fromName": src.name, "data": input.copy_data }));
+    ids.push(id.clone());
+    emit_changed(&[id], &[]);
+    emit_job(json!({ "jobId": job_id, "kind": "clone", "done": i + 1, "total": count, "failed": 0 }));
+  }
+  take_cancelled(&job_id);
+  emit_job(json!({ "jobId": job_id, "kind": "clone", "done": ids.len(), "total": count, "failed": usize::from(error.is_some()), "finished": true, "cancelled": cancelled, "error": error }));
+  if ids.is_empty() {
+    if let Some(e) = &error {
+      bail!("{e}");
+    }
+  }
+  Ok(JobResult { job_id, ids, failed: usize::from(error.is_some()), cancelled, error })
+}
+
+/* ------------------------------------------------------------ trash */
+
+pub fn trash(ids: &[String]) -> Result<BulkResult> {
+  let mut result = BulkResult::default();
+  {
+    let mut store = STORE.write();
+    for id in ids {
+      let Some(p) = store.profiles.get_mut(id) else { continue };
+      if is_running(id) || BUSY.lock().contains(id) {
+        result.skipped.push(id.clone());
+        continue;
+      }
+      if p.deleted_at.is_none() {
+        p.deleted_at = Some(Utc::now());
+        write_profile(p)?;
+        result.updated.push(id.clone());
+      }
+    }
+  }
+  for id in &result.updated {
+    log_history(id, "trashed", Value::Null);
+  }
+  emit_changed(&result.updated, &[]);
+  Ok(result)
+}
+
+pub fn restore(ids: &[String]) -> Result<BulkResult> {
+  let mut result = BulkResult::default();
+  {
+    let mut store = STORE.write();
+    for id in ids {
+      let Some(p) = store.profiles.get_mut(id) else { continue };
+      if p.deleted_at.take().is_some() {
+        write_profile(p)?;
+        result.updated.push(id.clone());
+      }
+    }
+  }
+  for id in &result.updated {
+    log_history(id, "restored", Value::Null);
+  }
+  emit_changed(&result.updated, &[]);
+  Ok(result)
+}
+
+/// Gone for good: the folder is renamed first, so a crash halfway never
+/// leaves half a profile that still loads.
+pub fn delete_permanently(ids: &[String]) -> Result<BulkResult> {
+  let mut result = BulkResult::default();
+  let mut doomed = Vec::new();
+  {
+    let mut store = STORE.write();
+    for id in ids {
+      if !store.profiles.contains_key(id) {
+        continue;
+      }
+      if is_running(id) || BUSY.lock().contains(id) {
+        result.skipped.push(id.clone());
+        continue;
+      }
+      let dir = profile_dir(id);
+      let gone = paths::get().profiles_dir.join(format!(".deleting-{id}"));
+      if dir.exists() {
+        if let Err(e) = std::fs::rename(&dir, &gone) {
+          tracing::warn!(profile = %id, "could not delete: {e}");
+          result.skipped.push(id.clone());
+          continue;
+        }
+        doomed.push(gone);
+      }
+      store.profiles.remove(id);
+      KEYS.lock().remove(id);
+      result.updated.push(id.clone());
+    }
+  }
+  emit_changed(&[], &result.updated);
+  std::thread::spawn(move || {
+    for dir in doomed {
+      if let Err(e) = std::fs::remove_dir_all(&dir) {
+        tracing::warn!(dir = %dir.display(), "could not remove a deleted profile's folder: {e}");
+      }
+    }
+  });
+  Ok(result)
+}
+
+pub fn empty_trash() -> Result<BulkResult> {
+  let ids: Vec<String> = STORE.read().profiles.values().filter(|p| p.deleted_at.is_some()).map(|p| p.id.clone()).collect();
+  delete_permanently(&ids)
+}
+
+/// Delete profiles that have sat in the trash longer than `days` (0: never).
+pub fn purge_trash(days: u32) -> Result<usize> {
+  if days == 0 {
+    return Ok(0);
+  }
+  let cutoff = Utc::now() - chrono::Duration::days(days as i64);
+  let ids: Vec<String> = STORE
+    .read()
+    .profiles
+    .values()
+    .filter(|p| p.deleted_at.is_some_and(|d| d < cutoff))
+    .map(|p| p.id.clone())
+    .collect();
+  Ok(delete_permanently(&ids)?.updated.len())
+}
+
+/* ------------------------------------------------------------ lock */
+
+fn key_for(p: &Profile, password: Option<&str>) -> Result<SecretKey> {
+  if let Some(k) = KEYS.lock().get(&p.id) {
+    return Ok(k.clone());
+  }
+  let lock = p.lock.as_ref().ok_or_else(|| anyhow!("[bad_request] not locked"))?;
+  let pw = password.filter(|s| !s.is_empty()).ok_or_else(|| coded("password_required", "enter the profile password"))?;
+  secure::unlock(pw, &lock.salt, &lock.check)?.ok_or_else(|| coded("wrong_password", "wrong password"))
+}
+
+pub async fn unlock(id: &str, password: String) -> Result<Value> {
+  check_id(id)?;
+  let p = get(id)?;
+  if p.lock.is_none() || !is_sealed(&p) {
+    return Ok(view(&p));
+  }
+  let id_owned = id.to_string();
+  let (key, secrets) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let key = key_for(&p, Some(&password))?;
+    let secrets = read_secrets(&id_owned, &key)?;
+    Ok((key, secrets))
+  })
+  .await??;
+  KEYS.lock().insert(id.to_string(), key);
+  if let Some(p) = STORE.write().profiles.get_mut(id) {
+    p.put_secrets(secrets);
+  }
+  log_history(id, "unlocked", Value::Null);
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+/// Forget the key: the profile is locked again until the password is given.
+pub fn lock_now(ids: &[String]) -> Result<()> {
+  let mut changed = Vec::new();
+  {
+    let mut store = STORE.write();
+    for id in ids {
+      let Some(p) = store.profiles.get_mut(id) else { continue };
+      if p.lock.is_none() || is_running(id) {
+        continue;
+      }
+      if KEYS.lock().remove(id).is_some() {
+        p.take_secrets();
+        changed.push(id.clone());
+      }
+    }
+  }
+  emit_changed(&changed, &[]);
+  Ok(())
+}
+
+pub fn lock_all() -> Result<()> {
+  let ids: Vec<String> = KEYS.lock().keys().cloned().collect();
+  lock_now(&ids)
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PasswordInput {
+  pub id: String,
+  /// Needed when the profile is locked and not unlocked yet.
+  pub current: Option<String>,
+  /// None or empty: remove the password.
+  pub password: Option<String>,
+  pub hint: String,
+  pub encrypt_data: bool,
+}
+
+/// Set, change or remove a profile's password, and encrypt or decrypt its
+/// browser data to match.
+pub async fn set_password(input: PasswordInput) -> Result<Value> {
+  check_id(&input.id)?;
+  let p = get(&input.id)?;
+  require_idle(&p)?;
+  let _busy = BusyGuard::take(&[p.id.clone()])?;
+  let id = p.id.clone();
+  let job = tokio::task::spawn_blocking(move || -> Result<()> {
+    let old_key = if p.lock.is_some() { Some(key_for(&p, input.current.as_deref())?) } else { None };
+    // Make sure the secrets are in memory before the file changes.
+    if let Some(k) = &old_key {
+      if is_sealed(&p) {
+        let secrets = read_secrets(&p.id, k)?;
+        KEYS.lock().insert(p.id.clone(), k.clone());
+        if let Some(sp) = STORE.write().profiles.get_mut(&p.id) {
+          sp.put_secrets(secrets);
+        }
+      }
+    }
+    let dir = profile_dir(&p.id);
+    let sealed_data = dir.join("data.sealed").is_file();
+    let new_pw = input.password.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    match new_pw {
+      None => {
+        if sealed_data {
+          unseal_data(&p.id, old_key.as_ref().expect("sealed data implies a lock"))?;
+        }
+        let mut store = STORE.write();
+        let sp = store.profiles.get_mut(&p.id).ok_or_else(|| anyhow!("profile is gone"))?;
+        sp.lock = None;
+        sp.updated_at = Utc::now();
+        KEYS.lock().remove(&p.id);
+        write_profile(sp)?;
+        let _ = std::fs::remove_file(dir.join("secrets.enc"));
+        drop(store);
+        log_history(&p.id, "password_removed", Value::Null);
+      }
+      Some(pw) => {
+        if sealed_data {
+          unseal_data(&p.id, old_key.as_ref().expect("sealed data implies a lock"))?;
+        }
+        let (salt, check, key) = secure::new_lock(pw)?;
+        {
+          let mut store = STORE.write();
+          let sp = store.profiles.get_mut(&p.id).ok_or_else(|| anyhow!("profile is gone"))?;
+          sp.lock = Some(LockInfo { salt, check, hint: input.hint.trim().chars().take(200).collect(), encrypt_data: input.encrypt_data });
+          sp.updated_at = Utc::now();
+          KEYS.lock().insert(p.id.clone(), key.clone());
+          write_profile(sp)?;
+        }
+        if input.encrypt_data {
+          seal_data(&p.id, &key)?;
+        }
+        log_history(&p.id, if old_key.is_some() { "password_changed" } else { "password_set" }, json!({ "encryptData": input.encrypt_data }));
+      }
+    }
+    Ok(())
+  });
+  job.await??;
+  emit_changed(&[id.clone()], &[]);
+  Ok(view(&get(&id)?))
+}
+
+/// Encrypt the browser data folder into data.sealed and remove the folder.
+pub fn seal_data(id: &str, key: &SecretKey) -> Result<()> {
+  let dir = profile_dir(id);
+  let data = dir.join("data");
+  if !data.exists() {
+    return Ok(());
+  }
+  let tmp_zip = paths::get().temp_dir.join(format!("seal-{id}.zip"));
+  let result = (|| -> Result<()> {
+    {
+      let f = paths::create_private(&tmp_zip)?;
+      let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(f));
+      zipdir::add_dir(&mut zip, &data, "", &zipdir::skip_volatile, false)?;
+      zip.finish()?;
+    }
+    let out_tmp = dir.join("data.sealed.tmp");
+    {
+      let mut r = std::io::BufReader::new(std::fs::File::open(&tmp_zip)?);
+      let mut w = std::io::BufWriter::new(paths::create_private(&out_tmp)?);
+      w.write_all(SEALED_MAGIC)?;
+      secure::encrypt_stream(key, &mut r, &mut w)?;
+      w.flush()?;
+      w.get_ref().sync_all()?;
+    }
+    std::fs::rename(&out_tmp, dir.join("data.sealed"))?;
+    std::fs::remove_dir_all(&data)?;
+    Ok(())
+  })();
+  let _ = std::fs::remove_file(&tmp_zip);
+  let _ = std::fs::remove_file(dir.join("data.sealed.tmp"));
+  result.with_context(|| format!("encrypting the data of {id}"))
+}
+
+/// Decrypt data.sealed back into the data folder.
+pub fn unseal_data(id: &str, key: &SecretKey) -> Result<()> {
+  let dir = profile_dir(id);
+  let sealed = dir.join("data.sealed");
+  if !sealed.is_file() {
+    return Ok(());
+  }
+  let tmp_zip = paths::get().temp_dir.join(format!("unseal-{id}.zip"));
+  let staging = dir.join("data.unsealing");
+  let result = (|| -> Result<()> {
+    {
+      let mut r = std::io::BufReader::new(std::fs::File::open(&sealed)?);
+      let mut magic = [0u8; 8];
+      std::io::Read::read_exact(&mut r, &mut magic)?;
+      if &magic != SEALED_MAGIC {
+        bail!("data.sealed is not an encrypted data folder");
+      }
+      let mut w = std::io::BufWriter::new(paths::create_private(&tmp_zip)?);
+      secure::decrypt_stream(key, &mut r, &mut w)?;
+      w.flush()?;
+    }
+    let _ = std::fs::remove_dir_all(&staging);
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&tmp_zip)?)?;
+    zipdir::extract_prefix(&mut zip, "", &staging)?;
+    let data = dir.join("data");
+    if data.exists() {
+      std::fs::remove_dir_all(&data)?;
+    }
+    std::fs::rename(&staging, &data)?;
+    std::fs::remove_file(&sealed)?;
+    Ok(())
+  })();
+  let _ = std::fs::remove_file(&tmp_zip);
+  let _ = std::fs::remove_dir_all(&staging);
+  result.with_context(|| format!("decrypting the data of {id}"))
+}
+
+/// Group E: mark a profile open or closed.
+#[allow(dead_code)] // the launcher (group E) calls it
+pub fn set_running(id: &str, running: bool) {
+  if running {
+    RUNNING.lock().insert(id.to_string());
+  } else {
+    RUNNING.lock().remove(id);
+  }
+  emit_changed(&[id.to_string()], &[]);
+}
+
+/// The unlocked key of a profile, for launching (group E).
+pub fn key_of(id: &str) -> Option<SecretKey> {
+  KEYS.lock().get(id).cloned()
+}
+
+/* ------------------------------------------------------------ TOTP */
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotpCode {
+  pub id: String,
+  pub label: String,
+  pub issuer: String,
+  pub code: String,
+  pub remaining: u32,
+  pub period: u32,
+}
+
+pub fn totp_add(id: &str, input: &str, label: &str) -> Result<Value> {
+  check_id(id)?;
+  let spec = secure::parse_totp(input, label).map_err(|e| coded("bad_totp", e))?;
+  {
+    let mut store = STORE.write();
+    let p = store.profiles.get_mut(id).ok_or_else(|| coded("not_found", "no such profile"))?;
+    require_unlocked(p)?;
+    if p.totp.len() >= 50 {
+      bail!("[bad_request] a profile keeps at most 50 codes");
+    }
+    p.totp.push(TotpEntry {
+      id: new_id(),
+      label: spec.label.chars().take(100).collect(),
+      issuer: spec.issuer.chars().take(100).collect(),
+      secret: spec.secret,
+      algorithm: spec.algorithm,
+      digits: spec.digits,
+      period: spec.period,
+    });
+    p.updated_at = Utc::now();
+    write_profile(p)?;
+  }
+  log_history(id, "totp_added", json!({ "label": label }));
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+pub fn totp_remove(id: &str, entry: &str) -> Result<Value> {
+  check_id(id)?;
+  {
+    let mut store = STORE.write();
+    let p = store.profiles.get_mut(id).ok_or_else(|| coded("not_found", "no such profile"))?;
+    require_unlocked(p)?;
+    p.totp.retain(|t| t.id != entry);
+    p.updated_at = Utc::now();
+    write_profile(p)?;
+  }
+  emit_changed(&[id.to_string()], &[]);
+  Ok(view(&get(id)?))
+}
+
+pub fn totp_codes(id: &str) -> Result<Vec<TotpCode>> {
+  check_id(id)?;
+  let p = get(id)?;
+  require_unlocked(&p)?;
+  let now = Utc::now().timestamp().max(0) as u64;
+  p.totp
+    .iter()
+    .map(|t| {
+      let (code, remaining) = secure::totp_code(&t.secret, &t.algorithm, t.digits, t.period, now)?;
+      Ok(TotpCode { id: t.id.clone(), label: t.label.clone(), issuer: t.issuer.clone(), code, remaining, period: t.period })
+    })
+    .collect()
+}
+
+/* ------------------------------------------------------------ data */
+
+pub async fn data_usage(id: &str) -> Result<Value> {
+  check_id(id)?;
+  let p = get(id)?;
+  let dir = profile_dir(id);
+  let sealed = dir.join("data.sealed");
+  if sealed.is_file() {
+    let size = sealed.metadata()?.len();
+    return Ok(json!({ "total": size, "sealed": true }));
+  }
+  let params = json!({ "engine": p.engine, "dir": data_dir(id), "downloadsDir": downloads_dir(id) });
+  let mut v = engine::get()
+    .call("profileData.usage", params, Duration::from_secs(120))
+    .await
+    .map_err(|e| anyhow!(e))?;
+  if let Value::Object(o) = &mut v {
+    o.insert("profileTotal".into(), json!(zipdir::dir_size(&dir)));
+  }
+  Ok(v)
+}
+
+/// Delete kinds of browser data (cookies, history, ...) now.
+pub async fn clear_data(id: &str, kinds: Vec<String>) -> Result<Value> {
+  check_id(id)?;
+  let p = get(id)?;
+  require_unlocked(&p)?;
+  require_idle(&p)?;
+  let kinds: Vec<String> = kinds.into_iter().filter(|k| CLEAR_KINDS.contains(&k.as_str())).collect();
+  if kinds.is_empty() {
+    return Ok(json!({ "freed": 0, "removed": 0 }));
+  }
+  let _busy = BusyGuard::take(&[id.to_string()])?;
+  let key = key_of(id);
+  let sealed = profile_dir(id).join("data.sealed").is_file();
+  if sealed {
+    let (i, k) = (id.to_string(), key.clone().ok_or_else(|| coded("locked", "unlock the profile first"))?);
+    tokio::task::spawn_blocking(move || unseal_data(&i, &k)).await??;
+  }
+  let params = json!({ "engine": p.engine, "dir": data_dir(id), "downloadsDir": downloads_dir(id), "kinds": kinds });
+  let result = engine::get().call("profileData.clear", params, Duration::from_secs(300)).await.map_err(|e| anyhow!(e));
+  if sealed {
+    let (i, k) = (id.to_string(), key.expect("checked above"));
+    tokio::task::spawn_blocking(move || seal_data(&i, &k)).await??;
+  }
+  let result = result?;
+  log_history(id, "data_cleared", json!({ "kinds": kinds }));
+  Ok(result)
+}
+
+pub fn screenshot(id: &str) -> Result<Option<String>> {
+  check_id(id)?;
+  let file = profile_dir(id).join("screenshot.png");
+  match std::fs::read(&file) {
+    Ok(bytes) => Ok(Some(format!("data:image/png;base64,{}", secure::b64(&bytes)))),
+    Err(_) => Ok(None),
+  }
+}
+
+/* ------------------------------------------------------------ library */
+
+pub fn mutate_library<T>(f: impl FnOnce(&mut Library, &mut BTreeMap<String, Profile>) -> Result<(T, Vec<String>)>) -> Result<T> {
+  let (out, touched) = {
+    let mut store = STORE.write();
+    let Store { profiles, library } = &mut *store;
+    let (out, touched) = f(library, profiles)?;
+    library.sanitize();
+    save_library(library)?;
+    for id in &touched {
+      if let Some(p) = profiles.get(id) {
+        write_profile(p)?;
+      }
+    }
+    (out, touched)
+  };
+  emit_library();
+  emit_changed(&touched, &[]);
+  Ok(out)
+}
+
+/// For archive imports: add a profile read from elsewhere.
+pub(crate) fn insert_imported(mut p: Profile, key: Option<SecretKey>) -> Result<String> {
+  let mut store = STORE.write();
+  if let Some(k) = key {
+    KEYS.lock().insert(p.id.clone(), k);
+  }
+  p.order = next_order(&store);
+  let mut s = p.settings();
+  validate_refs(&mut s, &store.library);
+  p.group_id = s.group_id;
+  p.status_id = s.status_id;
+  if store.library.learn_tags(&p.tags) {
+    save_library(&store.library)?;
+  }
+  write_profile(&p)?;
+  let id = p.id.clone();
+  store.profiles.insert(id.clone(), p);
+  Ok(id)
+}
+
+pub(crate) fn store_read() -> parking_lot::RwLockReadGuard<'static, Store> {
+  STORE.read()
+}
+
+pub(crate) fn emit_all_changed(ids: &[String]) {
+  emit_library();
+  emit_changed(ids, &[]);
+}
+
+pub(crate) fn busy_guard(ids: &[String]) -> Result<impl Drop> {
+  BusyGuard::take(ids)
+}
+
+pub(crate) fn require_unlocked_pub(p: &Profile) -> Result<()> {
+  require_unlocked(p)
+}
+
+pub(crate) fn fresh_id() -> String {
+  new_id()
+}
+
+pub(crate) fn reload() -> Result<()> {
+  KEYS.lock().clear();
+  load()?;
+  if let Some(app) = app() {
+    let _ = app.emit(CHANGED_EVENT, json!({ "reset": true, "upserted": list(), "removed": [] }));
+  }
+  emit_library();
+  Ok(())
+}
+
+pub(crate) fn replace_library(lib: Library) -> Result<()> {
+  let mut store = STORE.write();
+  store.library = lib;
+  store.library.sanitize();
+  save_library(&store.library)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn names_for_bulk_create() {
+    assert_eq!(make_name("", "Shop", 1, 1, 1), "Shop");
+    assert_eq!(make_name("", "Shop", 3, 10, 10), "Shop 3");
+    assert_eq!(make_name("{name}-{0n}", "Shop", 7, 120, 120), "Shop-007");
+    assert_eq!(make_name("Acc {n}", "", 2, 5, 5), "Acc 2");
+    assert_eq!(make_name("Fixed", "", 2, 5, 5), "Fixed 2");
+    assert_eq!(make_name("", " ", 1, 1, 1), "Profile");
+  }
+
+  #[test]
+  fn merge_is_deep_and_null_removes() {
+    let mut v = json!({ "a": { "b": 1, "c": 2 }, "d": 1 });
+    merge(&mut v, json!({ "a": { "b": 5, "c": null }, "d": null, "e": [1] }));
+    assert_eq!(v, json!({ "a": { "b": 5 }, "e": [1] }));
+  }
+}

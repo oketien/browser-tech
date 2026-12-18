@@ -41,7 +41,25 @@ Ký hiệu:
 18. Tắt sẵn telemetry của camoucore (CAMOUWOLF_TELEMETRY=0, CAMOUCAT_TELEMETRY=0), có tùy chọn bật lại
 18b. Chuyển profile giữa hai nhân (giữ cookie và bookmark, tạo lại vân tay phù hợp)
 
-## C. Profile: tạo và quản lý
+## C. Profile: tạo và quản lý (phần C1 xong bản đầu 18/12/2026; phần C2 làm sau nhóm E)
+
+C1 đã làm: 19 đến 26, 29, 30, 33, cùng phần lưu trữ và cài đặt của 27, 28, 31, 32. Đã chạy thử đầu cuối trong ứng dụng trên Linux: tạo hàng loạt, sửa, đổi nhân, mật khẩu và mở khóa, mã 2FA, nhóm, nhân bản, sửa hàng loạt, thùng rác và hoàn tác, sao lưu và khôi phục có mật khẩu.
+
+- Vân tay lấy thật từ camoucore (Camouwolf qua `wolfUtils.drawFingerprint`, Camoucat qua `generateFingerprint`), lưu nguyên bản ở `profiles/<id>/fingerprint.json`, profile.json chỉ giữ bản tóm tắt. Nhóm E sẽ truyền bản này vào lúc mở để vân tay giữ nguyên qua mọi lần mở.
+- Mật khẩu: Argon2id ra khóa, XChaCha20-Poly1305 mã hóa proxy, ghi chú, mã 2FA, trang khởi động (secrets.enc). Tùy chọn mã hóa cả thư mục dữ liệu trình duyệt khi đóng (data.sealed).
+- File `.camou` cho xuất, nhập, sao lưu; có thể đặt mật khẩu cho file. Khôi phục kiểu gộp (bỏ qua profile đã có) hoặc thay thế (profile cũ được chuyển sang thư mục riêng, không xóa).
+- File nhạy cảm (profile, secrets, file xuất, file tạm khi mã hóa) tạo với quyền chỉ chủ máy đọc được (0600) trên Linux và macOS.
+
+C2 còn lại, cần nhóm E (mở trình duyệt) xong trước:
+- 27: chụp ảnh màn hình lúc đóng trình duyệt (chỗ lưu và chỗ hiện đã có).
+- 28: ghi lần mở, thời gian chạy (bộ đếm và lịch sử đã có, chờ sự kiện mở và đóng).
+- 31: profile tạm trên RAM và xóa dữ liệu khi đóng (cài đặt và hàm xóa từng loại đã có, chờ gắn vào lúc đóng).
+- 32: chèn bookmark dùng chung của nhóm vào trình duyệt lúc mở (đã sửa và nhập được danh sách).
+- 18b: chuyển cookie và bookmark khi đổi nhân (hiện đổi nhân tạo vân tay mới và cất dữ liệu nhân cũ sang `data.<nhân cũ>`).
+- 34: nhập từ Chrome, Firefox và công cụ khác.
+
+Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ tự hàng và cột) vì công cụ giả lập chuột không kéo thả HTML5 được trong WebKitGTK; cần thử bằng tay.
+
 19. Tạo profile: chọn nhân (Camouwolf hoặc Camoucat), tên, hệ điều hành giả lập, vân tay, proxy, ngôn ngữ, giờ, vị trí, trang khởi động
 20. Tạo hàng loạt (N profile cùng lúc, tự sinh tên và vân tay)
 21. Sửa, nhân bản, đổi tên, xóa, thùng rác và khôi phục, xóa vĩnh viễn

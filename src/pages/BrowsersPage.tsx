@@ -28,6 +28,7 @@ import {
   type InstalledBuild,
   type VerifyResult,
 } from "@/lib/ipc";
+import { useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
 const ENGINE_ORDER: EngineId[] = ["camouwolf", "camoucat"];
@@ -300,6 +301,10 @@ function BuildRow({
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // Profiles pinned to this build fall back to the engine's default once it is gone.
+  const users = useProfiles((st) =>
+    Object.values(st.profiles).filter((p) => !p.deletedAt && p.engine === build.engine && p.browserVersion === build.id).map((p) => p.name),
+  );
 
   const setDefault = () => {
     if (!settings) return;
@@ -392,6 +397,11 @@ function BuildRow({
         }
       >
         <p className="text-sm text-muted">{t("browsers.removeBody", { size: formatBytes(build.size) })}</p>
+        {users.length > 0 && (
+          <p className="mt-2 text-sm text-warning">
+            {t("browsers.removeUsedBy", { count: users.length, names: users.slice(0, 5).join(", ") + (users.length > 5 ? "…" : "") })}
+          </p>
+        )}
       </Dialog>
     </li>
   );

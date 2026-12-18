@@ -1,6 +1,7 @@
 import i18n from "./i18n";
 import { api, errorMessage } from "./ipc";
 import type { ShortcutAction } from "./shortcuts";
+import { useProfiles } from "./profiles";
 import { type PageId, useApp } from "./store";
 
 /** Commands the palette offers besides the shortcut actions. */
@@ -59,7 +60,7 @@ export function runAction(id: ActionId): void {
       break;
     case "newProfile":
       app.navigate("profiles");
-      app.toast("info", i18n.t("placeholder.body", { group: "C" }));
+      useProfiles.getState().openDialog({ kind: "create" });
       break;
     case "search": {
       const field = document.querySelector<HTMLInputElement>("[data-page-search]");

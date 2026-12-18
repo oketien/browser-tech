@@ -83,6 +83,8 @@ pub struct Settings {
   pub node_path: String,
   /// GitHub token for the release feeds (lifts the anonymous rate limit). Optional.
   pub github_token: String,
+  /// Days a deleted profile stays in the trash (0: until emptied by hand).
+  pub trash_retention_days: u32,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -125,6 +127,7 @@ impl Default for Settings {
       auto_update_geoip: true,
       node_path: String::new(),
       github_token: String::new(),
+      trash_retention_days: 30,
       extra: BTreeMap::new(),
     }
   }
@@ -147,6 +150,7 @@ impl Settings {
       self.log_level = "info".into();
     }
     self.log_retention_days = self.log_retention_days.clamp(1, 365);
+    self.trash_retention_days = self.trash_retention_days.min(3650);
     self
   }
 }

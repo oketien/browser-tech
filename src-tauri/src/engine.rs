@@ -231,6 +231,8 @@ impl Engine {
       .env("CAMOU_TMP_DIR", &p.temp_dir)
       .env("CAMOU_CACHE_DIR", &p.cache_dir)
       .env("NODE_ENV", "production")
+      // The fingerprint model (fpgen), on every OS in our own cache.
+      .env("FPGEN_DATA_DIR", engine_cache.join("fpgen"))
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
@@ -425,6 +427,10 @@ pub fn allowed(method: &str) -> Option<Duration> {
     "geoip.sources" | "geoip.status" | "geoip.activate" => Some(Duration::from_secs(30)),
     "geoip.lookup" => Some(Duration::from_secs(60)),
     "geoip.update" => Some(Duration::from_secs(1800)),
+    // The first draw may download the fingerprint model.
+    "fingerprint.osTargets" | "fingerprint.inspect" => Some(Duration::from_secs(30)),
+    "fingerprint.generate" => Some(Duration::from_secs(180)),
+    "profileData.clear" | "profileData.usage" => Some(Duration::from_secs(300)),
     _ => None,
   }
 }

@@ -3,6 +3,7 @@ import { Check, Download, FileArchive, FolderOpen, Keyboard, RefreshCw, ScrollTe
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Card, cx, Dialog, Field, Input, PageHeader, Segmented, Select, Switch } from "@/components/ui";
+import { ProfileSettingsFields } from "@/components/profiles/BackupSettings";
 import { checkForUpdates } from "@/lib/actions";
 import { api, type DefaultBrowserStatus, type Diagnostics, errorMessage, events, on, type Settings, type Theme, type UpdateProgress } from "@/lib/ipc";
 import { useApp } from "@/lib/store";
@@ -403,6 +404,10 @@ export function SettingsPage() {
             <Field label={t("settings.githubToken")} hint={t("settings.githubTokenHint")}>
               <TextSetting type="password" value={settings.githubToken} onSave={(githubToken) => void set({ githubToken })} className="w-72 font-mono text-xs" />
             </Field>
+          </Section>
+
+          <Section id="backup" title={t("settings.sections.backup")}>
+            <ProfileSettingsFields settings={settings} set={set} />
           </Section>
 
           <Section id="logs" title={t("settings.sections.logs")}>

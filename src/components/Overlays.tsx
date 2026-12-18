@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import changelog from "../../CHANGELOG.md?raw";
 import { api, errorMessage, type Theme } from "@/lib/ipc";
 import { formatCombo, resolveShortcuts } from "@/lib/shortcuts";
+import { useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 import { Button, cx, Dialog, Segmented, Select } from "./ui";
 
@@ -24,6 +25,18 @@ export function Toasts() {
           {t.kind === "error" && <AlertTriangle size={17} className="mt-px shrink-0 text-danger" />}
           {t.kind === "info" && <Info size={17} className="mt-px shrink-0 text-accent" />}
           <span className="selectable flex-1 break-words">{t.message}</span>
+          {t.action && (
+            <button
+              type="button"
+              className="shrink-0 font-medium text-accent hover:underline"
+              onClick={() => {
+                dismiss(t.id);
+                t.action?.run();
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
           <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="text-muted hover:text-fg">
             <X size={14} />
           </button>
@@ -236,8 +249,11 @@ export function OpenLinkDialog() {
   const clear = useApp((s) => s.clearLinks);
   const toast = useApp((s) => s.toast);
   const updateSettings = useApp((s) => s.updateSettings);
-  // Profiles arrive with group C; until then there is nothing to pick.
-  const profiles: { id: string; name: string }[] = [];
+  const all = useProfiles((s) => s.profiles);
+  const profiles = useMemo(
+    () => Object.values(all).filter((p) => !p.deletedAt).sort((a, b) => a.name.localeCompare(b.name)),
+    [all],
+  );
   const [picked, setPicked] = useState("");
   const [remember, setRemember] = useState(false);
   if (links.length === 0) return null;

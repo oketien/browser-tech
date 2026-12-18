@@ -5,6 +5,7 @@ mod diagnostics;
 mod engine;
 mod logging;
 mod paths;
+mod profiles;
 mod settings;
 mod tray;
 mod updater;
@@ -90,6 +91,7 @@ pub fn run() {
         tray::create(app.handle())?;
       }
       engine::init(app.handle());
+      profiles::init(app.handle());
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
@@ -146,6 +148,50 @@ pub fn run() {
       commands::engine_restart,
       commands::browsers_check_updates,
       commands::reveal_path,
+      profiles::commands::profiles_list,
+      profiles::commands::library_get,
+      profiles::commands::profiles_create,
+      profiles::commands::profiles_cancel_job,
+      profiles::commands::profiles_update,
+      profiles::commands::profiles_bulk_update,
+      profiles::commands::profiles_reorder,
+      profiles::commands::profiles_clone,
+      profiles::commands::profiles_regenerate,
+      profiles::commands::profiles_switch_engine,
+      profiles::commands::profiles_trash,
+      profiles::commands::profiles_restore,
+      profiles::commands::profiles_delete,
+      profiles::commands::profiles_empty_trash,
+      profiles::commands::profiles_unlock,
+      profiles::commands::profiles_lock,
+      profiles::commands::profiles_lock_all,
+      profiles::commands::profiles_set_password,
+      profiles::commands::profiles_totp_add,
+      profiles::commands::profiles_totp_remove,
+      profiles::commands::profiles_totp_codes,
+      profiles::commands::profiles_history,
+      profiles::commands::profiles_screenshot,
+      profiles::commands::profiles_data_usage,
+      profiles::commands::profiles_clear_data,
+      profiles::commands::profiles_using_build,
+      profiles::commands::profiles_folder,
+      profiles::commands::profiles_export,
+      profiles::commands::profiles_backup,
+      profiles::commands::profiles_inspect_file,
+      profiles::commands::profiles_import,
+      profiles::commands::profiles_restore_backup,
+      profiles::commands::groups_save,
+      profiles::commands::groups_delete,
+      profiles::commands::groups_reorder,
+      profiles::commands::groups_set_bookmarks,
+      profiles::commands::statuses_save,
+      profiles::commands::statuses_delete,
+      profiles::commands::statuses_reorder,
+      profiles::commands::tags_save,
+      profiles::commands::tags_delete,
+      profiles::commands::templates_save,
+      profiles::commands::templates_delete,
+      profiles::commands::fingerprint_os_targets,
     ])
     .build(tauri::generate_context!())
     .expect("error while building the app");

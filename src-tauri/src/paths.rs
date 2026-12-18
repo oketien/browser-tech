@@ -122,11 +122,33 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
     std::process::id()
   ));
-  std::fs::write(&tmp, bytes)?;
-  #[cfg(unix)]
   {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    use std::io::Write;
+    let mut f = create_private(&tmp)?;
+    f.write_all(bytes)?;
   }
   std::fs::rename(&tmp, path)
+}
+
+/// Create (or truncate) a file only the user can read: profiles, secrets and
+/// archives hold cookies and proxy passwords.
+pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+  open_private(path, false)
+}
+
+/// Open a file only the user can read, appending or truncating.
+pub fn open_private(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
+  let mut o = std::fs::OpenOptions::new();
+  o.create(true);
+  if append {
+    o.append(true);
+  } else {
+    o.write(true).truncate(true);
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    o.mode(0o600);
+  }
+  o.open(path)
 }

@@ -1,0 +1,687 @@
+/**
+ * Profiles and their library (groups, statuses, tags, templates) as the
+ * window sees them. The Rust side owns the data and sends changes as events;
+ * this store mirrors it and holds what only the window cares about
+ * (selection, filters, the open dialogs).
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { create } from "zustand";
+import i18n from "@/lib/i18n";
+import { type EngineId, errorMessage, on } from "@/lib/ipc";
+import { useApp } from "@/lib/store";
+
+/* ------------------------------------------------------------ types */
+
+export type TargetOs = "windows" | "macos" | "linux";
+export type ProxyKind = "none" | "http" | "https" | "socks4" | "socks5";
+export type ClearKind = "cookies" | "history" | "cache" | "siteData" | "sessions" | "downloads";
+
+export interface ProxySettings {
+  kind: ProxyKind;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  proxyId: string | null;
+}
+
+export interface AutoValue {
+  mode: "auto" | "manual";
+  value: string;
+}
+
+export interface Geolocation {
+  mode: "auto" | "manual" | "block";
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+}
+
+export type ClearOnClose = Record<ClearKind, boolean>;
+
+export interface ProfileSettings {
+  name: string;
+  engine: EngineId;
+  browserVersion: string | null;
+  os: TargetOs | "auto";
+  groupId: string | null;
+  tags: string[];
+  statusId: string | null;
+  notes: string;
+  proxy: ProxySettings;
+  locale: AutoValue;
+  timezone: AutoValue;
+  geolocation: Geolocation;
+  startUrls: string[];
+  fingerprintOptions: Record<string, unknown>;
+  ephemeral: boolean;
+  clearOnClose: ClearOnClose;
+}
+
+export interface FingerprintSummary {
+  engine: EngineId;
+  os: TargetOs;
+  browser: string;
+  userAgent: string;
+  platform: string;
+  screen: { width: number; height: number };
+  window: { width: number; height: number };
+  devicePixelRatio: number | null;
+  gpu: { vendor: string; renderer: string };
+  cores: number | null;
+  memory: number | null;
+  languages: string[];
+  timezone: string | null;
+  generatedAt: string;
+  size: number;
+}
+
+export interface TotpInfo {
+  id: string;
+  label: string;
+  issuer: string;
+  algorithm: string;
+  digits: number;
+  period: number;
+}
+
+export interface Profile extends Omit<ProfileSettings, "os"> {
+  id: string;
+  os: TargetOs;
+  fingerprint: FingerprintSummary | null;
+  totp: TotpInfo[];
+  lock: { hint: string; encryptData: boolean } | null;
+  pinned: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+  lastOpenedAt: string | null;
+  openCount: number;
+  runSeconds: number;
+  deletedAt: string | null;
+  previousEngine: string | null;
+  locked: boolean;
+  sealed: boolean;
+  running: boolean;
+  busy: boolean;
+  dataSealed: boolean;
+  screenshotAt: string | null;
+}
+
+export interface Bookmark {
+  id: string;
+  title: string;
+  url: string;
+  folder: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  color: string;
+  order: number;
+  bookmarks: Bookmark[];
+  createdAt: string;
+}
+
+export interface Status {
+  id: string;
+  name: string;
+  color: string;
+  order: number;
+}
+
+export interface Tag {
+  name: string;
+  color: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  settings: ProfileSettings;
+  count: number;
+  namePattern: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Library {
+  groups: Group[];
+  statuses: Status[];
+  tags: Tag[];
+  templates: Template[];
+}
+
+export interface JobResult {
+  jobId: string;
+  ids: string[];
+  failed: number;
+  cancelled: boolean;
+  error: string | null;
+}
+
+export interface BulkResult {
+  updated: string[];
+  skipped: string[];
+}
+
+export interface JobEvent {
+  jobId: string;
+  kind: "create" | "clone" | "import" | "profiles" | "backup";
+  done: number;
+  total: number;
+  failed: number;
+  finished?: boolean;
+  cancelled?: boolean;
+  error?: string | null;
+}
+
+export interface TotpCode {
+  id: string;
+  label: string;
+  issuer: string;
+  code: string;
+  remaining: number;
+  period: number;
+}
+
+export interface HistoryEntry {
+  at: string;
+  kind: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface ArchiveInfo {
+  kind: "profiles" | "backup";
+  createdAt: string;
+  appVersion: string;
+  includesData: boolean;
+  includesSettings: boolean;
+  profiles: { id: string; name: string; engine: EngineId; locked: boolean }[];
+  encrypted: boolean;
+}
+
+export interface ExportResult {
+  path: string;
+  profiles: number;
+  bytes: number;
+}
+
+export interface DataUsage {
+  total: number;
+  sealed?: boolean;
+  profileTotal?: number;
+  cookies?: number;
+  history?: number;
+  cache?: number;
+  siteData?: number;
+  sessions?: number;
+  downloads?: number;
+}
+
+export function defaultSettings(engine: EngineId = "camouwolf"): ProfileSettings {
+  return {
+    name: "",
+    engine,
+    browserVersion: null,
+    os: "auto",
+    groupId: null,
+    tags: [],
+    statusId: null,
+    notes: "",
+    proxy: { kind: "none", host: "", port: 0, username: "", password: "", proxyId: null },
+    locale: { mode: "auto", value: "" },
+    timezone: { mode: "auto", value: "" },
+    geolocation: { mode: "auto", latitude: 0, longitude: 0, accuracy: 100 },
+    startUrls: [],
+    fingerprintOptions: {},
+    ephemeral: false,
+    clearOnClose: { cookies: false, history: false, cache: false, siteData: false, sessions: false, downloads: false },
+  };
+}
+
+export function settingsOf(p: Profile): ProfileSettings {
+  return {
+    name: p.name,
+    engine: p.engine,
+    browserVersion: p.browserVersion,
+    os: p.os,
+    groupId: p.groupId,
+    tags: [...p.tags],
+    statusId: p.statusId,
+    notes: p.notes,
+    proxy: { ...p.proxy },
+    locale: { ...p.locale },
+    timezone: { ...p.timezone },
+    geolocation: { ...p.geolocation },
+    startUrls: [...p.startUrls],
+    fingerprintOptions: { ...p.fingerprintOptions },
+    ephemeral: p.ephemeral,
+    clearOnClose: { ...p.clearOnClose },
+  };
+}
+
+/* ------------------------------------------------------------ errors */
+
+/** The code a profile command put in front of its error ("[locked] ..."). */
+export function errorCode(e: unknown): string | null {
+  const m = /^\[([a-z_]+)\]/.exec(errorMessage(e));
+  return m ? m[1] : null;
+}
+
+/** Error text without the code. */
+/** A date and time in the app's language. */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString(i18n.language === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** The message to show for an error: translated when its code has a fixed
+ *  meaning (profiles.errors.<code>), else the backend's own words. */
+export function errorText(e: unknown): string {
+  const raw = errorMessage(e);
+  const m = /^\[([a-z_]+)\]\s*/.exec(raw);
+  if (!m) return raw;
+  const message = raw.slice(m[0].length);
+  const key = `profiles.errors.${m[1]}`;
+  return i18n.exists(key) ? (i18n.t(key, { message }) as string) : message;
+}
+
+/* ------------------------------------------------------------ api */
+
+export const profilesApi = {
+  list: () => invoke<Profile[]>("profiles_list"),
+  library: () => invoke<Library>("library_get"),
+  create: (input: {
+    settings: ProfileSettings;
+    count: number;
+    namePattern: string;
+    startNumber: number;
+    password?: string | null;
+    passwordHint?: string;
+    encryptData?: boolean;
+    jobId?: string;
+  }) => invoke<JobResult>("profiles_create", { input }),
+  cancelJob: (jobId: string) => invoke<void>("profiles_cancel_job", { jobId }),
+  update: (id: string, patch: Record<string, unknown>) => invoke<Profile>("profiles_update", { id, patch }),
+  bulkUpdate: (ids: string[], patch: { set: Record<string, unknown>; tagsAdd?: string[]; tagsRemove?: string[] }) =>
+    invoke<BulkResult>("profiles_bulk_update", { ids, patch }),
+  reorder: (ids: string[]) => invoke<void>("profiles_reorder", { ids }),
+  clone: (input: { id: string; count: number; namePattern: string; copyData: boolean; newFingerprint: boolean; jobId?: string }) =>
+    invoke<JobResult>("profiles_clone", { input }),
+  regenerate: (ids: string[], os?: TargetOs | null) => invoke<BulkResult>("profiles_regenerate", { ids, os: os ?? null }),
+  switchEngine: (ids: string[], engine: EngineId, version: string | null) =>
+    invoke<BulkResult>("profiles_switch_engine", { ids, engine, version }),
+  trash: (ids: string[]) => invoke<BulkResult>("profiles_trash", { ids }),
+  restore: (ids: string[]) => invoke<BulkResult>("profiles_restore", { ids }),
+  remove: (ids: string[]) => invoke<BulkResult>("profiles_delete", { ids }),
+  emptyTrash: () => invoke<BulkResult>("profiles_empty_trash"),
+  unlock: (id: string, password: string) => invoke<Profile>("profiles_unlock", { id, password }),
+  lock: (ids: string[]) => invoke<void>("profiles_lock", { ids }),
+  lockAll: () => invoke<void>("profiles_lock_all"),
+  setPassword: (input: { id: string; current?: string | null; password: string | null; hint: string; encryptData: boolean }) =>
+    invoke<Profile>("profiles_set_password", { input }),
+  totpAdd: (id: string, input: string, label: string) => invoke<Profile>("profiles_totp_add", { id, input, label }),
+  totpRemove: (id: string, entry: string) => invoke<Profile>("profiles_totp_remove", { id, entry }),
+  totpCodes: (id: string) => invoke<TotpCode[]>("profiles_totp_codes", { id }),
+  history: (id: string, limit?: number) => invoke<HistoryEntry[]>("profiles_history", { id, limit }),
+  screenshot: (id: string) => invoke<string | null>("profiles_screenshot", { id }),
+  dataUsage: (id: string) => invoke<DataUsage>("profiles_data_usage", { id }),
+  clearData: (id: string, kinds: ClearKind[]) => invoke<{ freed: number; removed: number }>("profiles_clear_data", { id, kinds }),
+  usingBuild: (engine: EngineId, build: string) => invoke<string[]>("profiles_using_build", { engine, build }),
+  folder: (id: string) => invoke<string>("profiles_folder", { id }),
+  exportFile: (input: { ids: string[]; path: string; password?: string | null; includeData: boolean }) =>
+    invoke<ExportResult>("profiles_export", { input }),
+  backup: (input: { path: string; password?: string | null; includeData: boolean; includeSettings: boolean }) =>
+    invoke<ExportResult>("profiles_backup", { input }),
+  inspectFile: (path: string, password?: string | null) => invoke<ArchiveInfo>("profiles_inspect_file", { path, password: password ?? null }),
+  importFile: (input: { path: string; password?: string | null; only?: string[]; groupId?: string | null }) =>
+    invoke<{ ids: string[]; failed: string[] }>("profiles_import", { input }),
+  restoreBackup: (input: { path: string; password?: string | null; replace: boolean; restoreSettings: boolean }) =>
+    invoke<{ ids: string[]; failed: string[]; skipped: string[]; movedAside: string | null; settingsRestored: boolean }>("profiles_restore_backup", { input }),
+  saveGroup: (input: { id?: string | null; name: string; color?: string }) => invoke<Group>("groups_save", { input }),
+  deleteGroup: (id: string, moveTo: string | null, trashProfiles: boolean) => invoke<void>("groups_delete", { id, moveTo, trashProfiles }),
+  reorderGroups: (ids: string[]) => invoke<void>("groups_reorder", { ids }),
+  setBookmarks: (id: string, bookmarks: Bookmark[]) => invoke<Group>("groups_set_bookmarks", { id, bookmarks }),
+  saveStatus: (input: { id?: string | null; name: string; color: string }) => invoke<Status>("statuses_save", { input }),
+  deleteStatus: (id: string) => invoke<void>("statuses_delete", { id }),
+  reorderStatuses: (ids: string[]) => invoke<void>("statuses_reorder", { ids }),
+  saveTag: (name: string, color: string, oldName?: string | null) => invoke<Tag>("tags_save", { name, color, oldName: oldName ?? null }),
+  deleteTag: (name: string) => invoke<void>("tags_delete", { name }),
+  saveTemplate: (input: { id?: string | null; name: string; settings: ProfileSettings; count?: number; namePattern?: string }) =>
+    invoke<Template>("templates_save", { input }),
+  deleteTemplate: (id: string) => invoke<void>("templates_delete", { id }),
+  osTargets: () => invoke<Record<EngineId, TargetOs[]>>("fingerprint_os_targets"),
+};
+
+/* ------------------------------------------------------------ view */
+
+/** Where the list is looking: everything, no group, a group, or the trash. */
+export type Scope = { kind: "all" } | { kind: "ungrouped" } | { kind: "group"; id: string } | { kind: "trash" } | { kind: "pinned" };
+
+export type SortKey = "manual" | "name" | "createdAt" | "lastOpenedAt" | "updatedAt" | "openCount" | "engine" | "status" | "group";
+
+export interface Filters {
+  engines: EngineId[];
+  oses: TargetOs[];
+  statuses: string[];
+  tags: string[];
+  /** with: has a proxy; without: none. */
+  proxy: "any" | "with" | "without";
+  locked: "any" | "locked" | "unlocked";
+}
+
+export const EMPTY_FILTERS: Filters = { engines: [], oses: [], statuses: [], tags: [], proxy: "any", locked: "any" };
+
+export const ALL_COLUMNS = [
+  "name",
+  "engine",
+  "os",
+  "group",
+  "status",
+  "tags",
+  "proxy",
+  "fingerprint",
+  "notes",
+  "lastOpenedAt",
+  "createdAt",
+  "openCount",
+] as const;
+export type ColumnId = (typeof ALL_COLUMNS)[number];
+export const DEFAULT_COLUMNS: ColumnId[] = ["name", "engine", "os", "group", "status", "tags", "proxy", "lastOpenedAt"];
+
+export interface TablePrefs {
+  columns: ColumnId[];
+  sort: SortKey;
+  desc: boolean;
+}
+
+export function tablePrefs(): TablePrefs {
+  const raw = (useApp.getState().settings as unknown as { profileTable?: Partial<TablePrefs> } | null)?.profileTable;
+  const columns = (raw?.columns ?? DEFAULT_COLUMNS).filter((c): c is ColumnId => (ALL_COLUMNS as readonly string[]).includes(c));
+  if (!columns.includes("name")) columns.unshift("name");
+  return { columns, sort: raw?.sort ?? "manual", desc: raw?.desc ?? false };
+}
+
+export function saveTablePrefs(patch: Partial<TablePrefs>): void {
+  const next = { ...tablePrefs(), ...patch };
+  void useApp.getState().updateSettings({ profileTable: next } as never);
+}
+
+export type Dialog =
+  | { kind: "create"; template?: Template | null; duplicateOf?: Profile | null }
+  | { kind: "edit"; id: string; tab?: string }
+  | { kind: "bulkEdit"; ids: string[] }
+  | { kind: "clone"; id: string }
+  | { kind: "unlock"; id: string; then?: () => void }
+  | { kind: "password"; id: string }
+  | { kind: "export"; ids: string[] }
+  | { kind: "import"; path?: string }
+  | { kind: "library"; tab: "groups" | "statuses" | "tags" | "templates" }
+  | { kind: "bookmarks"; groupId: string }
+  | { kind: "switchEngine"; ids: string[] }
+  | { kind: "confirmDelete"; ids: string[] }
+  | { kind: "deleteGroup"; id: string };
+
+interface ProfilesState {
+  loaded: boolean;
+  profiles: Record<string, Profile>;
+  library: Library;
+  jobs: Record<string, JobEvent>;
+  scope: Scope;
+  search: string;
+  filters: Filters;
+  selected: string[];
+  /** Last row clicked, for shift-click ranges. */
+  anchor: string | null;
+  detailsId: string | null;
+  dialog: Dialog | null;
+
+  refresh: () => Promise<void>;
+  setScope: (scope: Scope) => void;
+  setSearch: (search: string) => void;
+  setFilters: (patch: Partial<Filters>) => void;
+  setSelected: (ids: string[], anchor?: string | null) => void;
+  setDetails: (id: string | null) => void;
+  openDialog: (d: Dialog | null) => void;
+}
+
+export const useProfiles = create<ProfilesState>((set) => ({
+  loaded: false,
+  profiles: {},
+  library: { groups: [], statuses: [], tags: [], templates: [] },
+  jobs: {},
+  scope: { kind: "all" },
+  search: "",
+  filters: EMPTY_FILTERS,
+  selected: [],
+  anchor: null,
+  detailsId: null,
+  dialog: null,
+
+  refresh: async () => {
+    try {
+      const [list, library] = await Promise.all([profilesApi.list(), profilesApi.library()]);
+      set({ profiles: Object.fromEntries(list.map((p) => [p.id, p])), library, loaded: true });
+    } catch (e) {
+      useApp.getState().toast("error", i18n.t("errors.generic", { message: errorText(e) }));
+      set({ loaded: true });
+    }
+  },
+  setScope: (scope) => set({ scope, selected: [], anchor: null }),
+  setSearch: (search) => set({ search }),
+  setFilters: (patch) => set((s) => ({ filters: { ...s.filters, ...patch } })),
+  setSelected: (selected, anchor) => set((s) => ({ selected, anchor: anchor === undefined ? s.anchor : anchor })),
+  setDetails: (detailsId) => set({ detailsId }),
+  openDialog: (dialog) => set({ dialog }),
+}));
+
+/** Keep the store in step with the Rust side. */
+export function subscribeProfileEvents(): () => void {
+  const subs = [
+    on<{ upserted: Profile[]; removed: string[]; reset?: boolean }>("profiles://changed", (e) => {
+      useProfiles.setState((s) => {
+        const profiles = e.reset ? {} : { ...s.profiles };
+        for (const p of e.upserted) profiles[p.id] = p;
+        for (const id of e.removed) delete profiles[id];
+        const selected = s.selected.filter((id) => profiles[id]);
+        return { profiles, selected, detailsId: s.detailsId && profiles[s.detailsId] ? s.detailsId : null };
+      });
+    }),
+    on<Library>("library://changed", (library) => useProfiles.setState({ library })),
+    on<JobEvent>("profiles://job", (e) => {
+      useProfiles.setState((s) => {
+        const jobs = { ...s.jobs };
+        if (e.finished) delete jobs[e.jobId];
+        else jobs[e.jobId] = e;
+        return { jobs };
+      });
+    }),
+  ];
+  void useProfiles.getState().refresh();
+  return () => subs.forEach((p) => void p.then((f) => f()));
+}
+
+/* ------------------------------------------------------------ list logic */
+
+function fold(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+function notesText(html: string): string {
+  return html.replace(/<[^>]*>/g, " ");
+}
+
+export function inScope(p: Profile, scope: Scope): boolean {
+  if (scope.kind === "trash") return p.deletedAt !== null;
+  if (p.deletedAt !== null) return false;
+  if (scope.kind === "ungrouped") return !p.groupId;
+  if (scope.kind === "group") return p.groupId === scope.id;
+  if (scope.kind === "pinned") return p.pinned;
+  return true;
+}
+
+export function matches(p: Profile, search: string, f: Filters, lib: Library): boolean {
+  if (f.engines.length && !f.engines.includes(p.engine)) return false;
+  if (f.oses.length && !f.oses.includes(p.os)) return false;
+  if (f.statuses.length && !f.statuses.includes(p.statusId ?? "")) return false;
+  if (f.tags.length && !f.tags.every((t) => p.tags.some((x) => x.toLowerCase() === t.toLowerCase()))) return false;
+  const hasProxy = p.proxy.kind !== "none" && !!p.proxy.host;
+  if (f.proxy === "with" && !hasProxy) return false;
+  if (f.proxy === "without" && hasProxy) return false;
+  if (f.locked === "locked" && !p.locked) return false;
+  if (f.locked === "unlocked" && p.locked) return false;
+  const q = fold(search.trim());
+  if (!q) return true;
+  const group = lib.groups.find((g) => g.id === p.groupId)?.name ?? "";
+  const status = lib.statuses.find((s) => s.id === p.statusId)?.name ?? "";
+  const hay = fold(
+    [p.name, p.id, p.tags.join(" "), group, status, p.proxy.host, notesText(p.notes), p.fingerprint?.userAgent ?? "", p.engine, p.os].join(" "),
+  );
+  return q.split(/\s+/).every((word) => hay.includes(word));
+}
+
+export function sortProfiles(list: Profile[], key: SortKey, desc: boolean, lib: Library): Profile[] {
+  const groupName = (p: Profile) => lib.groups.find((g) => g.id === p.groupId)?.name ?? "\uffff";
+  const statusOrder = (p: Profile) => lib.statuses.find((s) => s.id === p.statusId)?.order ?? 1e9;
+  const cmp = (a: Profile, b: Profile): number => {
+    switch (key) {
+      case "name":
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+      case "createdAt":
+        return a.createdAt.localeCompare(b.createdAt);
+      case "updatedAt":
+        return a.updatedAt.localeCompare(b.updatedAt);
+      case "lastOpenedAt":
+        return (a.lastOpenedAt ?? "").localeCompare(b.lastOpenedAt ?? "");
+      case "openCount":
+        return a.openCount - b.openCount;
+      case "engine":
+        return a.engine.localeCompare(b.engine);
+      case "status":
+        return statusOrder(a) - statusOrder(b);
+      case "group":
+        return groupName(a).localeCompare(groupName(b));
+      default:
+        return a.order - b.order;
+    }
+  };
+  const sorted = [...list].sort((a, b) => {
+    // Pinned profiles stay on top whatever the sort.
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const c = cmp(a, b);
+    return (desc ? -c : c) || a.order - b.order;
+  });
+  return sorted;
+}
+
+/* ------------------------------------------------------------ actions */
+
+function toast(kind: "success" | "error" | "info", message: string, action?: { label: string; run: () => void }) {
+  useApp.getState().toast(kind, message, action);
+}
+
+/** Run a profile command; a locked profile asks for its password, then retries. */
+export async function withUnlock<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await run();
+  } catch (e) {
+    if (errorCode(e) === "locked") {
+      return new Promise((resolve) => {
+        useProfiles.getState().openDialog({
+          kind: "unlock",
+          id,
+          then: () => {
+            run()
+              .then(resolve)
+              .catch((err) => {
+                toast("error", errorText(err));
+                resolve(undefined);
+              });
+          },
+        });
+      });
+    }
+    toast("error", errorText(e));
+    return undefined;
+  }
+}
+
+export async function trashProfiles(ids: string[]): Promise<void> {
+  try {
+    const r = await profilesApi.trash(ids);
+    const moved = r.updated;
+    if (moved.length)
+      toast("success", i18n.t("profiles.toast.trashed", { count: moved.length }), {
+        label: i18n.t("common.undo"),
+        run: () => void restoreProfiles(moved),
+      });
+    if (r.skipped.length) toast("info", i18n.t("profiles.toast.skippedBusy", { count: r.skipped.length }));
+    useProfiles.getState().setSelected([]);
+  } catch (e) {
+    toast("error", errorText(e));
+  }
+}
+
+export async function restoreProfiles(ids: string[]): Promise<void> {
+  try {
+    const r = await profilesApi.restore(ids);
+    toast("success", i18n.t("profiles.toast.restored", { count: r.updated.length }));
+    useProfiles.getState().setSelected([]);
+  } catch (e) {
+    toast("error", errorText(e));
+  }
+}
+
+export async function deleteProfiles(ids: string[]): Promise<void> {
+  try {
+    const r = await profilesApi.remove(ids);
+    toast("success", i18n.t("profiles.toast.deleted", { count: r.updated.length }));
+    if (r.skipped.length) toast("info", i18n.t("profiles.toast.skippedBusy", { count: r.skipped.length }));
+    useProfiles.getState().setSelected([]);
+  } catch (e) {
+    toast("error", errorText(e));
+  }
+}
+
+export function profileName(id: string): string {
+  return useProfiles.getState().profiles[id]?.name ?? id;
+}
+
+/** Parse what people paste as a proxy: URL, host:port:user:pass, user:pass@host:port. */
+export function parseProxy(text: string): Partial<ProxySettings> | null {
+  const s = text.trim();
+  if (!s) return null;
+  const url = /^(https?|socks4a?|socks5h?|socks):\/\/(?:([^:@/]*)(?::([^@/]*))?@)?([^:/]+|\[[^\]]+\]):(\d+)\/?$/i.exec(s);
+  if (url) {
+    const scheme = url[1].toLowerCase();
+    const kind: ProxyKind = scheme.startsWith("socks4") ? "socks4" : scheme.startsWith("socks") ? "socks5" : scheme === "https" ? "https" : "http";
+    return {
+      kind,
+      username: decodeURIComponent(url[2] ?? ""),
+      password: decodeURIComponent(url[3] ?? ""),
+      host: url[4].replace(/^\[|\]$/g, ""),
+      port: Number(url[5]),
+    };
+  }
+  const at = /^([^:@]+):([^@]*)@([^:]+):(\d+)$/.exec(s);
+  if (at) return { kind: "http", username: at[1], password: at[2], host: at[3], port: Number(at[4]) };
+  const parts = s.split(":");
+  if (parts.length >= 2 && /^\d+$/.test(parts[1])) {
+    return { kind: "http", host: parts[0], port: Number(parts[1]), username: parts[2] ?? "", password: parts.slice(3).join(":") };
+  }
+  return null;
+}
+
+export function proxyLabel(p: ProxySettings): string {
+  if (p.kind === "none" || !p.host) return "";
+  return `${p.kind}://${p.host}:${p.port}`;
+}

@@ -12,7 +12,7 @@ use crate::{browser_updates, default_browser, diagnostics, engine, logging, path
 
 type CmdResult<T> = Result<T, String>;
 
-fn err<E: std::fmt::Display>(e: E) -> String {
+pub(crate) fn err<E: std::fmt::Display>(e: E) -> String {
   let message = logging::redact(&e.to_string());
   tracing::warn!("command failed: {message}");
   message

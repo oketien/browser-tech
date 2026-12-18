@@ -2,6 +2,16 @@
 
 ## 0.1.0
 
+- Trang Profile: bảng danh sách cuộn mượt với hàng nghìn profile, sắp xếp, lọc (nhân, hệ điều hành, trạng thái, thẻ, có proxy hay không, có mật khẩu hay không), tìm kiếm không cần gõ dấu, ẩn hiện và kéo đổi thứ tự cột, chọn nhiều bằng Shift và Ctrl, phím tắt, menu chuột phải.
+- Tạo profile với vân tay thật cho Camouwolf hoặc Camoucat: hệ điều hành giả lập, giới hạn màn hình, hãng CPU, proxy (dán nhanh nhiều dạng), ngôn ngữ, múi giờ, vị trí, trang khởi động, ghi chú định dạng.
+- Tạo hàng loạt đến 500 profile một lần với mẫu tên ({name}, {n}, {0n}, {date}), xem tiến độ và hủy được.
+- Mẫu profile, sửa hàng loạt (mỗi profile một proxy từ danh sách), nhân bản (có thể chép cả dữ liệu, mỗi bản một vân tay mới), đổi nhân, tạo lại vân tay.
+- Nhóm (màu, kéo đổi thứ tự, bookmark dùng chung), trạng thái và thẻ tùy chỉnh, ghim profile lên đầu.
+- Thùng rác có hoàn tác, tự xóa vĩnh viễn sau số ngày chọn trong Cài đặt.
+- Khóa profile bằng mật khẩu, mã hóa proxy, ghi chú, mã 2FA và (tùy chọn) toàn bộ dữ liệu trình duyệt.
+- Mã 2FA (TOTP) theo profile, nhận cả link otpauth://.
+- Bảng chi tiết: tổng quan, vân tay, mã 2FA, ghi chú tự lưu, dung lượng và xóa dữ liệu theo loại, lịch sử hoạt động.
+- Xuất và nhập profile bằng file .camou (có thể đặt mật khẩu), sao lưu và khôi phục toàn bộ trong Cài đặt.
 - Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
 - Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
 - Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.

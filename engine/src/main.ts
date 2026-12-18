@@ -5,8 +5,10 @@
  */
 import { createRequire } from "node:module";
 import * as browsers from "./browsers.js";
+import * as fingerprint from "./fingerprint.js";
 import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
+import * as profileData from "./profileData.js";
 import { log, serve } from "./rpc.js";
 
 const require = createRequire(import.meta.url);
@@ -48,6 +50,13 @@ serve({
   "geoip.update": (p) => geoip.update(p),
   "geoip.activate": (p) => geoip.activate(p as { source: unknown }),
   "geoip.lookup": (p) => geoip.lookup(p),
+
+  "fingerprint.osTargets": () => fingerprint.osTargets(),
+  "fingerprint.generate": (p) => fingerprint.generate(p as fingerprint.GenerateParams),
+  "fingerprint.inspect": (p) => fingerprint.inspect(p as { engine: unknown; dir: unknown }),
+
+  "profileData.clear": (p) => profileData.clear(p),
+  "profileData.usage": (p) => profileData.usage(p),
 });
 
 try {

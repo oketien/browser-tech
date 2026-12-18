@@ -18,6 +18,8 @@ export interface Toast {
   id: number;
   kind: "success" | "error" | "info";
   message: string;
+  /** An optional button, such as "Undo"; clicking it also closes the toast. */
+  action?: { label: string; run: () => void };
 }
 
 interface AppState {
@@ -48,7 +50,7 @@ interface AppState {
   clearLinks: () => void;
   setUpdate: (u: UpdateInfo | null) => void;
   setDark: (dark: boolean) => void;
-  toast: (kind: Toast["kind"], message: string) => void;
+  toast: (kind: Toast["kind"], message: string, action?: Toast["action"]) => void;
   dismissToast: (id: number) => void;
   sound: (kind: SoundKind) => void;
 }
@@ -112,11 +114,12 @@ export const useApp = create<AppState>((set, get) => ({
   setUpdate: (update) => set({ update }),
   setDark: (dark) => set({ dark }),
 
-  toast: (kind, message) => {
+  toast: (kind, message, action) => {
     const id = ++toastSeq;
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message }] }));
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, message, action }] }));
     if (kind === "error") get().sound("error");
-    setTimeout(() => get().dismissToast(id), kind === "error" ? 7000 : 3500);
+    // A toast with a button stays longer, so there is time to use it.
+    setTimeout(() => get().dismissToast(id), kind === "error" || action ? 7000 : 3500);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 

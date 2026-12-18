@@ -39,6 +39,9 @@ export interface Settings {
   autoUpdateGeoip: boolean;
   nodePath: string;
   githubToken: string;
+  trashRetentionDays: number;
+  /** Columns and sort of the profile list. */
+  profileTable?: { columns?: string[]; sort?: string; desc?: boolean };
 }
 
 /* ------------------------------------------------------------ engine */

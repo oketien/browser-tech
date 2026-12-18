@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "camoucore": "0.8.3",
+    "fpgen-js": "1.3.0",
     "maxmind": "^5.1.1",
     "playwright-core": "1.62.1",
     "yauzl": "^3.4.0"

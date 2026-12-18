@@ -1,0 +1,490 @@
+/**
+ * The panel beside the list: everything about one profile, its 2FA codes,
+ * notes, data and history.
+ */
+import {
+  Copy,
+  Dices,
+  FolderOpen,
+  History,
+  ImageOff,
+  KeyRound,
+  Lock,
+  LockOpen,
+  Pencil,
+  Pin,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  X,
+} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { askText } from "@/components/Prompt";
+import { RichTextEditor } from "@/components/profiles/RichText";
+import { Badge, Button, Checkbox, IconButton, Input, cx } from "@/components/ui";
+import { formatBytes } from "@/lib/browsers";
+import { api } from "@/lib/ipc";
+import {
+  type ClearKind,
+  type DataUsage,
+  errorText,
+  type HistoryEntry,
+  type Profile,
+  profilesApi,
+  proxyLabel,
+  type TotpCode,
+  trashProfiles,
+  useProfiles,
+  withUnlock,
+} from "@/lib/profiles";
+import { useApp } from "@/lib/store";
+
+const OS_LABEL: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
+
+function Section({ title, icon, children, actions }: { title: string; icon?: ReactNode; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <section className="border-b border-line px-4 py-3">
+      <div className="mb-2 flex items-center gap-2">
+        {icon && <span className="text-muted">{icon}</span>}
+        <h3 className="flex-1 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Item({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[110px_1fr] gap-2 py-0.5 text-sm">
+      <span className="text-muted">{label}</span>
+      <span className="selectable min-w-0 break-words">{children}</span>
+    </div>
+  );
+}
+
+function duration(seconds: number, lang: string): string {
+  if (!seconds) return "—";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return lang === "vi" ? `${h} giờ ${m} phút` : `${h}h ${m}m`;
+}
+
+function dateTime(iso: string | null | undefined, lang: string): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(lang === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+}
+
+function Totp({ p }: { p: Profile }) {
+  const { t } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const [codes, setCodes] = useState<TotpCode[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [label, setLabel] = useState("");
+  const [now, setNow] = useState(Date.now());
+
+  const load = useCallback(() => {
+    if (p.sealed || p.totp.length === 0) return setCodes([]);
+    profilesApi.totpCodes(p.id).then(setCodes).catch(() => setCodes([]));
+  }, [p.id, p.sealed, p.totp.length]);
+
+  useEffect(load, [load]);
+  // Count down every second and fetch new codes when one runs out.
+  useEffect(() => {
+    if (!codes.length) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [codes.length]);
+  const fetchedAt = useRef(Date.now());
+  useEffect(() => {
+    fetchedAt.current = Date.now();
+  }, [codes]);
+  const elapsed = Math.floor((now - fetchedAt.current) / 1000);
+  useEffect(() => {
+    if (codes.some((c) => c.remaining - elapsed <= 0)) load();
+  }, [elapsed, codes, load]);
+
+  const add = async () => {
+    try {
+      await profilesApi.totpAdd(p.id, secret, label);
+      setSecret("");
+      setLabel("");
+      setAdding(false);
+    } catch (e) {
+      toast("error", errorText(e));
+    }
+  };
+
+  if (p.sealed) return <p className="text-sm text-muted">{t("profiles.details.lockedSecrets")}</p>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {codes.map((c) => {
+        const left = Math.max(0, c.remaining - elapsed);
+        return (
+          <div key={c.id} className="group flex items-center gap-2 rounded-lg bg-panel-2 px-2.5 py-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs text-muted">{c.issuer ? `${c.issuer} · ${c.label}` : c.label}</div>
+              <div className="font-mono text-lg tracking-widest">{c.code.replace(/(\d{3})(?=\d)/g, "$1 ")}</div>
+            </div>
+            <div className="relative h-7 w-7">
+              <svg viewBox="0 0 36 36" className="h-7 w-7 -rotate-90">
+                <circle cx="18" cy="18" r="15" fill="none" stroke="var(--border)" strokeWidth="4" />
+                <circle cx="18" cy="18" r="15" fill="none" stroke={left <= 5 ? "var(--danger)" : "var(--accent)"} strokeWidth="4" strokeDasharray={`${(left / c.period) * 94.2} 94.2`} />
+              </svg>
+              <span className="absolute inset-0 flex items-center justify-center text-[10px]">{left}</span>
+            </div>
+            <IconButton
+              label={t("common.copy")}
+              onClick={() => {
+                void navigator.clipboard.writeText(c.code);
+                toast("success", t("common.copied"));
+              }}
+            >
+              <Copy size={14} />
+            </IconButton>
+            <IconButton label={t("common.delete")} className="opacity-0 group-hover:opacity-100" onClick={() => profilesApi.totpRemove(p.id, c.id).catch((e) => toast("error", errorText(e)))}>
+              <Trash2 size={13} />
+            </IconButton>
+          </div>
+        );
+      })}
+      {adding ? (
+        <div className="flex flex-col gap-2 rounded-lg border border-line p-2">
+          <Input autoFocus placeholder={t("profiles.totp.secretPlaceholder")} value={secret} onChange={(e) => setSecret(e.target.value)} className="font-mono text-xs" />
+          <Input placeholder={t("profiles.totp.label")} value={label} onChange={(e) => setLabel(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button size="sm" onClick={() => setAdding(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button size="sm" variant="primary" disabled={!secret.trim()} onClick={add}>
+              {t("profiles.totp.add")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button size="sm" variant="ghost" className="self-start" onClick={() => setAdding(true)}>
+          <Plus size={13} /> {t("profiles.totp.add")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Notes({ p }: { p: Profile }) {
+  const { t } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const [value, setValue] = useState(p.notes);
+  const timer = useRef<number | null>(null);
+  const pending = useRef<string | null>(null);
+  // Follow outside changes (unlocking reveals the notes, the edit form saves
+  // them) unless there is a local edit not saved yet.
+  useEffect(() => {
+    if (pending.current === null) setValue(p.notes);
+  }, [p.id, p.notes]);
+  const flush = useCallback(() => {
+    if (pending.current === null) return;
+    const notes = pending.current;
+    pending.current = null;
+    profilesApi.update(p.id, { notes }).catch((e) => toast("error", errorText(e)));
+  }, [p.id, toast]);
+  useEffect(() => () => flush(), [flush]);
+  if (p.sealed) return <p className="text-sm text-muted">{t("profiles.details.lockedSecrets")}</p>;
+  return (
+    <RichTextEditor
+      value={value}
+      placeholder={t("profiles.form.notesPlaceholder")}
+      onChange={(html) => {
+        setValue(html);
+        pending.current = html;
+        if (timer.current) window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, 800);
+      }}
+      className="max-h-80"
+    />
+  );
+}
+
+const KINDS: ClearKind[] = ["cookies", "history", "cache", "siteData", "sessions", "downloads"];
+
+function Data({ p }: { p: Profile }) {
+  const { t } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const [usage, setUsage] = useState<DataUsage | null>(null);
+  const [kinds, setKinds] = useState<ClearKind[]>([]);
+  const [busy, setBusy] = useState(false);
+  const load = () => {
+    setBusy(true);
+    profilesApi
+      .dataUsage(p.id)
+      .then(setUsage)
+      .catch((e) => toast("error", errorText(e)))
+      .finally(() => setBusy(false));
+  };
+  const clear = async () => {
+    setBusy(true);
+    const r = await withUnlock(p.id, () => profilesApi.clearData(p.id, kinds));
+    setBusy(false);
+    if (r) {
+      toast("success", t("profiles.data.cleared", { size: formatBytes(r.freed) }));
+      setKinds([]);
+      load();
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      {usage ? (
+        usage.sealed ? (
+          <p className="text-muted">{t("profiles.data.sealed", { size: formatBytes(usage.total) })}</p>
+        ) : (
+          <>
+            <div className="text-muted">{t("profiles.data.total", { size: formatBytes(usage.profileTotal ?? usage.total) })}</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {KINDS.map((k) => (
+                <Checkbox
+                  key={k}
+                  checked={kinds.includes(k)}
+                  onChange={(v) => setKinds(v ? [...kinds, k] : kinds.filter((x) => x !== k))}
+                  label={
+                    <span>
+                      {t(`profiles.clear.${k}`)} <span className="text-xs text-muted">{formatBytes(usage[k] ?? 0)}</span>
+                    </span>
+                  }
+                />
+              ))}
+            </div>
+            <Button size="sm" variant="danger" className="self-start" disabled={!kinds.length || busy || p.running} onClick={clear}>
+              {t("profiles.data.clear")}
+            </Button>
+          </>
+        )
+      ) : (
+        <Button size="sm" className="self-start" onClick={load} disabled={busy}>
+          {busy ? t("common.loading") : t("profiles.data.measure")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function HistoryList({ p }: { p: Profile }) {
+  const { t, i18n } = useTranslation();
+  const [items, setItems] = useState<HistoryEntry[] | null>(null);
+  useEffect(() => {
+    profilesApi.history(p.id, 100).then(setItems).catch(() => setItems([]));
+    // Every change to the profile arrives as a new object: reload then.
+  }, [p]);
+  if (!items) return <p className="text-sm text-muted">{t("common.loading")}</p>;
+  if (!items.length) return <p className="text-sm text-muted">{t("profiles.history.empty")}</p>;
+  return (
+    <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto text-sm">
+      {items.map((h, i) => (
+        <li key={i} className="flex gap-2">
+          <span className="w-32 shrink-0 text-xs text-muted">{dateTime(h.at, i18n.language)}</span>
+          <span className="min-w-0 flex-1">
+            {t(`profiles.history.kinds.${h.kind}`, { defaultValue: h.kind, ...(h.detail ?? {}) })}
+            {h.kind === "closed" && typeof h.detail?.seconds === "number" && <span className="text-muted"> · {duration(h.detail.seconds as number, i18n.language)}</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Screenshot({ p }: { p: Profile }) {
+  const { t } = useTranslation();
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!p.screenshotAt) return setSrc(null);
+    profilesApi.screenshot(p.id).then(setSrc).catch(() => setSrc(null));
+  }, [p.id, p.screenshotAt]);
+  return src ? (
+    <img src={src} alt="" className="aspect-video w-full rounded-lg border border-line object-cover object-top" />
+  ) : (
+    <div className="flex aspect-video w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line text-xs text-muted">
+      <ImageOff size={18} />
+      {t("profiles.details.noScreenshot")}
+    </div>
+  );
+}
+
+export function ProfileDetails({ id }: { id: string }) {
+  const { t, i18n } = useTranslation();
+  const p = useProfiles((s) => s.profiles[id]);
+  const library = useProfiles((s) => s.library);
+  const openDialog = useProfiles((s) => s.openDialog);
+  const toast = useApp((s) => s.toast);
+  if (!p) return null;
+  const group = library.groups.find((g) => g.id === p.groupId);
+  const status = library.statuses.find((s) => s.id === p.statusId);
+  const fp = p.fingerprint;
+  const lang = i18n.language;
+
+  const rename = async () => {
+    const name = await askText(t("profiles.actions.rename"), { initial: p.name });
+    if (name && name.trim() !== p.name) await withUnlock(p.id, () => profilesApi.update(p.id, { name: name.trim() }));
+  };
+
+  return (
+    <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-panel">
+      <div className="flex items-start gap-2 border-b border-line px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <button type="button" className="flex max-w-full items-center gap-1.5 text-left text-base font-semibold hover:text-accent" onClick={rename} title={t("profiles.actions.rename")}>
+            <span className="truncate">{p.name}</span>
+            <Pencil size={12} className="shrink-0 text-muted" />
+          </button>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            <Badge color={p.engine === "camouwolf" ? "#0ea5e9" : "#f97316"}>{p.engine === "camouwolf" ? "Camouwolf" : "Camoucat"}</Badge>
+            <Badge>{OS_LABEL[p.os] ?? p.os}</Badge>
+            {p.browserVersion && <Badge>{p.browserVersion}</Badge>}
+            {p.locked && (
+              <Badge color={p.sealed ? "#ef4444" : "#10b981"}>
+                {p.sealed ? <Lock size={10} /> : <LockOpen size={10} />} {p.sealed ? t("profiles.badges.locked") : t("profiles.badges.unlocked")}
+              </Badge>
+            )}
+            {p.ephemeral && <Badge color="#8b5cf6">{t("profiles.badges.ephemeral")}</Badge>}
+            {p.deletedAt && <Badge color="#ef4444">{t("profiles.badges.trashed")}</Badge>}
+          </div>
+        </div>
+        <IconButton label={t("common.close")} onClick={() => useProfiles.getState().setDetails(null)}>
+          <X size={16} />
+        </IconButton>
+      </div>
+
+      <div className="flex gap-1 border-b border-line px-3 py-2">
+        <Button size="sm" onClick={() => (p.sealed ? openDialog({ kind: "unlock", id: p.id }) : openDialog({ kind: "edit", id: p.id }))}>
+          <Pencil size={13} /> {t("profiles.actions.edit")}
+        </Button>
+        {p.sealed ? (
+          <Button size="sm" onClick={() => openDialog({ kind: "unlock", id: p.id })}>
+            <LockOpen size={13} /> {t("profiles.password.unlock")}
+          </Button>
+        ) : p.locked ? (
+          <Button size="sm" onClick={() => profilesApi.lock([p.id])}>
+            <Lock size={13} /> {t("profiles.actions.lockNow")}
+          </Button>
+        ) : null}
+        <IconButton label={p.pinned ? t("profiles.actions.unpin") : t("profiles.actions.pin")} onClick={() => profilesApi.update(p.id, { pinned: !p.pinned })}>
+          <Pin size={14} className={cx(p.pinned && "fill-current text-accent")} />
+        </IconButton>
+        <IconButton
+          label={t("profiles.actions.openFolder")}
+          onClick={async () => {
+            try {
+              await api.revealPath(await profilesApi.folder(p.id));
+            } catch (e) {
+              toast("error", errorText(e));
+            }
+          }}
+        >
+          <FolderOpen size={14} />
+        </IconButton>
+        <div className="flex-1" />
+        {!p.deletedAt && (
+          <IconButton label={t("profiles.actions.trash")} onClick={() => trashProfiles([p.id])} className="hover:text-danger">
+            <Trash2 size={14} />
+          </IconButton>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="px-4 pt-3">
+          <Screenshot p={p} />
+        </div>
+        <Section title={t("profiles.details.overview")}>
+          <Item label={t("profiles.form.group")}>{group ? <Badge color={group.color}>{group.name}</Badge> : "—"}</Item>
+          <Item label={t("profiles.form.status")}>{status ? <Badge color={status.color}>{status.name}</Badge> : "—"}</Item>
+          <Item label={t("profiles.form.tags")}>
+            {p.tags.length ? (
+              <span className="flex flex-wrap gap-1">
+                {p.tags.map((tag) => (
+                  <Badge key={tag} color={library.tags.find((x) => x.name.toLowerCase() === tag.toLowerCase())?.color}>
+                    {tag}
+                  </Badge>
+                ))}
+              </span>
+            ) : (
+              "—"
+            )}
+          </Item>
+          <Item label={t("profiles.form.tabs.proxy")}>{p.sealed ? t("profiles.details.hidden") : proxyLabel(p.proxy) || t("profiles.details.noProxy")}</Item>
+          <Item label={t("profiles.form.locale")}>{p.locale.mode === "auto" ? t("profiles.details.fromIp") : p.locale.value || "—"}</Item>
+          <Item label={t("profiles.form.timezone")}>{p.timezone.mode === "auto" ? t("profiles.details.fromIp") : p.timezone.value || "—"}</Item>
+          <Item label={t("profiles.form.geolocation")}>
+            {p.geolocation.mode === "auto"
+              ? t("profiles.details.fromIp")
+              : p.geolocation.mode === "block"
+                ? t("profiles.form.block")
+                : `${p.geolocation.latitude}, ${p.geolocation.longitude}`}
+          </Item>
+          <Item label={t("profiles.form.startUrls")}>{p.sealed ? t("profiles.details.hidden") : p.startUrls.length ? p.startUrls.join(", ") : "—"}</Item>
+          <Item label={t("profiles.details.created")}>{dateTime(p.createdAt, lang)}</Item>
+          <Item label={t("profiles.details.lastOpened")}>{dateTime(p.lastOpenedAt, lang)}</Item>
+          <Item label={t("profiles.details.opens")}>
+            {p.openCount} · {duration(p.runSeconds, lang)}
+          </Item>
+          <Item label="ID">
+            <span className="font-mono text-xs">{p.id}</span>
+          </Item>
+        </Section>
+
+        <Section
+          title={t("profiles.details.fingerprint")}
+          icon={<ShieldCheck size={13} />}
+          actions={
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                const r = await withUnlock(p.id, () => profilesApi.regenerate([p.id], null));
+                if (r) toast("success", t("profiles.toast.regenerated", { count: 1 }));
+              }}
+            >
+              <Dices size={13} /> {t("profiles.actions.regenerate")}
+            </Button>
+          }
+        >
+          {fp ? (
+            <>
+              <Item label="User-Agent">
+                <span className="text-xs">{fp.userAgent}</span>
+              </Item>
+              <Item label={t("profiles.details.screen")}>
+                {fp.screen.width}×{fp.screen.height}
+                {fp.devicePixelRatio ? ` @${fp.devicePixelRatio}x` : ""} · {t("profiles.details.window")} {fp.window.width}×{fp.window.height}
+              </Item>
+              <Item label="GPU">
+                <span className="text-xs">{fp.gpu.renderer || "—"}</span>
+              </Item>
+              <Item label="CPU / RAM">
+                {fp.cores ?? "?"} {t("profiles.details.cores")}
+                {fp.memory ? ` · ${fp.memory} GB` : ""}
+              </Item>
+              <Item label={t("profiles.details.languages")}>{fp.languages.join(", ") || "—"}</Item>
+              <Item label={t("profiles.details.generated")}>{dateTime(fp.generatedAt, lang)}</Item>
+            </>
+          ) : (
+            <p className="text-sm text-muted">{t("profiles.details.noFingerprint")}</p>
+          )}
+        </Section>
+
+        <Section title={t("profiles.details.totp")} icon={<KeyRound size={13} />}>
+          <Totp p={p} />
+        </Section>
+
+        <Section title={t("profiles.details.notes")}>
+          <Notes key={p.id} p={p} />
+        </Section>
+
+        <Section title={t("profiles.details.data")}>
+          <Data key={p.id} p={p} />
+        </Section>
+
+        <Section title={t("profiles.details.history")} icon={<History size={13} />}>
+          <HistoryList p={p} />
+        </Section>
+      </div>
+    </aside>
+  );
+}
