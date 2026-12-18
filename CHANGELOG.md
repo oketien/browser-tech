@@ -20,6 +20,9 @@
 - Ảnh xem trước cập nhật trong lúc chạy và khi đóng.
 - Vân tay: sửa từng thông số theo bản trình duyệt đã cài, bộ vân tay máy thật (Camoucat), giữ một số nhóm thông số khi tạo lại, chọn số nhân CPU (Camouwolf), kiểm tra nhất quán với IP của proxy.
 - Riêng tư: chặn WebRTC, ảnh, WebGL, nhiễu canvas, chặn quảng cáo bằng uBlock Origin, DNS qua HTTPS riêng từng profile, hỏi nơi lưu khi tải file, chế độ dùng thông tin máy thật.
+- Bookmark dùng chung của nhóm hiện thành một thư mục trên thanh bookmark của mọi profile trong nhóm, cập nhật mỗi lần mở.
+- Đổi nhân giữ được đăng nhập: cookie và bookmark được chuyển sang nhân mới.
+- Nhập profile từ Chrome, Edge, Brave, Chromium, Firefox trên máy (kèm cookie và bookmark) hoặc từ file danh sách của AdsPower, Dolphin, GoLogin và công cụ khác (CSV, TSV, TXT, JSON).
 - Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
 - Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
 - Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.

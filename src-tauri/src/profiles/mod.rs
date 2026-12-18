@@ -14,6 +14,7 @@
 
 pub mod archive;
 pub mod commands;
+pub mod importer;
 pub mod launcher;
 pub mod library;
 pub mod model;
@@ -828,15 +829,45 @@ pub async fn switch_engine(id: &str, engine_id: &str, version: Option<String>) -
     }
   };
   let dir = profile_dir(id);
+  let key = key_of(id);
+  // The old engine's data, opened if it is sealed, to read what carries over.
+  if dir.join("data.sealed").is_file() {
+    let (i, k) = (id.to_string(), key.clone().ok_or_else(|| anyhow!("[locked] unlock the profile first"))?);
+    tokio::task::spawn_blocking(move || unseal_data(&i, &k)).await??;
+  }
+  let old_data = data_dir(id);
+  let carried = if old_data.exists() {
+    let params = json!({ "engine": p.engine, "dir": old_data });
+    match engine::get().call("transfer.readProfile", params, Duration::from_secs(120)).await {
+      Ok(v) => Some(v),
+      Err(e) => {
+        tracing::warn!(profile = id, "could not read the old engine's cookies and bookmarks: {e}");
+        None
+      }
+    }
+  } else {
+    None
+  };
   std::fs::rename(staging.join("fingerprint.json"), dir.join("fingerprint.json"))?;
   let _ = std::fs::remove_dir_all(&staging);
-  let old_data = data_dir(id);
-  if old_data.exists() {
-    let aside = dir.join(format!("data.{}", p.engine));
-    if aside.exists() {
-      std::fs::remove_dir_all(&aside)?;
+  // Set aside as it was: sealed again when the profile encrypts its data.
+  let encrypts = p.lock.as_ref().is_some_and(|l| l.encrypt_data);
+  for old in [format!("data.{}", p.engine), format!("data.{}.sealed", p.engine)] {
+    let old = dir.join(old);
+    if old.is_dir() {
+      std::fs::remove_dir_all(&old)?;
+    } else if old.is_file() {
+      std::fs::remove_file(&old)?;
     }
-    std::fs::rename(&old_data, &aside)?;
+  }
+  if old_data.exists() {
+    if let (true, Some(k)) = (encrypts, key.clone()) {
+      let i = id.to_string();
+      tokio::task::spawn_blocking(move || seal_data(&i, &k)).await??;
+      std::fs::rename(dir.join("data.sealed"), dir.join(format!("data.{}.sealed", p.engine)))?;
+    } else {
+      std::fs::rename(&old_data, dir.join(format!("data.{}", p.engine)))?;
+    }
   }
   {
     let mut store = STORE.write();
@@ -850,8 +881,48 @@ pub async fn switch_engine(id: &str, engine_id: &str, version: Option<String>) -
     write_profile(p)?;
   }
   log_history(id, "engine", json!({ "from": p.engine, "to": engine_id }));
+  if let Some(v) = carried {
+    match queue_import(id, &v) {
+      Ok((cookies, bookmarks)) => log_history(
+        id,
+        "carried",
+        json!({ "cookies": cookies, "bookmarks": bookmarks, "warnings": v.get("warnings").cloned().unwrap_or(Value::Null) }),
+      ),
+      Err(e) => tracing::warn!(profile = id, "could not queue the carried cookies: {e:#}"),
+    }
+  }
   emit_changed(&[id.to_string()], &[]);
   Ok(view(&get(id)?))
+}
+
+/// File in the data folder the next launch adds cookies and bookmarks from.
+pub const IMPORT_FILE: &str = "camou-import.json";
+
+/// Queues cookies and bookmarks ({cookies, bookmarks}) for the next launch,
+/// merged with any already waiting. The file sits in the data folder, so it
+/// is sealed with it when the profile encrypts its data. Returns how many of
+/// each are waiting.
+pub(crate) fn queue_import(id: &str, add: &Value) -> Result<(usize, usize)> {
+  let p = get(id)?;
+  let key = key_of(id);
+  let dir = profile_dir(id);
+  if dir.join("data.sealed").is_file() {
+    unseal_data(id, key.as_ref().ok_or_else(|| anyhow!("[locked] unlock the profile first"))?)?;
+  }
+  let file = data_dir(id).join(IMPORT_FILE);
+  let mut current: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+  let mut counts = [0usize; 2];
+  for (i, k) in ["cookies", "bookmarks"].into_iter().enumerate() {
+    let mut list = current.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    list.extend(add.get(k).and_then(Value::as_array).cloned().unwrap_or_default());
+    counts[i] = list.len();
+    current[k] = Value::Array(list);
+  }
+  paths::write_atomic(&file, &serde_json::to_vec(&current)?)?;
+  if let (true, Some(k)) = (p.lock.as_ref().is_some_and(|l| l.encrypt_data), key) {
+    seal_data(id, &k)?;
+  }
+  Ok((counts[0], counts[1]))
 }
 
 /* ------------------------------------------------------------ clone */

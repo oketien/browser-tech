@@ -358,7 +358,7 @@
       "title": "Đổi nhân cho {{count}} profile",
       "run": "Đổi nhân",
       "done": "Đã đổi nhân cho {{count}} profile",
-      "explain": "Mỗi profile nhận một vân tay mới hợp với nhân mới. Dữ liệu duyệt web của nhân cũ được giữ riêng trong thư mục profile, chưa chuyển sang nhân mới."
+      "explain": "Mỗi profile nhận một vân tay mới hợp với nhân mới. Cookie và bookmark được chuyển sang nhân mới ở lần mở tới; phần còn lại (lịch sử, mật khẩu đã lưu, extension) được giữ riêng trong thư mục profile."
     },
     "delete": {
       "title": "Xóa vĩnh viễn {{count}} profile?",
@@ -461,7 +461,7 @@
         "engine": "Đổi nhân từ {{from}} sang {{to}}",
         "trashed": "Bỏ vào thùng rác",
         "restored": "Khôi phục",
-        "imported": "Nhập từ file",
+        "imported": "Đã nạp {{cookies}} cookie và {{bookmarks}} bookmark",
         "exported": "Xuất ra file",
         "unlocked": "Mở khóa",
         "password_set": "Đặt mật khẩu",
@@ -475,7 +475,9 @@
         "killed": "Buộc dừng",
         "unresponsive": "Không phản hồi",
         "launch_failed": "Mở thất bại",
-        "seal_failed": "Mã hóa lại dữ liệu thất bại"
+        "seal_failed": "Mã hóa lại dữ liệu thất bại",
+        "carried": "Mang {{cookies}} cookie và {{bookmarks}} bookmark sang nhân mới, nạp ở lần mở tới",
+        "imported_from": "Nhập từ {{source}}: {{cookies}} cookie, {{bookmarks}} bookmark chờ nạp"
       }
     },
     "backup": {
@@ -652,6 +654,37 @@
       },
       "humanize": "Thao tác giống người",
       "humanizeHint": "Khi tự động hóa (API, script), chuột và bàn phím di chuyển, gõ như người thật."
+    },
+    "importOther": {
+      "menu": "Nhập từ trình duyệt hoặc công cụ khác…",
+      "title": "Nhập từ trình duyệt hoặc công cụ khác",
+      "fromBrowsers": "Trình duyệt trên máy",
+      "fromFile": "File từ công cụ khác",
+      "browsersHint": "Mỗi profile trình duyệt được chọn thành một profile mới, có vân tay mới, mang theo cookie và bookmark.",
+      "scanning": "Đang tìm trình duyệt…",
+      "noSources": "Không tìm thấy Chrome, Edge, Brave, Chromium hay Firefox trên máy này.",
+      "hasCookies": "cookie",
+      "hasBookmarks": "bookmark",
+      "takeCookies": "Chép cookie (giữ đăng nhập)",
+      "takeBookmarks": "Chép bookmark",
+      "cookieWarning": "Cookie chứa phiên đăng nhập: ai mở profile mới cũng dùng được các tài khoản đó. Nên đóng trình duyệt gốc trước khi nhập. Trên macOS, máy sẽ hỏi quyền đọc Keychain.",
+      "engineAuto": "Theo trình duyệt gốc",
+      "engineAutoUa": "Theo user agent trong file",
+      "groupFromFile": "Theo cột nhóm trong file",
+      "fileHint": "File CSV, TSV, TXT hoặc JSON xuất từ AdsPower, Dolphin, GoLogin, Multilogin… Dòng đầu là tên cột: tên, proxy (hoặc kiểu/host/port/user/mật khẩu), cookie (JSON hoặc Netscape), ghi chú, thẻ, nhóm, user agent, trang mở. Vân tay được tạo mới; hệ điều hành lấy theo user agent.",
+      "fileKinds": "Danh sách profile",
+      "badProxy": "proxy hỏng, bỏ qua",
+      "badCookies": "cookie lỗi",
+      "capped": "Hiện {{count}} trên {{total}} dòng",
+      "doneBrowsers": "Đã tạo {{count}} profile, chờ nạp {{cookies}} cookie và {{bookmarks}} bookmark ở lần mở đầu",
+      "failed": "{{count}} profile không nhập được: {{names}}",
+      "failedRows": "{{count}} dòng không nhập (dòng {{rows}}): proxy không đọc được hoặc tạo lỗi, xem Nhật ký",
+      "warnings": {
+        "cookies_v20": "Chrome trên Windows khóa cookie bằng khóa riêng của nó (app-bound), không công cụ nào khác đọc được. Bookmark vẫn được chép; hãy xuất cookie bằng extension (Cookie-Editor) rồi nhập file.",
+        "cookies_keyring": "Một số cookie không giải mã được vì không đọc được khóa trong Keychain hoặc kho mật khẩu của hệ thống.",
+        "cookies_key": "Không đọc được khóa mã hóa cookie của trình duyệt.",
+        "cookies_locked": "File cookie đang bị trình duyệt giữ; hãy đóng trình duyệt rồi nhập lại."
+      }
     }
   },
   "settings": {

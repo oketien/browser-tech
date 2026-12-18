@@ -430,7 +430,10 @@ async fn open(p: &Profile) -> Result<Value> {
   let bookmarks = p
     .group_id
     .as_deref()
-    .and_then(|g| STORE.read().library.groups.iter().find(|x| x.id == g).map(|x| serde_json::to_value(&x.bookmarks).unwrap_or(Value::Null)))
+    .and_then(|g| {
+      STORE.read().library.groups.iter().find(|x| x.id == g).map(|x| json!({ "name": x.name, "marks": x.bookmarks }))
+    })
+    // No group: the engine takes a folder left from an earlier group away.
     .unwrap_or(Value::Null);
   let flag = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
   let params = json!({
@@ -460,6 +463,7 @@ async fn open(p: &Profile) -> Result<Value> {
     "humanize": flag("humanize"),
     "bookmarks": bookmarks,
     "windowBounds": screen_bounds(o),
+    "importFile": data_dir(id).join(super::IMPORT_FILE),
     // Values set by hand in the fingerprint form, as camoucore config keys.
     "config": o.get("overrides").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null),
   });
@@ -471,6 +475,11 @@ async fn open(p: &Profile) -> Result<Value> {
     p.last_opened_at = Some(now);
   })?;
   log_history(id, "opened", json!({ "build": build["id"], "geoip": geoip, "proxy": proxy.is_some() }));
+  if let Some(imp) = result.get("imported").filter(|v| {
+    v.get("cookies").and_then(Value::as_u64).unwrap_or(0) + v.get("bookmarks").and_then(Value::as_u64).unwrap_or(0) > 0
+  }) {
+    log_history(id, "imported", imp.clone());
+  }
   if wants_geoip && !geoip {
     notify_window(id, "geoip_missing", None);
   }

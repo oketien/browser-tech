@@ -41,7 +41,7 @@ Ký hiệu:
 18. Tắt sẵn telemetry của camoucore (CAMOUWOLF_TELEMETRY=0, CAMOUCAT_TELEMETRY=0), có tùy chọn bật lại
 18b. Chuyển profile giữa hai nhân (giữ cookie và bookmark, tạo lại vân tay phù hợp)
 
-## C. Profile: tạo và quản lý (phần C1 xong bản đầu 18/12/2026; phần C2 làm sau nhóm E)
+## C. Profile: tạo và quản lý (xong bản đầu 18/12/2026)
 
 C1 đã làm: 19 đến 26, 29, 30, 33, cùng phần lưu trữ và cài đặt của 27, 28, 31, 32. Đã chạy thử đầu cuối trong ứng dụng trên Linux: tạo hàng loạt, sửa, đổi nhân, mật khẩu và mở khóa, mã 2FA, nhóm, nhân bản, sửa hàng loạt, thùng rác và hoàn tác, sao lưu và khôi phục có mật khẩu.
 
@@ -55,10 +55,12 @@ C2 đã làm cùng nhóm E (18/12/2026):
 - 28: số lần mở, lần mở cuối, tổng thời gian chạy, lưu lượng tổng; lịch sử mở, đóng, crash, buộc dừng, treo, mở lỗi. Đã thử trong ứng dụng.
 - 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Chưa thử thật trong ứng dụng.
 
-C2 còn lại:
-- 32: chèn bookmark dùng chung của nhóm vào trình duyệt lúc mở (đã sửa và nhập được danh sách).
-- 18b: chuyển cookie và bookmark khi đổi nhân (hiện đổi nhân tạo vân tay mới và cất dữ liệu nhân cũ sang `data.<nhân cũ>`).
-- 34: nhập từ Chrome, Firefox và công cụ khác.
+C2 phần còn lại, xong 18/12/2026:
+- 32: thư mục bookmark của nhóm nằm trên thanh bookmark, ghi lại mỗi lần mở (đổi tên, thêm, bớt; profile rời nhóm thì thư mục bị gỡ); bookmark riêng của người dùng giữ nguyên. Chromium: file `Default/Bookmarks` có checksum; Firefox: `places.sqlite` (tự tính `url_hash`, đã đối chiếu với Firefox thật). Profile Firefox mới được chạy ẩn một lần để có `places.sqlite`. Đã thử cả hai nhân.
+- 18b: đổi nhân thì cookie và bookmark của nhân cũ được đọc ra (cookie Chromium được giải mã) và nạp vào nhân mới ở lần mở tới, qua chính trình duyệt nên mỗi nhân tự mã hóa theo cách của nó. Dữ liệu nhân cũ cất ở `data.<nhân cũ>` (hoặc `data.<nhân cũ>.sealed` nếu profile mã hóa dữ liệu). File chờ nạp `camou-import.json` nằm trong thư mục dữ liệu nên được mã hóa cùng. Đã thử Camouwolf → Camoucat → Camouwolf (đủ cookie hai chiều) và với profile có mật khẩu.
+- 34: nhập từ Chrome, Edge, Brave, Chromium, Firefox trên máy (mỗi profile trình duyệt thành một profile mới, kèm cookie và bookmark) và từ file CSV, TSV, TXT, JSON của công cụ khác (tên, proxy dạng chuỗi hoặc tách cột, cookie JSON hoặc Netscape, ghi chú, thẻ, nhóm, user agent ra hệ điều hành và nhân, trang mở). Dòng có proxy hỏng bị bỏ qua để không lộ IP thật.
+  - Đã thử trên Linux với dữ liệu giả lập; chưa thử: kho khóa của hệ thống (cookie Chrome v11 trên Linux qua secret-tool, Keychain trên macOS, DPAPI trên Windows).
+  - Giới hạn không vượt được: Chrome 127 trở lên trên Windows khóa cookie bằng app-bound encryption (v20), không công cụ ngoài nào đọc được; ứng dụng báo rõ và vẫn chép bookmark, cookie thì xuất bằng extension rồi nhập file (nhóm G).
 
 Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ tự hàng và cột) vì công cụ giả lập chuột không kéo thả HTML5 được trong WebKitGTK; cần thử bằng tay.
 

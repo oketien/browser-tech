@@ -360,7 +360,7 @@
       "title": "Switch the engine of {{count}} profiles",
       "run": "Switch",
       "done": "Switched {{count}} profiles",
-      "explain": "Each profile gets a new fingerprint that fits the new engine. The old engine's browsing data is kept in the profile's folder, not carried over yet."
+      "explain": "Each profile gets a new fingerprint that suits the new engine. Cookies and bookmarks move to the new engine at its next launch; the rest (history, saved passwords, extensions) is kept aside in the profile's folder."
     },
     "delete": {
       "title": "Delete {{count}} profiles forever?",
@@ -463,7 +463,7 @@
         "engine": "Engine switched from {{from}} to {{to}}",
         "trashed": "Moved to the trash",
         "restored": "Restored",
-        "imported": "Imported from a file",
+        "imported": "Added {{cookies}} cookies and {{bookmarks}} bookmarks",
         "exported": "Exported to a file",
         "unlocked": "Unlocked",
         "password_set": "Password set",
@@ -477,7 +477,9 @@
         "killed": "Force stopped",
         "unresponsive": "Not responding",
         "launch_failed": "Failed to open",
-        "seal_failed": "Re-encrypting the data failed"
+        "seal_failed": "Re-encrypting the data failed",
+        "carried": "Carrying {{cookies}} cookies and {{bookmarks}} bookmarks to the new engine, added at the next launch",
+        "imported_from": "Imported from {{source}}: {{cookies}} cookies and {{bookmarks}} bookmarks waiting"
       }
     },
     "backup": {
@@ -656,6 +658,37 @@
       },
       "humanize": "Human-like input",
       "humanizeHint": "For automation (API, scripts), the mouse moves and keys are typed like a person."
+    },
+    "importOther": {
+      "menu": "Import from a browser or another tool…",
+      "title": "Import from a browser or another tool",
+      "fromBrowsers": "Browsers on this computer",
+      "fromFile": "File from another tool",
+      "browsersHint": "Each browser profile picked becomes a new profile with a new fingerprint, carrying its cookies and bookmarks.",
+      "scanning": "Looking for browsers…",
+      "noSources": "No Chrome, Edge, Brave, Chromium or Firefox found on this computer.",
+      "hasCookies": "cookies",
+      "hasBookmarks": "bookmarks",
+      "takeCookies": "Copy cookies (stay signed in)",
+      "takeBookmarks": "Copy bookmarks",
+      "cookieWarning": "Cookies hold sign-in sessions: whoever opens the new profile can use those accounts. Close the original browser before importing. On macOS you will be asked for Keychain access.",
+      "engineAuto": "Same family as the source",
+      "engineAutoUa": "By the file's user agent",
+      "groupFromFile": "From the file's group column",
+      "fileHint": "A CSV, TSV, TXT or JSON file exported from AdsPower, Dolphin, GoLogin, Multilogin… The first row names the columns: name, proxy (or type/host/port/user/password), cookies (JSON or Netscape), notes, tags, group, user agent, start pages. Fingerprints are drawn anew; the OS follows the user agent.",
+      "fileKinds": "Profile lists",
+      "badProxy": "bad proxy, skipped",
+      "badCookies": "bad cookies",
+      "capped": "Showing {{count}} of {{total}} rows",
+      "doneBrowsers": "Created {{count}} profiles; {{cookies}} cookies and {{bookmarks}} bookmarks are added at their first launch",
+      "failed": "{{count}} profiles could not be imported: {{names}}",
+      "failedRows": "{{count}} rows not imported (rows {{rows}}): unreadable proxy or a creation error, see the Logs",
+      "warnings": {
+        "cookies_v20": "Chrome on Windows binds its cookies to itself (app-bound); no other tool can read them. Bookmarks were copied; export the cookies with an extension (Cookie-Editor) and import that file.",
+        "cookies_keyring": "Some cookies could not be decrypted: the key in the Keychain or the system's password store was not available.",
+        "cookies_key": "The browser's cookie key could not be read.",
+        "cookies_locked": "The browser holds its cookie file; close it and import again."
+      }
     }
   },
   "settings": {

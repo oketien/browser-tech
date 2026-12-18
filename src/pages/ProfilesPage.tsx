@@ -17,6 +17,7 @@ import {
   GripVertical,
   Inbox,
   KeyRound,
+  Globe,
   Layers,
   LayoutGrid,
   Library,
@@ -1609,6 +1610,11 @@ export function ProfilesPage() {
                     onSelect: () => openDialog({ kind: "import" }),
                   },
                   {
+                    label: t("profiles.importOther.menu"),
+                    icon: <Globe size={13} />,
+                    onSelect: () => openDialog({ kind: "importOther" }),
+                  },
+                  {
                     label: t("profiles.actions.exportAll"),
                     icon: <Download size={13} />,
                     disabled: rows.length === 0,
@@ -1697,6 +1703,11 @@ export function ProfilesPage() {
                       label: t("profiles.import.title"),
                       icon: <Upload size={13} />,
                       onSelect: () => openDialog({ kind: "import" }),
+                    },
+                    {
+                      label: t("profiles.importOther.menu"),
+                      icon: <Globe size={13} />,
+                      onSelect: () => openDialog({ kind: "importOther" }),
                     },
                   ]}
                 >

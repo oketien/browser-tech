@@ -16,6 +16,8 @@ import { NewBrowser as NewCatBrowser } from "camoucore/camoucat/sync_api.js";
 import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
 import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
 import { BROWSERS_DIR, DATA_DIR, TMP_DIR } from "./config.js";
+import * as bookmarks from "./bookmarks.js";
+import * as transfer from "./transfer.js";
 import { ensureWolfAddons } from "./browsers.js";
 import { properties } from "./fingerprint.js";
 import { log, notify, RpcError } from "./rpc.js";
@@ -69,9 +71,11 @@ export interface LaunchParams {
   extensions?: unknown;
   /** Extra camoucore config keys (fingerprint overrides). */
   config?: unknown;
-  /** Bookmarks the profile's group shares: [{title, url, folder?}]. */
+  /** The group's shared folder: {name, marks: [{title, url, folder?}]}, or null to take it away. */
   bookmarks?: unknown;
   windowBounds?: unknown;
+  /** A JSON file {cookies, bookmarks} to add once (engine switch, import); deleted once added. */
+  importFile?: unknown;
 }
 
 interface Session {
@@ -234,6 +238,30 @@ function writeChromiumLocalState(userDataDir: string, doh: string | null) {
   fs.writeFileSync(file, JSON.stringify(state));
 }
 
+function managedOf(v: unknown): bookmarks.Managed | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const name = typeof o.name === "string" && o.name.trim() ? o.name.trim().slice(0, 200) : "Group";
+  return { name, marks: bookmarks.marksOf(o.marks) };
+}
+
+/** Runs Firefox once, hidden, until it has made places.sqlite. */
+async function createPlaces(opts: Record<string, unknown>, userDataDir: string) {
+  const ctx = await NewCatBrowser(firefox, { ...(opts as object), headless: true, persistent_context: true });
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage());
+    await page.goto("about:blank").catch(() => undefined);
+    for (let i = 0; i < 40 && !bookmarks.hasPlaces(userDataDir); i++) await new Promise((r) => setTimeout(r, 250));
+  } finally {
+    await ctx.close().catch(() => undefined);
+    await waitGone(userDataDir, 10_000);
+    // Otherwise the real launch offers to restore this run's blank tab.
+    for (const f of ["sessionstore.jsonlz4", "sessionstore-backups", "sessionCheckpoints.json"]) {
+      fs.rmSync(path.join(userDataDir, f), { recursive: true, force: true });
+    }
+  }
+}
+
 function geolocationConfig(v: unknown): Record<string, number> | null {
   if (!v || typeof v !== "object") return null;
   const g = v as Record<string, unknown>;
@@ -384,7 +412,24 @@ export async function launch(p: LaunchParams) {
   const addons = strings(p.extensions).map((e) => within(DATA_DIR, e, "extension"));
   const record = passthrough ? null : (JSON.parse(fs.readFileSync(fingerprintFile as string, "utf8")) as Record<string, unknown>);
   const locale = strings(Array.isArray(p.locale) ? p.locale : typeof p.locale === "string" ? p.locale.split(",") : []);
+  const managed = managedOf(p.bookmarks);
+  const importFile = optionalWithin(DATA_DIR, p.importFile, "importFile");
+  let imported: Record<string, unknown> | null = null;
+  if (importFile && fs.existsSync(importFile)) {
+    try {
+      imported = JSON.parse(fs.readFileSync(importFile, "utf8")) as Record<string, unknown>;
+    } catch (e) {
+      log("warn", `the import file is unreadable: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const importCookies = imported ? transfer.cookiesOf(imported.cookies) : [];
+  const importMarks = imported ? bookmarks.marksOf(imported.bookmarks) : [];
   const prefs = prefsFor(engine, p, downloadsDir);
+  if (managed?.marks.length || importMarks.some((m) => m.root === "bar")) {
+    // Show the bar the group's folder (or imported bookmarks) sit on.
+    if (engine === "camouwolf") prefs["bookmark_bar.show_on_all_tabs"] = true;
+    else prefs["browser.toolbars.bookmarks.visibility"] = "always";
+  }
 
   const ephemeralDir = ephemeral ? fs.mkdtempSync(path.join(ephemeralRoot(), `${id.slice(0, 8)}-`)) : null;
   const userDataDir = ephemeralDir ?? within(DATA_DIR, p.userDataDir, "userDataDir");
@@ -438,8 +483,23 @@ export async function launch(p: LaunchParams) {
   sessions.set(id, s);
   emit(s, "starting");
 
+  const imports = { cookies: 0, bookmarks: 0, cookiesFailed: 0 };
   let context: BrowserContext;
   try {
+    if (engine === "camoucat" && (managed?.marks.length || importMarks.length) && !bookmarks.hasPlaces(userDataDir)) {
+      // A new Firefox profile has no bookmarks database until it first runs.
+      await createPlaces(opts, userDataDir).catch((e) => log("warn", `could not prepare the bookmarks database: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    try {
+      imports.bookmarks = bookmarks.add(engine, userDataDir, importMarks);
+    } catch (e) {
+      log("warn", `could not add the imported bookmarks: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      bookmarks.syncManaged(engine, userDataDir, managed);
+    } catch (e) {
+      log("warn", `could not write the group's bookmarks: ${e instanceof Error ? e.message : String(e)}`);
+    }
     if (engine === "camouwolf") {
       writeChromiumLocalState(userDataDir, doh);
       if (p.adblock !== false) await ensureWolfAddons();
@@ -516,6 +576,8 @@ export async function launch(p: LaunchParams) {
     }
   }
 
+  if (importCookies.length) Object.assign(imports, await addCookies(context, engine, importCookies));
+  if (imported && importFile) fs.rmSync(importFile, { force: true });
   await openStartPages(context, strings(p.startUrls));
   if (p.windowBounds && engine === "camouwolf") await placeWindow(context, p.windowBounds).catch(() => undefined);
 
@@ -525,7 +587,39 @@ export async function launch(p: LaunchParams) {
     setTimeout(() => void preview(s), 8000);
   }
   emit(s, "running");
-  return { id, state: s.state, startedAt: s.startedAt, userDataDir };
+  return { id, state: s.state, startedAt: s.startedAt, userDataDir, imported: imports };
+}
+
+/** Adds cookies in batches; a batch the browser refuses is retried one by one. */
+async function addCookies(context: BrowserContext, engine: EngineId, list: transfer.Cookie[]) {
+  const shaped = list.map((c) => {
+    // Chromium refuses SameSite=None without Secure.
+    const sameSite = c.sameSite === "None" && !c.secure && engine === "camouwolf" ? ("Lax" as const) : c.sameSite;
+    const base = { name: c.name, value: c.value, expires: c.expires, httpOnly: c.httpOnly, secure: c.secure, sameSite };
+    // A domain without a leading dot is host-only: give it as a URL so it stays so.
+    if (c.domain.startsWith(".")) return { ...base, domain: c.domain, path: c.path };
+    return { ...base, url: `${c.secure ? "https" : "http"}://${c.domain}${c.path.startsWith("/") ? c.path : "/"}` };
+  });
+  let cookies = 0;
+  let cookiesFailed = 0;
+  for (let i = 0; i < shaped.length; i += 200) {
+    const batch = shaped.slice(i, i + 200);
+    try {
+      await context.addCookies(batch);
+      cookies += batch.length;
+    } catch {
+      for (const c of batch) {
+        try {
+          await context.addCookies([c]);
+          cookies++;
+        } catch {
+          cookiesFailed++;
+        }
+      }
+    }
+  }
+  if (cookiesFailed) log("warn", `${cookiesFailed} imported cookies were refused by the browser`);
+  return { cookies, cookiesFailed };
 }
 
 async function openStartPages(context: BrowserContext, urls: string[]) {

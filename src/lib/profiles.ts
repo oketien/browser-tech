@@ -338,6 +338,40 @@ export function errorText(e: unknown): string {
 
 /* ------------------------------------------------------------ api */
 
+/** A browser profile on this machine that can be imported. */
+export interface ImportSource {
+  key: string;
+  browser: "chrome" | "edge" | "brave" | "chromium" | "firefox";
+  family: "chromium" | "firefox";
+  name: string;
+  dir: string;
+  profile: string;
+  cookies: boolean;
+  bookmarks: boolean;
+}
+
+export interface ImportBrowserResult {
+  key: string;
+  name?: string;
+  id?: string;
+  cookies?: number;
+  bookmarks?: number;
+  warnings?: string[];
+  error?: string;
+}
+
+export interface ImportPreviewRow {
+  row: number;
+  name: string;
+  proxy: string | null;
+  cookies: number;
+  group: string;
+  tags: string[];
+  os: string;
+  engine: EngineId;
+  problems: string[];
+}
+
 export const profilesApi = {
   list: () => invoke<Profile[]>("profiles_list"),
   library: () => invoke<Library>("library_get"),
@@ -393,6 +427,12 @@ export const profilesApi = {
   backup: (input: { path: string; password?: string | null; includeData: boolean; includeSettings: boolean }) =>
     invoke<ExportResult>("profiles_backup", { input }),
   inspectFile: (path: string, password?: string | null) => invoke<ArchiveInfo>("profiles_inspect_file", { path, password: password ?? null }),
+  importSources: () => invoke<ImportSource[]>("profiles_import_sources"),
+  importBrowsers: (input: { keys: string[]; engine: string; cookies: boolean; bookmarks: boolean; groupId: string | null; tags: string[] }) =>
+    invoke<{ results: ImportBrowserResult[] }>("profiles_import_browsers", { input }),
+  previewImportList: (path: string) => invoke<{ rows: ImportPreviewRow[]; total: number }>("profiles_preview_import_file", { path }),
+  importList: (input: { path: string; engine: string; groupId: string | null; tags: string[] }) =>
+    invoke<{ ids: string[]; failed: { row: number; error: string }[]; total: number }>("profiles_import_file", { input }),
   importFile: (input: { path: string; password?: string | null; only?: string[]; groupId?: string | null }) =>
     invoke<{ ids: string[]; failed: string[] }>("profiles_import", { input }),
   restoreBackup: (input: { path: string; password?: string | null; replace: boolean; restoreSettings: boolean }) =>
@@ -475,6 +515,7 @@ export type Dialog =
   | { kind: "password"; id: string }
   | { kind: "export"; ids: string[] }
   | { kind: "import"; path?: string }
+  | { kind: "importOther" }
   | { kind: "library"; tab: "groups" | "statuses" | "tags" | "templates" }
   | { kind: "bookmarks"; groupId: string }
   | { kind: "switchEngine"; ids: string[] }

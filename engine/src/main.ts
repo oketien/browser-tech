@@ -10,6 +10,7 @@ import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
 import * as profileData from "./profileData.js";
+import * as transfer from "./transfer.js";
 import { log, serve } from "./rpc.js";
 
 const require = createRequire(import.meta.url);
@@ -73,6 +74,11 @@ serve({
 
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),
+  "transfer.readProfile": (p) => transfer.readProfile(p as { engine?: unknown; dir?: unknown }),
+  "transfer.sources": () => transfer.sources(),
+  "transfer.readSource": (p) => transfer.readSource(p as { key?: unknown }),
+  "transfer.parseProfiles": (p) => transfer.parseProfiles(p as { path?: unknown }),
+  "transfer.parseCookies": (p) => transfer.parseCookies(String((p as { text?: unknown }).text ?? "")),
 });
 
 try {

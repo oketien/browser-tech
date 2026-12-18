@@ -565,3 +565,25 @@ pub async fn profile_control(id: String, action: String, params: Option<Value>) 
 pub async fn profile_check(id: String, lookup: bool) -> CmdResult<Value> {
   super::launcher::check(&id, lookup).await.map_err(err)
 }
+
+/* ------------------------------------------------------------ import (34) */
+
+#[tauri::command]
+pub async fn profiles_import_sources() -> CmdResult<Value> {
+  super::importer::sources().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profiles_import_browsers(input: super::importer::BrowserImport) -> CmdResult<Value> {
+  super::importer::from_browsers(input).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profiles_preview_import_file(path: String) -> CmdResult<Value> {
+  super::importer::preview_file(&path).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profiles_import_file(input: super::importer::FileImport) -> CmdResult<Value> {
+  super::importer::from_file(input).await.map_err(err)
+}

@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, FileArchive, Lock, Pencil, Plus, Trash2, Upload } f
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askConfirm, askText } from "@/components/Prompt";
+import { ImportOtherDialog } from "@/components/profiles/ImportOtherDialog";
 import { ProfileForm } from "@/components/profiles/ProfileForm";
 import { Badge, Button, Checkbox, ColorPicker, Dialog, Input, Segmented, Select, Switch, SWATCHES, cx } from "@/components/ui";
 import { formatBytes, useBrowsers } from "@/lib/browsers";
@@ -1149,6 +1150,8 @@ export function ProfileDialogs() {
       return <ExportDialog ids={dialog.ids} />;
     case "import":
       return <ImportDialog initialPath={dialog.path} />;
+    case "importOther":
+      return <ImportOtherDialog />;
     case "library":
       return <LibraryDialog tab={dialog.tab} />;
     case "bookmarks":
