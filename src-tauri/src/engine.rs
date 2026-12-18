@@ -40,7 +40,8 @@ pub struct EngineStatus {
   pub started_at: Option<String>,
 }
 
-type Reply = Result<Value, String>;
+/// An engine reply: the result, or (code, message).
+type Reply = Result<Value, (String, String)>;
 
 struct Running {
   stdin: Arc<AsyncMutex<ChildStdin>>,
@@ -276,7 +277,10 @@ impl Engine {
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
           if let Some(tx) = pending.lock().remove(&id) {
             let reply = match msg.get("error") {
-              Some(err) => Err(err.get("message").and_then(Value::as_str).unwrap_or("engine error").to_string()),
+              Some(err) => Err((
+                err.get("code").and_then(Value::as_str).unwrap_or("error").to_string(),
+                err.get("message").and_then(Value::as_str).unwrap_or("engine error").to_string(),
+              )),
               None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
             };
             let _ = tx.send(reply);
@@ -349,7 +353,12 @@ impl Engine {
     drop(running);
     // Every request still waiting fails now rather than at its timeout.
     for (_, tx) in self.pending.lock().drain() {
-      let _ = tx.send(Err("the engine stopped".into()));
+      let _ = tx.send(Err(("engine_stopped".into(), "the engine stopped".into())));
+    }
+    // Browsers the engine ran went with it.
+    let event = json!({ "type": "engine-exit", "code": code });
+    for f in self.listeners.lock().iter() {
+      f(&event);
     }
     let expected = code == Some(0);
     if !expected {
@@ -367,7 +376,12 @@ impl Engine {
 
   /// Call an engine method and wait for its reply.
   pub async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-    let stdin = self.ensure_started().await?;
+    self.call_coded(method, params, timeout).await.map_err(|(_, message)| message)
+  }
+
+  /// Like `call`, with the engine's error code: ("running", "the profile is already open").
+  pub async fn call_coded(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, (String, String)> {
+    let stdin = self.ensure_started().await.map_err(|e| ("engine_stopped".to_string(), e))?;
     let id = self.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = oneshot::channel();
     self.pending.lock().insert(id, tx);
@@ -376,7 +390,7 @@ impl Engine {
       let mut stdin = stdin.lock().await;
       if let Err(e) = stdin.write_all(line.as_bytes()).await.and(stdin.flush().await) {
         self.pending.lock().remove(&id);
-        return Err(format!("could not reach the engine: {e}"));
+        return Err(("engine_stopped".into(), format!("could not reach the engine: {e}")));
       }
     }
     let started = Instant::now();
@@ -385,10 +399,10 @@ impl Engine {
         tracing::debug!(method, ms = started.elapsed().as_millis() as u64, ok = reply.is_ok(), "engine call");
         reply
       }
-      Ok(Err(_)) => Err("the engine stopped".into()),
+      Ok(Err(_)) => Err(("engine_stopped".into(), "the engine stopped".into())),
       Err(_) => {
         self.pending.lock().remove(&id);
-        Err(format!("the engine did not answer {method} in {} s", timeout.as_secs()))
+        Err(("timeout".into(), format!("the engine did not answer {method} in {} s", timeout.as_secs())))
       }
     }
   }
@@ -428,7 +442,7 @@ pub fn allowed(method: &str) -> Option<Duration> {
     "geoip.lookup" => Some(Duration::from_secs(60)),
     "geoip.update" => Some(Duration::from_secs(1800)),
     // The first draw may download the fingerprint model.
-    "fingerprint.osTargets" | "fingerprint.inspect" => Some(Duration::from_secs(30)),
+    "fingerprint.osTargets" | "fingerprint.inspect" | "fingerprint.presets" | "fingerprint.properties" => Some(Duration::from_secs(30)),
     "fingerprint.generate" => Some(Duration::from_secs(180)),
     "profileData.clear" | "profileData.usage" => Some(Duration::from_secs(300)),
     _ => None,

@@ -40,6 +40,7 @@ export interface Settings {
   nodePath: string;
   githubToken: string;
   trashRetentionDays: number;
+  launchParallel: number;
   /** Columns and sort of the profile list. */
   profileTable?: { columns?: string[]; sort?: string; desc?: boolean };
 }
@@ -218,7 +219,21 @@ export const engineApi = {
   geoipUpdate: (force = false, source?: string) =>
     engineCall<{ updated: boolean; status: GeoipStatus }>("geoip.update", { force, ...(source ? { source } : {}) }),
   geoipLookup: (ip?: string) => engineCall<GeoLookup>("geoip.lookup", ip ? { ip } : {}),
+  presets: (os?: string) => engineCall<DevicePreset[]>("fingerprint.presets", os ? { os } : {}),
+  properties: (engine: EngineId, executable?: string) =>
+    engineCall<{ property: string; type: string }[]>("fingerprint.properties", { engine, executable }),
 };
+
+/** A real-device fingerprint bundled with Camoucat. */
+export interface DevicePreset {
+  os: string;
+  index: number;
+  userAgent: string;
+  cores: number | null;
+  screen: string;
+  gpu: string;
+  voices: number;
+}
 
 /** A settings change: top-level keys replace; `shortcuts` merges, null removes. */
 export type SettingsPatch = Partial<Omit<Settings, "shortcuts">> & {

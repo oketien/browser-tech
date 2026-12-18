@@ -50,10 +50,12 @@ C1 đã làm: 19 đến 26, 29, 30, 33, cùng phần lưu trữ và cài đặt 
 - File `.camou` cho xuất, nhập, sao lưu; có thể đặt mật khẩu cho file. Khôi phục kiểu gộp (bỏ qua profile đã có) hoặc thay thế (profile cũ được chuyển sang thư mục riêng, không xóa).
 - File nhạy cảm (profile, secrets, file xuất, file tạm khi mã hóa) tạo với quyền chỉ chủ máy đọc được (0600) trên Linux và macOS.
 
-C2 còn lại, cần nhóm E (mở trình duyệt) xong trước:
-- 27: chụp ảnh màn hình lúc đóng trình duyệt (chỗ lưu và chỗ hiện đã có).
-- 28: ghi lần mở, thời gian chạy (bộ đếm và lịch sử đã có, chờ sự kiện mở và đóng).
-- 31: profile tạm trên RAM và xóa dữ liệu khi đóng (cài đặt và hàm xóa từng loại đã có, chờ gắn vào lúc đóng).
+C2 đã làm cùng nhóm E (18/12/2026):
+- 27: ảnh xem trước chụp lúc chạy (8 giây sau khi mở, rồi mỗi phút) và lúc đóng, bỏ qua tab trống. Đã thử trong ứng dụng.
+- 28: số lần mở, lần mở cuối, tổng thời gian chạy, lưu lượng tổng; lịch sử mở, đóng, crash, buộc dừng, treo, mở lỗi. Đã thử trong ứng dụng.
+- 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Chưa thử thật trong ứng dụng.
+
+C2 còn lại:
 - 32: chèn bookmark dùng chung của nhóm vào trình duyệt lúc mở (đã sửa và nhập được danh sách).
 - 18b: chuyển cookie và bookmark khi đổi nhân (hiện đổi nhân tạo vân tay mới và cất dữ liệu nhân cũ sang `data.<nhân cũ>`).
 - 34: nhập từ Chrome, Firefox và công cụ khác.
@@ -77,7 +79,14 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 33. Xuất và nhập profile (đóng gói thành file để chuyển máy), sao lưu và khôi phục
 34. Nhập profile từ Firefox, Chrome và các công cụ antidetect khác, kèm cookie và bookmark (F: dữ liệu Chrome phải giải mã rồi chuyển sang định dạng Firefox)
 
-## D. Vân tay (fingerprint)
+## D. Vân tay (fingerprint) (xong bản đầu 18/12/2026)
+
+- 35: form sửa từng thông số theo danh sách thuộc tính của chính bản trình duyệt đã cài (`properties.json`), có ô JSON thô; khóa lạ bị bỏ vì Camouwolf từ chối khóa nó không đọc.
+- 36: Camoucat chọn được bộ vân tay máy thật (camoucore có 284 bộ: Windows, macOS, Linux); Camouwolf chỉ sinh ngẫu nhiên vì camoucore không kèm bộ máy thật cho Chromium.
+- 37: bản ghi vân tay trong `fingerprint.json` được truyền nguyên vào mỗi lần mở; đã kiểm trong trang: UA, Client Hints, nền tảng, múi giờ, số nhân giữ đúng.
+- 38: kiểm tra nhất quán trước khi mở (lỗi chặn mở, cảnh báo chỉ báo), nút "Kiểm tra" tra cả IP qua proxy để so múi giờ và ngôn ngữ.
+- 39: tạo lại vân tay giữ được từng nhóm thông số (màn hình, GPU, phần cứng, font, giọng đọc, âm thanh, media, pin).
+
 35. Form cấu hình vân tay đầy đủ: hệ điều hành, màn hình, cửa sổ, CPU, WebGL, WebGPU, font, giọng đọc, thiết bị âm thanh và camera, canvas noise, Client Hints (riêng Camouwolf), pin, bố cục bàn phím
 36. Chọn vân tay sinh ngẫu nhiên hoặc bộ vân tay thiết bị thật có sẵn
 37. Giữ cố định vân tay của mỗi profile qua các lần mở
@@ -85,7 +94,15 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 39. Tạo lại vân tay, khóa từng thông số không cho đổi
 40. Chặn WebRTC, chặn ảnh, chặn WebGL, chế độ dùng thông tin máy thật (passthrough)
 
-## E. Mở, chạy và điều khiển trình duyệt
+## E. Mở, chạy và điều khiển trình duyệt (xong bản đầu 18/12/2026, trừ 47 và 48)
+
+- 41 đến 46, 50 đến 52 đã thử với Camouwolf trên Linux (Xvfb): mở, đóng, buộc dừng, mở hàng loạt (giới hạn số mở cùng lúc trong Cài đặt), nhận ra crash và treo, kiểm tra proxy, dung lượng, vân tay trước khi mở, mở link, danh sách tab, xếp cửa sổ, lưu lượng theo tên miền, DoH.
+- 46: chỉ xếp được cửa sổ Camouwolf (qua CDP); Firefox không cho điều khiển cửa sổ từ ngoài.
+- 49: tùy chọn humanize của camoucore đã truyền vào lúc mở; có tác dụng khi tự động hóa (nhóm I).
+- 52: chặn quảng cáo bằng uBlock Origin (addon mặc định, tự tải cho Camouwolf) và DoH riêng từng profile, có sẵn các DNS chặn quảng cáo (AdGuard, Mullvad).
+- Chưa thử: Camoucat (chưa cài bản Camoucat trong máy thử), Windows và macOS.
+- Còn lại: 47 (đồng bộ thao tác) và 48 (xem trực tiếp màn hình trong ứng dụng), làm sau nhóm I vì dùng chung phần điều khiển trang.
+
 41. Mở, đóng, buộc dừng profile, mở nhiều profile cùng lúc, mở hàng loạt
 42. Kiểm tra trước khi mở: proxy sống, vân tay hợp lệ, đủ dung lượng
 43. Theo dõi trạng thái đang chạy, khôi phục khi trình duyệt bị treo hoặc crash
@@ -152,6 +169,11 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 91. Quyền truy cập file an toàn
 
 ## L. Đóng gói, kiểm thử, phát hành
+
+Ghi chú từ nhóm E:
+- Ubuntu 24.04 trở lên chặn user namespace (AppArmor), nên sandbox của Chromium không chạy; ứng dụng tự chuyển sang chạy không sandbox và ghi cảnh báo. Gói .deb nên kèm hồ sơ AppArmor cho Camouwolf để bật lại sandbox.
+- Khi thử trên Xvfb phải bỏ WAYLAND_DISPLAY, nếu không cửa sổ trình duyệt mở lên màn hình thật.
+
 92. Kiểm thử tự động cho lõi (unit test) và giao diện (e2e test)
 93. Đóng gói Linux: AppImage, .deb, .rpm
 94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ)

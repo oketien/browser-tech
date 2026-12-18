@@ -85,6 +85,8 @@ pub struct Settings {
   pub github_token: String,
   /// Days a deleted profile stays in the trash (0: until emptied by hand).
   pub trash_retention_days: u32,
+  /// How many profiles a bulk open starts at the same time.
+  pub launch_parallel: u32,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -128,6 +130,7 @@ impl Default for Settings {
       node_path: String::new(),
       github_token: String::new(),
       trash_retention_days: 30,
+      launch_parallel: 3,
       extra: BTreeMap::new(),
     }
   }
@@ -151,6 +154,7 @@ impl Settings {
     }
     self.log_retention_days = self.log_retention_days.clamp(1, 365);
     self.trash_retention_days = self.trash_retention_days.min(3650);
+    self.launch_parallel = self.launch_parallel.clamp(1, 10);
     self
   }
 }

@@ -92,6 +92,7 @@ pub fn run() {
       }
       engine::init(app.handle());
       profiles::init(app.handle());
+      profiles::launcher::init();
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
@@ -149,6 +150,13 @@ pub fn run() {
       commands::browsers_check_updates,
       commands::reveal_path,
       profiles::commands::profiles_list,
+      profiles::commands::profile_launch,
+      profiles::commands::profiles_launch_many,
+      profiles::commands::profile_close,
+      profiles::commands::profile_kill,
+      profiles::commands::profiles_close_many,
+      profiles::commands::profile_control,
+      profiles::commands::profile_check,
       profiles::commands::library_get,
       profiles::commands::profiles_create,
       profiles::commands::profiles_cancel_job,
@@ -210,6 +218,14 @@ pub fn run() {
       let s = settings::get();
       if code.is_none() && s.close_to_tray && s.show_tray_icon {
         api.prevent_exit();
+      } else if profiles::launcher::running_count() > 0 && !profiles::launcher::is_shutting_down() {
+        // Close the browsers first, so encrypted profiles are sealed again.
+        api.prevent_exit();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+          profiles::launcher::shutdown().await;
+          app.exit(code.unwrap_or(0));
+        });
       }
     }
     RunEvent::Exit => tracing::info!("exited"),

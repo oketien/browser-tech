@@ -8,6 +8,7 @@ import * as browsers from "./browsers.js";
 import * as fingerprint from "./fingerprint.js";
 import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
+import * as launch from "./launch.js";
 import * as profileData from "./profileData.js";
 import { log, serve } from "./rpc.js";
 
@@ -54,6 +55,21 @@ serve({
   "fingerprint.osTargets": () => fingerprint.osTargets(),
   "fingerprint.generate": (p) => fingerprint.generate(p as fingerprint.GenerateParams),
   "fingerprint.inspect": (p) => fingerprint.inspect(p as { engine: unknown; dir: unknown }),
+  "fingerprint.presets": (p) => fingerprint.presets(p as { os?: unknown }),
+  "fingerprint.properties": (p) => fingerprint.properties(p as { engine?: unknown; executable?: unknown }),
+  "fingerprint.check": (p) => fingerprint.check(p as fingerprint.CheckParams),
+
+  "profile.launch": (p) => launch.launch(p),
+  "profile.close": (p) => launch.close(p),
+  "profile.kill": (p) => launch.kill(p),
+  "profile.closeAll": () => launch.closeAll(),
+  "profile.list": () => launch.list(),
+  "profile.openUrl": (p) => launch.openUrl(p),
+  "profile.tabs": (p) => launch.tabs(p),
+  "profile.tabAction": (p) => launch.tabAction(p),
+  "profile.screenshot": (p) => launch.screenshot(p),
+  "profile.setWindow": (p) => launch.setWindow(p),
+  "profile.traffic": (p) => launch.traffic(p),
 
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),

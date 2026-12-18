@@ -7,13 +7,14 @@
 //! - secrets.enc: those secrets, encrypted with the profile password
 //! - fingerprint.json: the full fingerprint record the engine drew
 //! - data/: the browser's user data; data.sealed when encrypted at rest
-//! - downloads/, history.jsonl, screenshot.png
+//! - downloads/, history.jsonl, screenshot.jpg (preview taken while it runs)
 //!
 //! Errors meant for the window start with a code in brackets
 //! ("[locked] ..."), which it reads to react (ask for the password, ...).
 
 pub mod archive;
 pub mod commands;
+pub mod launcher;
 pub mod library;
 pub mod model;
 pub mod secure;
@@ -243,9 +244,10 @@ pub fn view(p: &Profile) -> Value {
     o.insert("locked".into(), json!(p.lock.is_some()));
     o.insert("sealed".into(), json!(is_sealed(p)));
     o.insert("running".into(), json!(is_running(&p.id)));
+    o.insert("run".into(), json!(launcher::run_info(&p.id)));
     o.insert("busy".into(), json!(BUSY.lock().contains(&p.id)));
     o.insert("dataSealed".into(), json!(dir.join("data.sealed").is_file()));
-    let shot = dir.join("screenshot.png");
+    let shot = dir.join("screenshot.jpg");
     o.insert(
       "screenshotAt".into(),
       shot
@@ -462,12 +464,19 @@ async fn draw_fingerprint(engine_id: &str, os: &str, s: &ProfileSettings, dir: &
     Value::Null
   };
   let fo = &s.fingerprint_options;
+  // Device presets are Camoucat's; Camouwolf always draws.
+  let preset = engine_id == "camoucat" && fo.get("source").and_then(Value::as_str) == Some("preset");
   let params = json!({
     "engine": engine_id,
     "os": os,
     "locale": locale,
     "screen": fo.get("screen").cloned().unwrap_or(Value::Null),
     "cpu": fo.get("cpu").cloned().unwrap_or(Value::Null),
+    "cores": if engine_id == "camouwolf" { fo.get("cores").cloned().unwrap_or(Value::Null) } else { Value::Null },
+    "source": if preset { "preset" } else { "random" },
+    "preset": if preset { fo.get("preset").cloned().unwrap_or(Value::Null) } else { Value::Null },
+    // Parts a regenerate keeps (only applies when `dir` already holds a record).
+    "keep": fo.get("keep").cloned().unwrap_or(json!([])),
     "dir": dir,
   });
   let timeout = engine::allowed("fingerprint.generate").unwrap_or(Duration::from_secs(180));
@@ -619,7 +628,17 @@ pub async fn update(id: &str, patch: Value) -> Result<Value> {
     require_idle(&before)?;
   }
   patch.remove("os");
-  let changed: Vec<String> = patch.keys().cloned().collect();
+  // The form sends every field; the history lists the ones that changed.
+  let before_json = serde_json::to_value(&before)?;
+  let changed: Vec<String> = patch.iter().filter(|(k, v)| before_json.get(k.as_str()) != Some(*v)).map(|(k, _)| k.clone()).collect();
+  // A new fingerprint source (random draw or a device preset) needs a new record.
+  let source_change = patch.get("fingerprintOptions").is_some_and(|fo| {
+    let old = &before.fingerprint_options;
+    ["source", "preset"].iter().any(|k| fo.get(*k).is_some_and(|v| Some(v) != old.get(*k)))
+  });
+  if source_change && os_change.is_none() {
+    require_idle(&before)?;
+  }
 
   let mut merged = serde_json::to_value(&before)?;
   merge(&mut merged, Value::Object(patch));
@@ -645,6 +664,8 @@ pub async fn update(id: &str, patch: Value) -> Result<Value> {
   }
   if let Some(os) = os_change {
     regenerate(id, Some(os)).await?;
+  } else if source_change {
+    regenerate(id, None).await?;
   }
   emit_changed(&[id.to_string()], &[]);
   Ok(view(&get(id)?))
@@ -925,6 +946,8 @@ pub async fn clone_profile(input: CloneInput) -> Result<JobResult> {
     p.last_opened_at = None;
     p.open_count = 0;
     p.run_seconds = 0;
+    p.traffic_requests = 0;
+    p.traffic_bytes = 0;
     p.deleted_at = None;
     std::fs::rename(&staging, profile_dir(&id))?;
     if let Some(k) = &key {
@@ -1087,6 +1110,7 @@ pub async fn unlock(id: &str, password: String) -> Result<Value> {
     p.put_secrets(secrets);
   }
   log_history(id, "unlocked", Value::Null);
+  launcher::reseal_leftover(id).await;
   emit_changed(&[id.to_string()], &[]);
   Ok(view(&get(id)?))
 }
@@ -1262,8 +1286,7 @@ pub fn unseal_data(id: &str, key: &SecretKey) -> Result<()> {
   result.with_context(|| format!("decrypting the data of {id}"))
 }
 
-/// Group E: mark a profile open or closed.
-#[allow(dead_code)] // the launcher (group E) calls it
+/// Mark a profile open or closed (the launcher keeps this current).
 pub fn set_running(id: &str, running: bool) {
   if running {
     RUNNING.lock().insert(id.to_string());
@@ -1273,7 +1296,7 @@ pub fn set_running(id: &str, running: bool) {
   emit_changed(&[id.to_string()], &[]);
 }
 
-/// The unlocked key of a profile, for launching (group E).
+/// The unlocked key of a profile, for launching.
 pub fn key_of(id: &str) -> Option<SecretKey> {
   KEYS.lock().get(id).cloned()
 }
@@ -1398,9 +1421,9 @@ pub async fn clear_data(id: &str, kinds: Vec<String>) -> Result<Value> {
 
 pub fn screenshot(id: &str) -> Result<Option<String>> {
   check_id(id)?;
-  let file = profile_dir(id).join("screenshot.png");
+  let file = profile_dir(id).join("screenshot.jpg");
   match std::fs::read(&file) {
-    Ok(bytes) => Ok(Some(format!("data:image/png;base64,{}", secure::b64(&bytes)))),
+    Ok(bytes) => Ok(Some(format!("data:image/jpeg;base64,{}", secure::b64(&bytes)))),
     Err(_) => Ok(None),
   }
 }

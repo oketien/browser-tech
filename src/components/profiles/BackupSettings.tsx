@@ -193,6 +193,13 @@ export function ProfileSettingsFields({ settings, set }: { settings: Settings; s
           options={[7, 14, 30, 60, 90, 0].map((d) => ({ value: String(d), label: d === 0 ? t("settings.trashNever") : t("settings.trashDays", { count: d }) }))}
         />
       </Field>
+      <Field label={t("settings.launchParallel")} hint={t("settings.launchParallelHint")}>
+        <Select<string>
+          value={String(settings.launchParallel ?? 3)}
+          onChange={(v) => void set({ launchParallel: Number(v) })}
+          options={[1, 2, 3, 5, 8, 10].map((n) => ({ value: String(n), label: String(n) }))}
+        />
+      </Field>
       <Field label={t("profiles.backup.create")} hint={t("profiles.backup.hint")}>
         <Button onClick={() => setDialog("backup")}>
           <DatabaseBackup size={15} /> {t("profiles.backup.run")}

@@ -58,6 +58,48 @@ export interface ProfileSettings {
   clearOnClose: ClearOnClose;
 }
 
+export interface CheckIssue {
+  level: "error" | "warn" | "info";
+  code: string;
+  params?: Record<string, string | number>;
+}
+
+export interface CheckReport {
+  issues: CheckIssue[];
+  ip: { ip: string; timezone?: string; locale?: string; region?: string | null } | null;
+}
+
+/** What the fingerprint form keeps in a profile's fingerprintOptions. */
+export interface FingerprintOptions {
+  screen?: { minWidth?: number | null; maxWidth?: number | null; minHeight?: number | null; maxHeight?: number | null } | null;
+  cpu?: { manufacturer?: string } | null;
+  /** Camouwolf: an exact core count for the draw. */
+  cores?: number | null;
+  /** Camoucat: draw with fpgen, or use a real device. */
+  source?: "random" | "preset";
+  preset?: { os: string; index: number } | null;
+  /** Parts a regenerate keeps. */
+  keep?: string[];
+  /** camoucore config keys set by hand. */
+  overrides?: Record<string, unknown>;
+  blockWebrtc?: boolean;
+  blockImages?: boolean;
+  blockWebgl?: boolean;
+  /** null: camoucore decides. */
+  canvasNoise?: boolean | null;
+  passthrough?: boolean;
+  askDownload?: boolean;
+  /** uBlock Origin (on unless false). */
+  adblock?: boolean;
+  /** DNS over HTTPS resolver URL; empty: the system's. */
+  doh?: string;
+  /** Human-like mouse and typing for automation. */
+  humanize?: boolean;
+  window?: { x: number; y: number; width: number; height: number } | null;
+}
+
+export type RunState = "starting" | "running" | "unresponsive" | "closing";
+
 export interface FingerprintSummary {
   engine: EngineId;
   os: TargetOs;
@@ -98,11 +140,15 @@ export interface Profile extends Omit<ProfileSettings, "os"> {
   lastOpenedAt: string | null;
   openCount: number;
   runSeconds: number;
+  trafficRequests: number;
+  trafficBytes: number;
   deletedAt: string | null;
   previousEngine: string | null;
   locked: boolean;
   sealed: boolean;
   running: boolean;
+  /** Set while the browser is open: starting, running, unresponsive or closing. */
+  run: { state: RunState; startedAt: number } | null;
   busy: boolean;
   dataSealed: boolean;
   screenshotAt: string | null;
@@ -329,6 +375,15 @@ export const profilesApi = {
   totpCodes: (id: string) => invoke<TotpCode[]>("profiles_totp_codes", { id }),
   history: (id: string, limit?: number) => invoke<HistoryEntry[]>("profiles_history", { id, limit }),
   screenshot: (id: string) => invoke<string | null>("profiles_screenshot", { id }),
+  launch: (id: string) => invoke<Profile>("profile_launch", { id }),
+  launchMany: (ids: string[], parallel?: number) =>
+    invoke<{ id: string; ok: boolean; error?: string }[]>("profiles_launch_many", { ids, parallel }),
+  close: (id: string) => invoke<void>("profile_close", { id }),
+  closeMany: (ids: string[]) => invoke<void>("profiles_close_many", { ids }),
+  kill: (id: string) => invoke<void>("profile_kill", { id }),
+  check: (id: string, lookup: boolean) => invoke<CheckReport>("profile_check", { id, lookup }),
+  control: <T = unknown>(id: string, action: "openUrl" | "tabs" | "tabAction" | "screenshot" | "setWindow" | "traffic", params?: Record<string, unknown>) =>
+    invoke<T>("profile_control", { id, action, params }),
   dataUsage: (id: string) => invoke<DataUsage>("profiles_data_usage", { id }),
   clearData: (id: string, kinds: ClearKind[]) => invoke<{ freed: number; removed: number }>("profiles_clear_data", { id, kinds }),
   usingBuild: (engine: EngineId, build: string) => invoke<string[]>("profiles_using_build", { engine, build }),
@@ -492,6 +547,16 @@ export function subscribeProfileEvents(): () => void {
       });
     }),
     on<Library>("library://changed", (library) => useProfiles.setState({ library })),
+    on<{ kind: "crashed" | "unresponsive" | "geoip_missing"; id: string; name: string; reason: string | null }>("profiles://notice", (e) => {
+      if (e.kind === "geoip_missing") {
+        toast("info", i18n.t("profiles.run.geoipMissing") as string);
+        return;
+      }
+      const msg = i18n.t(`profiles.run.notice.${e.kind}`, { name: e.name });
+      if (e.kind === "unresponsive") {
+        toast("error", msg as string, { label: i18n.t("profiles.run.kill") as string, run: () => void killProfile(e.id) });
+      } else toast("error", msg as string);
+    }),
     on<JobEvent>("profiles://job", (e) => {
       useProfiles.setState((s) => {
         const jobs = { ...s.jobs };
@@ -612,6 +677,81 @@ export async function withUnlock<T>(id: string, run: () => Promise<T>): Promise<
     }
     toast("error", errorText(e));
     return undefined;
+  }
+}
+
+/* ------------------------------------------------------------ running */
+
+/** Open profiles; a locked one asks for its password first. */
+export async function openProfiles(ids: string[]): Promise<void> {
+  const st = useProfiles.getState();
+  const list = ids.map((id) => st.profiles[id]).filter((p): p is Profile => !!p && !p.deletedAt && !p.run);
+  if (!list.length) return;
+  if (list.length === 1) {
+    const p = list[0];
+    await withUnlock(p.id, () => profilesApi.launch(p.id));
+    return;
+  }
+  // Locked ones are skipped in a bulk open: one password prompt per profile would block the rest.
+  const sealed = list.filter((p) => p.sealed);
+  const open = list.filter((p) => !p.sealed);
+  const parallel = useApp.getState().settings?.launchParallel ?? 3;
+  const results = open.length ? await profilesApi.launchMany(open.map((p) => p.id), parallel) : [];
+  const failed = results.filter((r) => !r.ok);
+  const opened = results.length - failed.length;
+  if (opened) toast("success", i18n.t("profiles.run.openedMany", { count: opened }));
+  if (sealed.length) toast("info", i18n.t("profiles.run.skippedLocked", { count: sealed.length }));
+  for (const f of failed.slice(0, 3)) {
+    toast("error", `${st.profiles[f.id]?.name ?? f.id}: ${errorText(f.error ?? "")}`);
+  }
+}
+
+export async function closeProfiles(ids: string[]): Promise<void> {
+  const st = useProfiles.getState();
+  const running = ids.filter((id) => st.profiles[id]?.run);
+  if (!running.length) return;
+  try {
+    if (running.length === 1) await profilesApi.close(running[0]);
+    else await profilesApi.closeMany(running);
+  } catch (e) {
+    toast("error", errorText(e));
+  }
+}
+
+/** Tile the open Camouwolf windows over the screen (Firefox has no window API). */
+export async function arrangeWindows(ids?: string[]): Promise<void> {
+  const st = useProfiles.getState();
+  const list = Object.values(st.profiles).filter(
+    (p) => p.run?.state === "running" && p.engine === "camouwolf" && (!ids || ids.includes(p.id)),
+  );
+  if (!list.length) {
+    toast("info", i18n.t("profiles.run.arrangeNone") as string);
+    return;
+  }
+  const W = window.screen.availWidth || 1920;
+  const H = window.screen.availHeight || 1080;
+  const left = (window.screen as unknown as { availLeft?: number }).availLeft ?? 0;
+  const top = (window.screen as unknown as { availTop?: number }).availTop ?? 0;
+  const cols = Math.ceil(Math.sqrt(list.length));
+  const rows = Math.ceil(list.length / cols);
+  const w = Math.max(400, Math.floor(W / cols));
+  const h = Math.max(300, Math.floor(H / rows));
+  await Promise.all(
+    list.map((p, i) =>
+      profilesApi
+        .control(p.id, "setWindow", { bounds: { x: left + (i % cols) * w, y: top + Math.floor(i / cols) * h, width: w, height: h } })
+        .catch(() => undefined),
+    ),
+  );
+  const firefox = Object.values(st.profiles).filter((p) => p.run && p.engine === "camoucat").length;
+  if (firefox) toast("info", i18n.t("profiles.run.arrangeFirefox", { count: firefox }) as string);
+}
+
+export async function killProfile(id: string): Promise<void> {
+  try {
+    await profilesApi.kill(id);
+  } catch (e) {
+    toast("error", errorText(e));
   }
 }
 

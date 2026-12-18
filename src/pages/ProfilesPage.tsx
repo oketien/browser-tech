@@ -18,21 +18,25 @@ import {
   Inbox,
   KeyRound,
   Layers,
+  LayoutGrid,
   Library,
   Lock,
   LockOpen,
   MoreHorizontal,
   Pencil,
   Pin,
+  Play,
   Plus,
   RotateCcw,
   Search,
   Shuffle,
+  Square,
   StickyNote,
   Tag,
   Trash2,
   Upload,
   Users,
+  Zap,
   X,
 } from "lucide-react";
 import {
@@ -66,11 +70,13 @@ import {
   ALL_COLUMNS,
   type ColumnId,
   EMPTY_FILTERS,
+  errorText,
   type Filters,
   inScope,
   matches,
   type Profile,
   profilesApi,
+  type RunState,
   proxyLabel,
   restoreProfiles,
   saveTablePrefs,
@@ -82,6 +88,10 @@ import {
   trashProfiles,
   useProfiles,
   withUnlock,
+  openProfiles,
+  closeProfiles,
+  killProfile,
+  arrangeWindows,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
@@ -598,6 +608,40 @@ function rowMenu(ids: string[]): MenuItem[] {
     toast("success", t("profiles.toast.moved", { count: r.updated.length }));
   };
   const items: MenuItem[] = [];
+  const closed = list.filter((p) => !p.run);
+  const running = list.filter((p) => p.run);
+  if (closed.length)
+    items.push({
+      label: one ? t("profiles.run.open") : t("profiles.run.openCount", { count: closed.length }),
+      icon: <Play size={13} />,
+      hint: "Ctrl+Enter",
+      onSelect: () => void openProfiles(closed.map((p) => p.id)),
+    });
+  if (running.length) {
+    items.push({
+      label: one ? t("profiles.run.close") : t("profiles.run.closeCount", { count: running.length }),
+      icon: <Square size={13} />,
+      onSelect: () => void closeProfiles(running.map((p) => p.id)),
+    });
+    if (one)
+      items.push(
+        {
+          label: t("profiles.run.openUrl"),
+          onSelect: async () => {
+            const url = await askText(t("profiles.run.openUrl"), { initial: "https://" });
+            if (url && url.trim() !== "https://")
+              await profilesApi.control(one.id, "openUrl", { url: url.trim() }).catch((e) => toast("error", errorText(e)));
+          },
+        },
+        {
+          label: t("profiles.run.kill"),
+          icon: <Zap size={13} />,
+          danger: true,
+          onSelect: () => void killProfile(one.id),
+        },
+      );
+  }
+  items.push({ separator: true });
   if (one) {
     items.push(
       {
@@ -819,6 +863,53 @@ function rowMenu(ids: string[]): MenuItem[] {
 
 /* ------------------------------------------------------------ cells */
 
+function RunDot({ state }: { state: RunState }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      className={cx(
+        "h-2 w-2 shrink-0 rounded-full",
+        state === "running" && "bg-success",
+        (state === "starting" || state === "closing") && "animate-pulse bg-warning",
+        state === "unresponsive" && "animate-pulse bg-danger",
+      )}
+      title={t(`profiles.run.state.${state}`)}
+    />
+  );
+}
+
+/** Open, or close, a profile from its row. */
+function RunButton({ p }: { p: Profile }) {
+  const { t } = useTranslation();
+  const state = p.run?.state;
+  if (!state) {
+    return (
+      <Button size="sm" onClick={() => void openProfiles([p.id])} disabled={p.busy} title={t("profiles.run.openHint")}>
+        <Play size={12} className="fill-current" /> {t("profiles.run.open")}
+      </Button>
+    );
+  }
+  if (state === "starting" || state === "closing") {
+    return (
+      <Button size="sm" variant="ghost" disabled>
+        {t(`profiles.run.state.${state}`)}
+      </Button>
+    );
+  }
+  if (state === "unresponsive") {
+    return (
+      <Button size="sm" variant="danger" onClick={() => void killProfile(p.id)}>
+        <Zap size={12} /> {t("profiles.run.kill")}
+      </Button>
+    );
+  }
+  return (
+    <Button size="sm" variant="ghost" onClick={() => void closeProfiles([p.id])}>
+      <Square size={11} className="fill-current" /> {t("profiles.run.close")}
+    </Button>
+  );
+}
+
 function Cell({ col, p }: { col: ColumnId; p: Profile }) {
   const { t, i18n } = useTranslation();
   const library = useProfiles((s) => s.library);
@@ -835,6 +926,7 @@ function Cell({ col, p }: { col: ColumnId; p: Profile }) {
             ) : (
               <LockOpen size={12} className="shrink-0 text-success" />
             ))}
+          {p.run && <RunDot state={p.run.state} />}
           <span className="truncate font-medium">{p.name}</span>
           {p.ephemeral && <Badge color="#8b5cf6">RAM</Badge>}
           {p.notes && !p.sealed && (
@@ -981,7 +1073,7 @@ function Table({
     return () => ro.disconnect();
   }, []);
 
-  const template = `36px ${prefs.columns.map((c) => COLUMN_WIDTH[c]).join(" ")}`;
+  const template = `36px ${prefs.columns.map((c) => COLUMN_WIDTH[c]).join(" ")} 96px`;
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - 8);
   const last = Math.min(
     rows.length,
@@ -1101,6 +1193,8 @@ function Table({
                 top + ROW_H + HEADER_H > el.scrollTop + el.clientHeight)
             )
               el.scrollTop = top - el.clientHeight / 2;
+          } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && selected.length) {
+            void openProfiles(selected);
           } else if (e.key === "Enter" && selected.length === 1) {
             const p = useProfiles.getState().profiles[selected[0]];
             if (p)
@@ -1199,6 +1293,7 @@ function Table({
                 </div>
               );
             })}
+            <div className="sticky right-0 h-full border-l border-line/60 bg-panel" />
           </div>
           <div
             style={{ height: rows.length * ROW_H + 96, position: "relative" }}
@@ -1282,6 +1377,17 @@ function Table({
                       <Cell col={c} p={p} />
                     </div>
                   ))}
+                  <div
+                    // Pinned to the right edge so Open stays in reach however wide the table is.
+                    className={cx(
+                      "sticky right-0 flex h-full items-center justify-end border-l border-line/60 px-1.5",
+                      isSel ? "bg-[color-mix(in_srgb,var(--accent)_10%,var(--panel))]" : "bg-panel",
+                    )}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    {!p.deletedAt && <RunButton p={p} />}
+                  </div>
                 </div>
               );
             })}
@@ -1338,6 +1444,7 @@ function SelectionBar({ ids, inTrash }: { ids: string[]; inTrash: boolean }) {
   const { t } = useTranslation();
   const open = useProfiles((s) => s.openDialog);
   const setSelected = useProfiles((s) => s.setSelected);
+  const profiles = useProfiles((s) => s.profiles);
   return (
     // Floats over the table so choosing a row never shifts the rows under the pointer.
     <div className="absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-xl border border-line bg-panel px-3 py-2 text-sm shadow-lg">
@@ -1359,6 +1466,19 @@ function SelectionBar({ ids, inTrash }: { ids: string[]; inTrash: boolean }) {
         </>
       ) : (
         <>
+          <Button size="sm" variant="primary" onClick={() => void openProfiles(ids)} disabled={ids.every((id) => profiles[id]?.run)}>
+            <Play size={12} className="fill-current" /> {t("profiles.run.open")}
+          </Button>
+          {ids.some((id) => profiles[id]?.run) && (
+            <Button size="sm" onClick={() => void closeProfiles(ids)}>
+              <Square size={11} className="fill-current" /> {t("profiles.run.close")}
+            </Button>
+          )}
+          {ids.filter((id) => profiles[id]?.run).length > 1 && (
+            <Button size="sm" onClick={() => void arrangeWindows(ids)} title={t("profiles.run.arrangeHint")}>
+              <LayoutGrid size={13} /> {t("profiles.run.arrange")}
+            </Button>
+          )}
           <Button size="sm" onClick={() => open({ kind: "bulkEdit", ids })}>
             <Pencil size={13} /> {t("profiles.actions.bulkEditShort")}
           </Button>
@@ -1510,6 +1630,22 @@ export function ProfilesPage() {
                     icon: <Library size={13} />,
                     onSelect: () =>
                       openDialog({ kind: "library", tab: "groups" }),
+                  },
+                  { separator: true },
+                  {
+                    label: t("profiles.run.arrange"),
+                    icon: <LayoutGrid size={13} />,
+                    onSelect: () => void arrangeWindows(),
+                  },
+                  {
+                    label: t("profiles.run.closeAll"),
+                    icon: <Square size={13} />,
+                    onSelect: () =>
+                      void closeProfiles(
+                        Object.values(useProfiles.getState().profiles)
+                          .filter((p) => p.run)
+                          .map((p) => p.id),
+                      ),
                   },
                   { separator: true },
                   {

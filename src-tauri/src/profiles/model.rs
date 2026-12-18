@@ -199,6 +199,9 @@ pub struct Profile {
   pub last_opened_at: Option<DateTime<Utc>>,
   pub open_count: u64,
   pub run_seconds: u64,
+  /// Requests and bytes the browser moved, over every run.
+  pub traffic_requests: u64,
+  pub traffic_bytes: u64,
   /// In the trash since.
   pub deleted_at: Option<DateTime<Utc>>,
   /// Engine the data folder was made by, when it was switched (18b).
@@ -240,6 +243,8 @@ impl Default for Profile {
       last_opened_at: None,
       open_count: 0,
       run_seconds: 0,
+      traffic_requests: 0,
+      traffic_bytes: 0,
       deleted_at: None,
       previous_engine: None,
       extra: BTreeMap::new(),
@@ -260,6 +265,8 @@ pub const PROTECTED_KEYS: &[&str] = &[
   "lastOpenedAt",
   "openCount",
   "runSeconds",
+  "trafficRequests",
+  "trafficBytes",
   "deletedAt",
   "previousEngine",
 ];

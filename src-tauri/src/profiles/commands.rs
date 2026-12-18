@@ -499,3 +499,69 @@ pub async fn fingerprint_os_targets() -> CmdResult<Value> {
     .await
     .map_err(err)
 }
+
+/* ------------------------------------------------------------ running */
+
+#[tauri::command]
+pub async fn profile_launch(id: String) -> CmdResult<Value> {
+  super::launcher::launch(&id).await.map_err(err)
+}
+
+/// Open several profiles, a few at a time; each failure is reported, not fatal.
+#[tauri::command]
+pub async fn profiles_launch_many(ids: Vec<String>, parallel: Option<usize>) -> CmdResult<Vec<Value>> {
+  let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(parallel.unwrap_or(3).clamp(1, 10)));
+  let mut set = tokio::task::JoinSet::new();
+  for id in ids {
+    let gate = gate.clone();
+    set.spawn(async move {
+      let _permit = gate.acquire_owned().await;
+      match super::launcher::launch(&id).await {
+        Ok(_) => serde_json::json!({ "id": id, "ok": true }),
+        Err(e) => serde_json::json!({ "id": id, "ok": false, "error": err(e) }),
+      }
+    });
+  }
+  let mut results = Vec::new();
+  while let Some(r) = set.join_next().await {
+    if let Ok(v) = r {
+      results.push(v);
+    }
+  }
+  Ok(results)
+}
+
+#[tauri::command]
+pub async fn profile_close(id: String) -> CmdResult<()> {
+  super::launcher::close(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profile_kill(id: String) -> CmdResult<()> {
+  super::launcher::kill(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profiles_close_many(ids: Vec<String>) -> CmdResult<()> {
+  let mut set = tokio::task::JoinSet::new();
+  for id in ids {
+    set.spawn(async move { super::launcher::close(&id).await });
+  }
+  let mut first_error = None;
+  while let Some(r) = set.join_next().await {
+    if let Ok(Err(e)) = r {
+      first_error.get_or_insert(e);
+    }
+  }
+  first_error.map_or(Ok(()), |e| Err(err(e)))
+}
+
+#[tauri::command]
+pub async fn profile_control(id: String, action: String, params: Option<Value>) -> CmdResult<Value> {
+  super::launcher::control(&id, &action, params.unwrap_or(Value::Null)).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn profile_check(id: String, lookup: bool) -> CmdResult<Value> {
+  super::launcher::check(&id, lookup).await.map_err(err)
+}

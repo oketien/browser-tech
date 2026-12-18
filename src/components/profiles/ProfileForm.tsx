@@ -5,6 +5,7 @@ import { AlertTriangle, ClipboardPaste, Dices, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askText } from "@/components/Prompt";
+import { FingerprintCheck, FingerprintFields, PrivacyFields } from "@/components/profiles/FingerprintFields";
 import { RichTextEditor } from "@/components/profiles/RichText";
 import { Badge, Button, Checkbox, Dialog, Input, Segmented, Select, Switch, Textarea, cx } from "@/components/ui";
 import { defaultBuild, useBrowsers } from "@/lib/browsers";
@@ -60,7 +61,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
     <div className="grid grid-cols-[150px_1fr] items-start gap-3 py-2">
       <div className="pt-2 text-sm text-muted">
         {label}
-        {hint && <div className="mt-0.5 text-[11px] leading-snug opacity-80">{hint}</div>}
+        {hint && <div className="mt-0.5 text-[11px] leading-snug [overflow-wrap:anywhere] opacity-80">{hint}</div>}
       </div>
       <div className="min-w-0">{children}</div>
     </div>
@@ -136,6 +137,10 @@ export function ProfileForm({
   const library = useProfiles((s) => s.library);
   const scope = useProfiles((s) => s.scope);
   const installed = useBrowsers((s) => s.installed);
+  const browsersLoaded = useBrowsers((s) => s.loaded);
+  useEffect(() => {
+    if (!browsersLoaded) void useBrowsers.getState().refresh();
+  }, [browsersLoaded]);
   const osTargets = useOsTargets();
   const engineDefault = (appSettings?.defaultEngine ?? "camouwolf") as EngineId;
 
@@ -605,7 +610,8 @@ export function ProfileForm({
                   </Button>
                 </div>
               )}
-              <p className="mt-3 text-xs text-muted">{t("profiles.form.fingerprintMore")}</p>
+              {profile && <FingerprintCheck profile={profile} />}
+              <FingerprintFields s={s} patch={patch} Row={Row} />
             </div>
           )}
 
@@ -623,6 +629,7 @@ export function ProfileForm({
 
           {tab === "privacy" && (
             <div>
+              <PrivacyFields s={s} patch={patch} Row={Row} />
               <Row label={t("profiles.form.ephemeral")} hint={t("profiles.form.ephemeralHint")}>
                 <Switch checked={s.ephemeral} onChange={(ephemeral) => patch({ ephemeral })} />
               </Row>

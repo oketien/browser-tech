@@ -13,8 +13,11 @@ import {
   LockOpen,
   Pencil,
   Pin,
+  Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -26,6 +29,8 @@ import { Badge, Button, Checkbox, IconButton, Input, cx } from "@/components/ui"
 import { formatBytes } from "@/lib/browsers";
 import { api } from "@/lib/ipc";
 import {
+  closeProfiles,
+  openProfiles,
   type ClearKind,
   type DataUsage,
   errorText,
@@ -68,7 +73,10 @@ function duration(seconds: number, lang: string): string {
   if (!seconds) return "—";
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  return lang === "vi" ? `${h} giờ ${m} phút` : `${h}h ${m}m`;
+  const vi = lang === "vi";
+  if (h === 0 && m === 0) return vi ? `${seconds} giây` : `${seconds}s`;
+  if (h === 0) return vi ? `${m} phút` : `${m}m`;
+  return vi ? `${h} giờ ${m} phút` : `${h}h ${m}m`;
 }
 
 function dateTime(iso: string | null | undefined, lang: string): string {
@@ -292,6 +300,120 @@ function HistoryList({ p }: { p: Profile }) {
   );
 }
 
+interface TabInfo {
+  index: number;
+  url: string;
+  title: string;
+}
+
+/** The open tabs of a running profile. */
+function Tabs({ id }: { id: string }) {
+  const { t } = useTranslation();
+  const [tabs, setTabs] = useState<TabInfo[] | null>(null);
+  const load = useCallback(() => {
+    profilesApi
+      .control<TabInfo[]>(id, "tabs")
+      .then(setTabs)
+      .catch(() => setTabs(null));
+  }, [id]);
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [load]);
+  const act = async (index: number, action: "focus" | "close") => {
+    await profilesApi.control(id, "tabAction", { index, action }).catch(() => undefined);
+    load();
+  };
+  const openUrl = async () => {
+    const url = await askText(t("profiles.run.openUrl"), { initial: "https://" });
+    if (url && url.trim() !== "https://") {
+      await profilesApi.control(id, "openUrl", { url: url.trim() }).catch((e) => useApp.getState().toast("error", errorText(e)));
+      load();
+    }
+  };
+  return (
+    <Section
+      title={t("profiles.run.tabs", { count: tabs?.length ?? 0 })}
+      actions={
+        <>
+          <IconButton label={t("profiles.run.openUrl")} onClick={openUrl}>
+            <Plus size={13} />
+          </IconButton>
+          <IconButton label={t("common.refresh")} onClick={load}>
+            <RefreshCw size={13} />
+          </IconButton>
+        </>
+      }
+    >
+      <ul className="flex flex-col gap-0.5">
+        {(tabs ?? []).map((tab) => (
+          <li key={tab.index} className="group flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-panel-2">
+            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => act(tab.index, "focus")} title={tab.url}>
+              <div className="truncate font-medium">{tab.title || tab.url}</div>
+              <div className="truncate text-muted">{tab.url}</div>
+            </button>
+            <IconButton label={t("common.close")} onClick={() => act(tab.index, "close")} className="opacity-0 group-hover:opacity-100">
+              <X size={12} />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+interface TrafficInfo {
+  requests: number;
+  bytes: number;
+  hosts: { host: string; requests: number; bytes: number }[];
+}
+
+/** Bytes per host for the current run, as bars. */
+function Traffic({ id }: { id: string }) {
+  const { t } = useTranslation();
+  const [info, setInfo] = useState<TrafficInfo | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      profilesApi
+        .control<TrafficInfo>(id, "traffic", { top: 10 })
+        .then((v) => live && setInfo(v))
+        .catch(() => undefined);
+    void load();
+    const timer = setInterval(load, 4000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [id]);
+  if (!info) return null;
+  const max = Math.max(1, ...info.hosts.map((h) => h.bytes));
+  return (
+    <Section title={t("profiles.run.trafficNow")}>
+      <div className="mb-2 text-sm">
+        <span className="font-medium">{formatBytes(info.bytes)}</span>
+        <span className="text-muted"> · {t("profiles.run.requests", { count: info.requests })}</span>
+      </div>
+      <ul className="flex flex-col gap-1">
+        {info.hosts.map((h) => (
+          <li key={h.host} className="text-xs">
+            <div className="flex justify-between gap-2">
+              <span className="truncate" title={h.host}>
+                {h.host}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted">{formatBytes(h.bytes)}</span>
+            </div>
+            <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
+              <div className="h-full rounded-full bg-accent" style={{ width: `${(h.bytes / max) * 100}%` }} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 function Screenshot({ p }: { p: Profile }) {
   const { t } = useTranslation();
   const [src, setSrc] = useState<string | null>(null);
@@ -353,6 +475,16 @@ export function ProfileDetails({ id }: { id: string }) {
       </div>
 
       <div className="flex gap-1 border-b border-line px-3 py-2">
+        {!p.deletedAt &&
+          (p.run ? (
+            <Button size="sm" onClick={() => void closeProfiles([p.id])} disabled={p.run.state !== "running" && p.run.state !== "unresponsive"}>
+              <Square size={11} className="fill-current" /> {t("profiles.run.close")}
+            </Button>
+          ) : (
+            <Button size="sm" variant="primary" onClick={() => void openProfiles([p.id])} disabled={p.busy}>
+              <Play size={12} className="fill-current" /> {t("profiles.run.open")}
+            </Button>
+          ))}
         <Button size="sm" onClick={() => (p.sealed ? openDialog({ kind: "unlock", id: p.id }) : openDialog({ kind: "edit", id: p.id }))}>
           <Pencil size={13} /> {t("profiles.actions.edit")}
         </Button>
@@ -361,7 +493,7 @@ export function ProfileDetails({ id }: { id: string }) {
             <LockOpen size={13} /> {t("profiles.password.unlock")}
           </Button>
         ) : p.locked ? (
-          <Button size="sm" onClick={() => profilesApi.lock([p.id])}>
+          <Button size="sm" onClick={() => profilesApi.lock([p.id])} disabled={!!p.run} title={p.run ? t("profiles.run.lockWhileOpen") : undefined}>
             <Lock size={13} /> {t("profiles.actions.lockNow")}
           </Button>
         ) : null}
@@ -392,6 +524,8 @@ export function ProfileDetails({ id }: { id: string }) {
         <div className="px-4 pt-3">
           <Screenshot p={p} />
         </div>
+        {p.run?.state === "running" && <Tabs id={p.id} />}
+        {p.run?.state === "running" && <Traffic id={p.id} />}
         <Section title={t("profiles.details.overview")}>
           <Item label={t("profiles.form.group")}>{group ? <Badge color={group.color}>{group.name}</Badge> : "—"}</Item>
           <Item label={t("profiles.form.status")}>{status ? <Badge color={status.color}>{status.name}</Badge> : "—"}</Item>
@@ -423,6 +557,9 @@ export function ProfileDetails({ id }: { id: string }) {
           <Item label={t("profiles.details.lastOpened")}>{dateTime(p.lastOpenedAt, lang)}</Item>
           <Item label={t("profiles.details.opens")}>
             {p.openCount} · {duration(p.runSeconds, lang)}
+          </Item>
+          <Item label={t("profiles.details.traffic")}>
+            {p.trafficBytes ? `${formatBytes(p.trafficBytes)} · ${t("profiles.run.requests", { count: p.trafficRequests })}` : "—"}
           </Item>
           <Item label="ID">
             <span className="font-mono text-xs">{p.id}</span>

@@ -1,0 +1,664 @@
+/**
+ * Running profiles: launch a browser with a profile's stored fingerprint and
+ * settings, watch it, and let the app drive it (open a link, list tabs, place
+ * the window, take a preview, close or kill it).
+ *
+ * The browser is a Playwright persistent context, so it lives inside this
+ * process: if the engine exits, the browsers it started exit with it. The app
+ * learns every change through "profile-state" events.
+ */
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { promisify } from "node:util";
+import { NewBrowser as NewCatBrowser } from "camoucore/camoucat/sync_api.js";
+import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
+import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
+import { BROWSERS_DIR, DATA_DIR, TMP_DIR } from "./config.js";
+import { ensureWolfAddons } from "./browsers.js";
+import { properties } from "./fingerprint.js";
+import { log, notify, RpcError } from "./rpc.js";
+
+const run = promisify(execFile);
+
+export type EngineId = "camouwolf" | "camoucat";
+export type RunState = "starting" | "running" | "closing" | "closed" | "crashed" | "unresponsive";
+
+export interface LaunchParams {
+  id?: unknown;
+  engine?: unknown;
+  /** The installed build's executable (inside the browsers folder). */
+  executable?: unknown;
+  /** The browser's user data dir; ignored for an ephemeral profile. */
+  userDataDir?: unknown;
+  /** fingerprint.json of the profile. */
+  fingerprintFile?: unknown;
+  downloadsDir?: unknown;
+  /** Where the periodic preview goes (a .jpg inside the profile folder). */
+  screenshotFile?: unknown;
+  /** Keep the data in memory (a tmpfs where there is one) and delete it on close. */
+  ephemeral?: unknown;
+  os?: unknown;
+  /** Playwright's format: {server, username?, password?}. */
+  proxy?: unknown;
+  /** Place the identity by its IP (needs the GeoIP database). */
+  geoip?: unknown;
+  locale?: unknown;
+  timezone?: unknown;
+  /** {latitude, longitude, accuracy}, or "block". */
+  geolocation?: unknown;
+  startUrls?: unknown;
+  blockWebrtc?: unknown;
+  blockImages?: unknown;
+  blockWebgl?: unknown;
+  /** null: camoucore decides (farbles only an identity off this host's OS). */
+  canvasNoise?: unknown;
+  /** Launch with this machine's own fingerprint (no identity). */
+  passthrough?: unknown;
+  headless?: unknown;
+  /** Ask where to save each download instead of saving to downloadsDir. */
+  askDownload?: unknown;
+  /** DNS over HTTPS: a resolver URL (https://.../dns-query), or empty for the system's. */
+  doh?: unknown;
+  /** Move the mouse and type like a person for automation (camoucore's humanize). */
+  humanize?: unknown;
+  /** uBlock Origin, the default addon (on unless false). */
+  adblock?: unknown;
+  /** Unpacked extensions to load. */
+  extensions?: unknown;
+  /** Extra camoucore config keys (fingerprint overrides). */
+  config?: unknown;
+  /** Bookmarks the profile's group shares: [{title, url, folder?}]. */
+  bookmarks?: unknown;
+  windowBounds?: unknown;
+}
+
+interface Session {
+  id: string;
+  engine: EngineId;
+  context: BrowserContext | null;
+  state: RunState;
+  startedAt: number;
+  /** The close was asked for (by the app), not the user closing the window. */
+  closing: boolean;
+  userDataDir: string;
+  ephemeralDir: string | null;
+  screenshotFile: string | null;
+  timers: NodeJS.Timeout[];
+  misses: number;
+  crashedPages: number;
+  traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
+}
+
+const sessions = new Map<string, Session>();
+/** Chromium's sandbox: unknown until a launch tries it. Ubuntu 23.10+ blocks
+ * the user namespaces it needs unless an AppArmor profile allows them. */
+let wolfSandbox: boolean | null = null;
+const PREVIEW_EVERY_MS = 60_000;
+const HEARTBEAT_MS = 20_000;
+
+/* ------------------------------------------------------------ checks */
+
+function str(v: unknown, name: string): string {
+  if (typeof v !== "string" || !v) throw new RpcError(`${name} is required`, "bad_request");
+  return v;
+}
+
+function within(root: string, value: unknown, name: string): string {
+  const v = str(value, name);
+  if (!path.isAbsolute(v)) throw new RpcError(`${name} must be an absolute path`, "bad_request");
+  const resolved = path.resolve(v);
+  const r = path.resolve(root);
+  if (resolved !== r && !resolved.startsWith(r + path.sep)) throw new RpcError(`${name} is outside the app's folders`, "bad_request");
+  return resolved;
+}
+
+function optionalWithin(root: string, value: unknown, name: string): string | null {
+  return value === undefined || value === null || value === "" ? null : within(root, value, name);
+}
+
+function engineOf(v: unknown): EngineId {
+  if (v !== "camouwolf" && v !== "camoucat") throw new RpcError(`unknown engine: ${String(v)}`, "bad_request");
+  return v;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
+}
+
+function proxyOf(v: unknown): { server: string; username?: string; password?: string } | null {
+  if (!v || typeof v !== "object") return null;
+  const p = v as Record<string, unknown>;
+  if (typeof p.server !== "string" || !/^(https?|socks[45]):\/\/[^\s/]+:\d+$/.test(p.server)) throw new RpcError("the proxy address is not valid", "bad_request");
+  const out: { server: string; username?: string; password?: string } = { server: p.server };
+  if (typeof p.username === "string" && p.username) out.username = p.username;
+  if (typeof p.password === "string" && p.password) out.password = p.password;
+  return out;
+}
+
+/** A URL a start page or "open link" may take: web pages and about:/file: views. */
+export function safeUrl(u: string): string {
+  const s = u.trim();
+  if (/^(https?|file|about|chrome|data):/i.test(s)) {
+    if (/^(javascript|data):/i.test(s)) throw new RpcError(`refusing to open ${s.slice(0, 20)}…`, "bad_request");
+    return s;
+  }
+  // "example.com" -> https://example.com
+  if (/^[\w.-]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return `https://${s}`;
+  throw new RpcError(`not a web address: ${s.slice(0, 60)}`, "bad_request");
+}
+
+/* ------------------------------------------------------------ helpers */
+
+function emit(s: Session, state: RunState, extra: Record<string, unknown> = {}) {
+  s.state = state;
+  notify({ type: "profile-state", id: s.id, engine: s.engine, state, startedAt: s.startedAt, at: Date.now(), ...extra });
+}
+
+/** Where an ephemeral profile lives: RAM (/dev/shm) on Linux, else the temp folder. */
+function ephemeralRoot(): string {
+  if (process.platform === "linux" && fs.existsSync("/dev/shm")) {
+    const dir = path.join("/dev/shm", `camou-manager-${os.userInfo().uid}`);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
+  const dir = path.join(TMP_DIR, "ephemeral");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function removeQuietly(dir: string | null) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (e) {
+    log("warn", `could not remove ${dir}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function prefsFor(engine: EngineId, p: LaunchParams, downloadsDir: string | null): Record<string, unknown> {
+  const blockGeo = p.geolocation === "block";
+  if (engine === "camouwolf") {
+    const prefs: Record<string, unknown> = {
+      // A profile manager's browser should not nag to save passwords it cannot sync anyway.
+      "credentials_enable_service": false,
+      "profile.password_manager_enabled": false,
+    };
+    if (downloadsDir) {
+      prefs["download.default_directory"] = downloadsDir;
+      prefs["savefile.default_directory"] = downloadsDir;
+    }
+    prefs["download.prompt_for_download"] = p.askDownload === true;
+    if (blockGeo) prefs["profile.default_content_setting_values.geolocation"] = 2;
+    return prefs;
+  }
+  const prefs: Record<string, unknown> = {
+    "signon.rememberSignons": false,
+    "browser.download.useDownloadDir": p.askDownload !== true,
+    "browser.download.always_ask_before_handling_new_types": p.askDownload === true,
+  };
+  if (downloadsDir) {
+    prefs["browser.download.dir"] = downloadsDir;
+    prefs["browser.download.folderList"] = 2;
+  }
+  if (blockGeo) prefs["geo.enabled"] = false;
+  const doh = dohOf(p.doh);
+  // 3: DoH only; 5: off (the system resolver, or the proxy's).
+  prefs["network.trr.mode"] = doh ? 3 : 5;
+  if (doh) {
+    prefs["network.trr.uri"] = doh;
+    prefs["network.trr.custom_uri"] = doh;
+  }
+  return prefs;
+}
+
+/** A DoH resolver the profile may use: an https URL. */
+function dohOf(v: unknown): string | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const url = v.trim();
+  if (!/^https:\/\/[^\s/]+\/\S*$/.test(url)) throw new RpcError("the DNS over HTTPS address must be an https:// URL", "bad_request");
+  return url;
+}
+
+/** Chromium keeps DoH in "Local State" (machine-wide prefs), not the profile's Preferences. */
+function writeChromiumLocalState(userDataDir: string, doh: string | null) {
+  const file = path.join(userDataDir, "Local State");
+  let state: Record<string, any> = {};
+  try {
+    state = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    /* new profile */
+  }
+  state.dns_over_https = doh ? { mode: "secure", templates: doh } : { mode: "off", templates: "" };
+  fs.writeFileSync(file, JSON.stringify(state));
+}
+
+function geolocationConfig(v: unknown): Record<string, number> | null {
+  if (!v || typeof v !== "object") return null;
+  const g = v as Record<string, unknown>;
+  const lat = Number(g.latitude);
+  const lon = Number(g.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    throw new RpcError("the location is not valid", "bad_request");
+  }
+  const acc = Number(g.accuracy);
+  return { "geolocation:latitude": lat, "geolocation:longitude": lon, "geolocation:accuracy": Number.isFinite(acc) && acc > 0 ? acc : 100 };
+}
+
+/** The page a person is looking at: the last one, which is the newest tab. */
+function activePage(ctx: BrowserContext): Page | null {
+  const pages = ctx.pages().filter((pg) => !pg.isClosed());
+  return pages.length ? pages[pages.length - 1] : null;
+}
+
+async function preview(s: Session): Promise<boolean> {
+  if (!s.context || !s.screenshotFile) return false;
+  const page = activePage(s.context);
+  // A blank tab would replace a useful picture with a white one.
+  if (!page || page.url() === "about:blank") return false;
+  try {
+    const buf = await page.screenshot({ type: "jpeg", quality: 60, timeout: 5000, animations: "allow", caret: "initial" });
+    const tmp = `${s.screenshotFile}.tmp`;
+    fs.writeFileSync(tmp, buf, { mode: 0o600 });
+    fs.renameSync(tmp, s.screenshotFile);
+    notify({ type: "profile-preview", id: s.id });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Ask the first page for a trivial answer; a browser that cannot give one is hung. */
+async function heartbeat(s: Session) {
+  if (!s.context || s.state === "closing") return;
+  const page = activePage(s.context);
+  if (!page) return;
+  const ok = await Promise.race([
+    page.evaluate(() => 1).then(() => true, () => true), // a navigating page throws, which is not a hang
+    new Promise<boolean>((r) => setTimeout(() => r(false), 10_000)),
+  ]);
+  if (ok) {
+    s.misses = 0;
+    if (s.state === "unresponsive") emit(s, "running");
+  } else if (++s.misses >= 2 && s.state === "running") {
+    emit(s, "unresponsive");
+  }
+}
+
+/** PIDs of the browser processes using `dir` as their profile. */
+async function pidsUsing(dir: string): Promise<number[]> {
+  try {
+    if (process.platform === "win32") {
+      const { stdout } = await run("powershell.exe", [
+        "-NoProfile",
+        "-Command",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
+      ], { maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+      const list = JSON.parse(stdout) as { ProcessId: number; CommandLine: string | null }[];
+      return list.filter((p) => p.CommandLine?.includes(dir)).map((p) => p.ProcessId);
+    }
+    const { stdout } = await run("ps", ["-axo", "pid=,args="], { maxBuffer: 64 * 1024 * 1024 });
+    return stdout
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.includes(dir))
+      .map((l) => Number(l.split(/\s+/, 1)[0]))
+      .filter((n) => Number.isInteger(n) && n > 0 && n !== process.pid);
+  } catch {
+    return [];
+  }
+}
+
+/** Chromium marks its profile "Crashed" at start and "Normal" on a clean
+ * exit, so a browser that died (killed, out of memory) leaves "Crashed". */
+function exitedUncleanly(s: Session): boolean {
+  if (s.engine !== "camouwolf") return false;
+  try {
+    const prefs = JSON.parse(fs.readFileSync(path.join(s.userDataDir, "Default", "Preferences"), "utf8")) as { profile?: { exit_type?: string } };
+    return prefs.profile?.exit_type === "Crashed";
+  } catch {
+    return false;
+  }
+}
+
+/** Wait (up to `ms`) until no process has the profile folder open: the main
+ * browser exits first, its helpers a moment later, still writing. */
+async function waitGone(dir: string, ms = 10_000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!(await pidsUsing(dir)).length) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  log("warn", `browser helpers still use ${dir} after ${ms / 1000} s`);
+}
+
+function finish(s: Session, state: "closed" | "crashed", reason?: string) {
+  if (!sessions.has(s.id)) return;
+  for (const t of s.timers) clearInterval(t);
+  sessions.delete(s.id);
+  const runSeconds = Math.round((Date.now() - s.startedAt) / 1000);
+  const traffic = { requests: s.traffic.requests, bytes: s.traffic.bytes };
+  // The app encrypts or clears the folder on "closed": only once nothing writes to it.
+  void waitGone(s.userDataDir).then(() => {
+    removeQuietly(s.ephemeralDir);
+    emit(s, state, { runSeconds, traffic, ...(reason ? { reason } : {}) });
+  });
+}
+
+/* ------------------------------------------------------------ API */
+
+export async function launch(p: LaunchParams) {
+  const id = str(p.id, "id");
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new RpcError("bad profile id", "bad_request");
+  if (sessions.has(id)) throw new RpcError("the profile is already open", "running");
+  const engine = engineOf(p.engine);
+  const executable = within(BROWSERS_DIR, p.executable, "executable");
+  if (!fs.existsSync(executable)) throw new RpcError("the browser build is missing; install it again on the Browsers page", "no_build");
+  const passthrough = p.passthrough === true;
+  const fingerprintFile = passthrough ? null : within(DATA_DIR, p.fingerprintFile, "fingerprintFile");
+  if (fingerprintFile && !fs.existsSync(fingerprintFile)) throw new RpcError("the profile has no fingerprint; draw a new one", "fingerprint");
+  const downloadsDir = optionalWithin(DATA_DIR, p.downloadsDir, "downloadsDir");
+  const screenshotFile = optionalWithin(DATA_DIR, p.screenshotFile, "screenshotFile");
+  const ephemeral = p.ephemeral === true;
+
+  // Everything that can refuse the parameters runs before anything is created.
+  const config: Record<string, unknown> = {};
+  if (p.config && typeof p.config === "object") {
+    // Overrides the build does not read are dropped (Camouwolf refuses them).
+    const known = new Map(properties({ engine, executable }).map((x) => [x.property, x.type]));
+    for (const [k, v] of Object.entries(p.config as Record<string, unknown>)) {
+      if (v === null || v === undefined || v === "") continue;
+      if (known.size && !known.has(k)) {
+        log("warn", `${engine} build does not read ${k}; skipped`);
+        continue;
+      }
+      config[k] = v;
+    }
+  }
+  if (typeof p.timezone === "string" && p.timezone) config.timezone = p.timezone;
+  const geo = p.geolocation === "block" ? null : geolocationConfig(p.geolocation);
+  if (geo) Object.assign(config, geo);
+  const doh = dohOf(p.doh);
+  const proxy = proxyOf(p.proxy);
+  const addons = strings(p.extensions).map((e) => within(DATA_DIR, e, "extension"));
+  const record = passthrough ? null : (JSON.parse(fs.readFileSync(fingerprintFile as string, "utf8")) as Record<string, unknown>);
+  const locale = strings(Array.isArray(p.locale) ? p.locale : typeof p.locale === "string" ? p.locale.split(",") : []);
+  const prefs = prefsFor(engine, p, downloadsDir);
+
+  const ephemeralDir = ephemeral ? fs.mkdtempSync(path.join(ephemeralRoot(), `${id.slice(0, 8)}-`)) : null;
+  const userDataDir = ephemeralDir ?? within(DATA_DIR, p.userDataDir, "userDataDir");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  if (downloadsDir) fs.mkdirSync(downloadsDir, { recursive: true });
+
+  const opts: Record<string, unknown> = {
+    persistent_context: true,
+    user_data_dir: userDataDir,
+    executable_path: executable,
+    headless: p.headless === true,
+    proxy: proxy ?? undefined,
+    block_images: p.blockImages === true,
+    block_webrtc: p.blockWebrtc === true,
+    block_webgl: p.blockWebgl === true,
+    addons,
+    exclude_addons: p.adblock === false ? ["UBO"] : [],
+    telemetry: !["CAMOUWOLF_TELEMETRY", "CAMOUCAT_TELEMETRY"].some((k) => ["0", "false", "off"].includes((process.env[k] ?? "").toLowerCase())),
+  };
+  if (record === null) {
+    opts.passthrough = true;
+  } else {
+    // A real-device preset (Camoucat) goes in as fingerprint_preset.
+    if (record.$preset) opts.fingerprint_preset = record.$preset;
+    else opts.fingerprint = record;
+    if (typeof p.os === "string" && p.os) opts.os = p.os;
+    if (p.geoip === true) opts.geoip = true;
+    if (locale.length) opts.locale = locale.length === 1 ? locale[0] : locale;
+    if (Object.keys(config).length) opts.config = config;
+    if (typeof p.canvasNoise === "boolean") opts.canvas_noise = p.canvasNoise;
+  }
+  if (engine === "camouwolf") opts.chromium_prefs = prefs;
+  else opts.firefox_user_prefs = prefs;
+  if (p.humanize === true) opts.humanize = true;
+
+  const s: Session = {
+    id,
+    engine,
+    context: null,
+    state: "starting",
+    startedAt: Date.now(),
+    closing: false,
+    userDataDir,
+    ephemeralDir,
+    screenshotFile,
+    timers: [],
+    misses: 0,
+    crashedPages: 0,
+    traffic: { requests: 0, bytes: 0, hosts: new Map() },
+  };
+  sessions.set(id, s);
+  emit(s, "starting");
+
+  let context: BrowserContext;
+  try {
+    if (engine === "camouwolf") {
+      writeChromiumLocalState(userDataDir, doh);
+      if (p.adblock !== false) await ensureWolfAddons();
+      const sandbox = wolfSandbox !== false;
+      try {
+        context = await NewWolfBrowser(chromium, { ...(opts as object), persistent_context: true, chromiumSandbox: sandbox });
+        if (sandbox) wolfSandbox = true;
+      } catch (e) {
+        // This launch tried the sandbox and the system refused it (launches
+        // that ran at the same time each find out on their own).
+        if (!sandbox || !/no usable sandbox|sandboxing failed/i.test(e instanceof Error ? e.message : String(e))) throw e;
+        if (wolfSandbox !== false) log("warn", "Chromium's sandbox is not available on this system (user namespaces are blocked); browsers run without it");
+        wolfSandbox = false;
+        context = await NewWolfBrowser(chromium, { ...(opts as object), persistent_context: true, chromiumSandbox: false });
+      }
+    } else {
+      context = await NewCatBrowser(firefox, { ...(opts as object), persistent_context: true });
+    }
+  } catch (e) {
+    sessions.delete(id);
+    removeQuietly(ephemeralDir);
+    const message = e instanceof Error ? e.message : String(e);
+    emit(s, "closed", { error: message });
+    throw new RpcError(`the browser did not start: ${message}`, (e as { name?: string })?.name === "InvalidIP" ? "proxy" : "launch");
+  }
+  s.context = context;
+
+  context.on("close", () => {
+    const crashed = !s.closing && (s.crashedPages > 0 || exitedUncleanly(s));
+    finish(s, crashed ? "crashed" : "closed");
+  });
+  const watch = (page: Page) => {
+    page.on("crash", () => {
+      s.crashedPages++;
+      notify({ type: "profile-page-crash", id, url: page.url() });
+    });
+  };
+  context.pages().forEach(watch);
+  context.on("page", watch);
+  context.on("requestfinished", (req) => {
+    void req.sizes().then(
+      (sz) => {
+        const bytes = Math.max(0, sz.responseBodySize) + Math.max(0, sz.responseHeadersSize) + Math.max(0, sz.requestBodySize) + Math.max(0, sz.requestHeadersSize);
+        // Only the network: extension and data: resources move no bytes over it.
+        let host = "";
+        try {
+          const u = new URL(req.url());
+          if (u.protocol !== "http:" && u.protocol !== "https:") return;
+          host = u.hostname;
+        } catch {
+          return;
+        }
+        s.traffic.requests++;
+        s.traffic.bytes += bytes;
+        const h = s.traffic.hosts.get(host) ?? { requests: 0, bytes: 0 };
+        h.requests++;
+        h.bytes += bytes;
+        if (s.traffic.hosts.size < 2000 || s.traffic.hosts.has(host)) s.traffic.hosts.set(host, h);
+      },
+      () => undefined,
+    );
+  });
+
+  // Downloads go where the profile's preferences say, not into Playwright's
+  // temporary folder (which it empties when the browser closes).
+  if (engine === "camouwolf") {
+    try {
+      const page = context.pages()[0] ?? (await context.newPage());
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+      await cdp.detach();
+    } catch (e) {
+      log("warn", `download behaviour: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  await openStartPages(context, strings(p.startUrls));
+  if (p.windowBounds && engine === "camouwolf") await placeWindow(context, p.windowBounds).catch(() => undefined);
+
+  s.timers.push(setInterval(() => void heartbeat(s), HEARTBEAT_MS));
+  if (screenshotFile) {
+    s.timers.push(setInterval(() => void preview(s), PREVIEW_EVERY_MS));
+    setTimeout(() => void preview(s), 8000);
+  }
+  emit(s, "running");
+  return { id, state: s.state, startedAt: s.startedAt, userDataDir };
+}
+
+async function openStartPages(context: BrowserContext, urls: string[]) {
+  const list = urls.map((u) => {
+    try {
+      return safeUrl(u);
+    } catch {
+      return null;
+    }
+  }).filter((u): u is string => u !== null);
+  if (!list.length) return;
+  const first = context.pages().find((pg) => pg.url() === "about:blank") ?? (await context.newPage());
+  await Promise.all(
+    list.map(async (url, i) => {
+      const page = i === 0 ? first : await context.newPage();
+      await page.goto(url, { waitUntil: "commit", timeout: 30_000 }).catch(() => undefined);
+    }),
+  );
+}
+
+function session(id: unknown): Session & { context: BrowserContext } {
+  const s = typeof id === "string" ? sessions.get(id) : undefined;
+  if (!s || !s.context) throw new RpcError("the profile is not running", "not_running");
+  return s as Session & { context: BrowserContext };
+}
+
+export async function close(p: { id?: unknown; timeoutMs?: unknown }) {
+  const s = session(p.id);
+  s.closing = true;
+  emit(s, "closing");
+  await preview(s);
+  const timeout = typeof p.timeoutMs === "number" ? p.timeoutMs : 15_000;
+  const closed = await Promise.race([
+    s.context.close().then(() => true, () => true),
+    new Promise<boolean>((r) => setTimeout(() => r(false), timeout)),
+  ]);
+  if (!closed) await kill({ id: p.id });
+  return { closed: true };
+}
+
+/** Force a hung browser down: kill its processes, then forget the session. */
+export async function kill(p: { id?: unknown }) {
+  const s = typeof p.id === "string" ? sessions.get(p.id) : undefined;
+  if (!s) throw new RpcError("the profile is not running", "not_running");
+  s.closing = true;
+  const pids = await pidsUsing(s.userDataDir);
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  // The context's close event may never come from a killed browser.
+  setTimeout(() => finish(s, "closed", "killed"), 1500);
+  return { killed: pids.length };
+}
+
+export async function closeAll() {
+  await Promise.all([...sessions.keys()].map((id) => close({ id }).catch(() => undefined)));
+  return { closed: true };
+}
+
+export function list() {
+  return [...sessions.values()].map((s) => ({ id: s.id, engine: s.engine, state: s.state, startedAt: s.startedAt, pages: s.context?.pages().length ?? 0 }));
+}
+
+export async function openUrl(p: { id?: unknown; url?: unknown }) {
+  const s = session(p.id);
+  const url = safeUrl(str(p.url, "url"));
+  const page = await s.context.newPage();
+  await page.goto(url, { waitUntil: "commit", timeout: 30_000 }).catch(() => undefined);
+  await page.bringToFront().catch(() => undefined);
+  return { opened: true };
+}
+
+export async function tabs(p: { id?: unknown }) {
+  const s = session(p.id);
+  const pages = s.context.pages();
+  return Promise.all(
+    pages.map(async (pg, index) => ({
+      index,
+      url: pg.url(),
+      title: await Promise.race([pg.title().catch(() => ""), new Promise<string>((r) => setTimeout(() => r(""), 1500))]),
+    })),
+  );
+}
+
+export async function tabAction(p: { id?: unknown; index?: unknown; action?: unknown }) {
+  const s = session(p.id);
+  const page = s.context.pages()[Number(p.index)];
+  if (!page) throw new RpcError("that tab is gone", "not_found");
+  if (p.action === "close") await page.close();
+  else if (p.action === "reload") await page.reload({ waitUntil: "commit" }).catch(() => undefined);
+  else await page.bringToFront();
+  return { ok: true };
+}
+
+export async function screenshot(p: { id?: unknown }) {
+  const s = session(p.id);
+  return { saved: await preview(s) };
+}
+
+/** Move and size the window (Chromium only: Firefox's driver has no window API). */
+async function placeWindow(context: BrowserContext, bounds: unknown) {
+  const b = bounds as Record<string, unknown>;
+  const rect = { left: Math.round(Number(b.x)), top: Math.round(Number(b.y)), width: Math.round(Number(b.width)), height: Math.round(Number(b.height)) };
+  if (Object.values(rect).some((n) => !Number.isFinite(n)) || rect.width < 200 || rect.height < 150) throw new RpcError("bad window bounds", "bad_request");
+  const page = activePage(context) ?? (await context.newPage());
+  const cdp = await context.newCDPSession(page);
+  try {
+    const { windowId } = (await cdp.send("Browser.getWindowForTarget")) as { windowId: number };
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: rect });
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
+}
+
+export async function setWindow(p: { id?: unknown; bounds?: unknown }) {
+  const s = session(p.id);
+  if (s.engine !== "camouwolf") throw new RpcError("Camoucat windows cannot be placed from the app", "unsupported");
+  await placeWindow(s.context, p.bounds);
+  return { ok: true };
+}
+
+/** Requests and bytes of a running profile, with the busiest hosts. */
+export function traffic(p: { id?: unknown; top?: unknown }) {
+  const s = session(p.id);
+  const top = typeof p.top === "number" ? Math.min(100, Math.max(1, p.top)) : 15;
+  const hosts = [...s.traffic.hosts.entries()]
+    .map(([host, v]) => ({ host, ...v }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, top);
+  return { requests: s.traffic.requests, bytes: s.traffic.bytes, since: s.startedAt, hosts };
+}

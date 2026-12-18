@@ -12,6 +12,14 @@
 - Mã 2FA (TOTP) theo profile, nhận cả link otpauth://.
 - Bảng chi tiết: tổng quan, vân tay, mã 2FA, ghi chú tự lưu, dung lượng và xóa dữ liệu theo loại, lịch sử hoạt động.
 - Xuất và nhập profile bằng file .camou (có thể đặt mật khẩu), sao lưu và khôi phục toàn bộ trong Cài đặt.
+- Mở và đóng profile, buộc dừng, mở hàng loạt có giới hạn số mở cùng lúc, đóng tất cả. Đóng ứng dụng thì trình duyệt được đóng và dữ liệu mã hóa lại trước khi thoát.
+- Kiểm tra trước khi mở: bản trình duyệt, vân tay, dung lượng ổ đĩa, proxy còn sống, cơ sở dữ liệu GeoIP.
+- Theo dõi trạng thái đang chạy, báo khi trình duyệt crash hoặc treo (có nút buộc dừng).
+- Xem và đóng tab đang mở, mở link vào profile đang chạy, xếp cửa sổ thành lưới (Camouwolf).
+- Lưu lượng mạng theo từng tên miền trong lúc chạy, cộng dồn tổng lưu lượng của profile.
+- Ảnh xem trước cập nhật trong lúc chạy và khi đóng.
+- Vân tay: sửa từng thông số theo bản trình duyệt đã cài, bộ vân tay máy thật (Camoucat), giữ một số nhóm thông số khi tạo lại, chọn số nhân CPU (Camouwolf), kiểm tra nhất quán với IP của proxy.
+- Riêng tư: chặn WebRTC, ảnh, WebGL, nhiễu canvas, chặn quảng cáo bằng uBlock Origin, DNS qua HTTPS riêng từng profile, hỏi nơi lưu khi tải file, chế độ dùng thông tin máy thật.
 - Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
 - Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
 - Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.

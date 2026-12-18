@@ -76,7 +76,12 @@ pub fn add_dir<W: Write + Seek>(
     let rel = e.path().strip_prefix(src).unwrap_or(Path::new(""));
     rel.as_os_str().is_empty() || !skip(rel)
   }) {
-    let entry = entry.map_err(io::Error::other)?;
+    let entry = match entry {
+      Ok(e) => e,
+      // Gone between listing and reading (a temp file the browser removed).
+      Err(e) if e.io_error().is_some_and(|x| x.kind() == io::ErrorKind::NotFound) => continue,
+      Err(e) => return Err(io::Error::other(e)),
+    };
     let rel = entry.path().strip_prefix(src).unwrap_or(Path::new(""));
     if rel.as_os_str().is_empty() {
       continue;
@@ -93,6 +98,7 @@ pub fn add_dir<W: Write + Seek>(
           tracing::warn!(path = %entry.path().display(), "skipped a file that could not be read");
           continue;
         }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
         Err(e) => return Err(e),
       };
       let len = f.metadata()?.len();
@@ -190,7 +196,12 @@ pub fn copy_dir(src: &Path, dest: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Re
     let rel = e.path().strip_prefix(src).unwrap_or(Path::new(""));
     rel.as_os_str().is_empty() || !skip(rel)
   }) {
-    let entry = entry.map_err(io::Error::other)?;
+    let entry = match entry {
+      Ok(e) => e,
+      // Gone between listing and reading (a temp file the browser removed).
+      Err(e) if e.io_error().is_some_and(|x| x.kind() == io::ErrorKind::NotFound) => continue,
+      Err(e) => return Err(io::Error::other(e)),
+    };
     let rel = entry.path().strip_prefix(src).unwrap_or(Path::new(""));
     let target = dest.join(rel);
     if entry.file_type().is_dir() {

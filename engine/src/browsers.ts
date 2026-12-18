@@ -348,6 +348,7 @@ async function runInstall(def: EngineDef, chosen: AvailableVersion, finalDir: st
     job.phase = "done";
     progress(job, { installed: toInstalled(finalDir, manifest) });
     log("info", `${def.title} ${job.versionId} installed (${(got.size / 1048576).toFixed(0)} MB)`);
+    if (job.engine === "camouwolf") void ensureWolfAddons();
   } catch (e) {
     const code = e instanceof RpcError ? e.code : "error";
     job.phase = code === "cancelled" ? "cancelled" : "error";
@@ -450,5 +451,18 @@ export function cleanupStaging() {
   }
   for (const name of fs.readdirSync(TMP_DIR)) {
     if (name.startsWith("install-")) fs.rmSync(path.join(TMP_DIR, name), { recursive: true, force: true });
+  }
+}
+
+/** Camouwolf's default addons (uBlock Origin) live outside the build: fetch
+ * the pinned, checksummed release once. Camoucat ships its own. */
+export async function ensureWolfAddons(): Promise<void> {
+  try {
+    const addons = await import("camoucore/camouwolf/addons.js");
+    if (Object.keys(addons.DefaultAddons).every((a) => addons.isInstalled(a as keyof typeof addons.DefaultAddons))) return;
+    const paths = await addons.fetchDefaultAddons(false);
+    log("info", `Camouwolf default addons ready: ${paths.map((p) => path.basename(p)).join(", ")}`);
+  } catch (e) {
+    log("warn", `could not fetch Camouwolf's default addons: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
