@@ -400,8 +400,8 @@ export async function check(p: CheckParams): Promise<{ issues: Issue[]; ip: Reco
   if (p.lookup === true) {
     let address: string | null = null;
     try {
-      const { upstreamOf } = await import("./relay.js");
-      const upstream = p.proxy ? upstreamOf(p.proxy) : null;
+      const { hopOf } = await import("./tunnels.js");
+      const upstream = p.proxy ? hopOf(p.proxy) : null;
       if (p.proxy && !upstream) throw new Error("the proxy is not valid");
       if (upstream) {
         const { check } = await import("./proxycheck.js");

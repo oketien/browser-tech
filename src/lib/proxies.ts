@@ -5,10 +5,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { errorMessage, on } from "@/lib/ipc";
-import type { ProxySettings } from "@/lib/profiles";
+import { type ProxySettings, type TunnelKind, tunnelLabel } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
-export type LibraryKind = "http" | "https" | "socks4" | "socks5";
+export type LibraryKind = "http" | "https" | "socks4" | "socks5" | TunnelKind;
 
 export interface ProxyCheck {
   ok: boolean;
@@ -37,6 +37,8 @@ export interface ProxyEntry {
   tags: string[];
   notes: string;
   rotateUrl: string;
+  /** A tunnel's link or config. */
+  config: string;
   check: ProxyCheck | null;
   createdAt: string | null;
   order: number;
@@ -56,6 +58,7 @@ export const EMPTY_PROXY: ProxyEntry = {
   tags: [],
   notes: "",
   rotateUrl: "",
+  config: "",
   check: null,
   createdAt: null,
   order: 0,
@@ -67,8 +70,11 @@ export const proxiesApi = {
   save: (entry: ProxyEntry) => invoke<ProxyEntry>("proxies_save", { entry }),
   remove: (ids: string[]) => invoke<number>("proxies_delete", { ids }),
   setGroup: (ids: string[], group: string) => invoke<void>("proxies_set_group", { ids, group }),
-  import: (input: { text: string; kind: string; group: string; rotateUrl: string }) =>
-    invoke<{ added: number; duplicates: number; bad: { line: number; text: string }[] }>("proxies_import", { input }),
+  import: (input: { text: string; kind: string; group: string; rotateUrl: string; name?: string }) =>
+    invoke<{ added: number; duplicates: number; bad: { line: number; text: string; error?: string }[] }>("proxies_import", { input }),
+  /** What the engine reads in a link or config: its kind, server and name. */
+  describe: (text: string) => invoke<{ kind: TunnelKind; protocol: string; name: string; host: string; port: number }>("proxies_describe", { text }),
+  readCertificate: (path: string) => invoke<string[]>("proxies_read_certificate", { path }),
   export: (ids: string[], format: "url" | "colon") => invoke<string>("proxies_export", { ids, format }),
   readFile: (path: string) => invoke<string>("proxies_read_file", { path }),
   exportFile: (ids: string[], format: "url" | "colon", path: string) => invoke<number>("proxies_export_file", { ids, format, path }),
@@ -135,8 +141,8 @@ export function wireProxies() {
   });
 }
 
-export function proxyAddress(p: Pick<ProxyEntry, "kind" | "host" | "port">): string {
-  return `${p.kind}://${p.host.includes(":") ? `[${p.host}]` : p.host}:${p.port}`;
+export function proxyAddress(p: Pick<ProxyEntry, "kind" | "host" | "port" | "config">): string {
+  return `${tunnelLabel(p) ?? p.kind}://${p.host.includes(":") ? `[${p.host}]` : p.host}:${p.port}`;
 }
 
 export function flag(code: string | null | undefined): string {

@@ -1,14 +1,16 @@
 /**
- * The proxy tab of the profile form: none, one from the library, or typed in;
- * a test, hosts that skip it (62) and rotation (57).
+ * The proxy tab of the profile form: none, one from the library, or typed in
+ * (a proxy, a V2Ray-family link or a WireGuard config); a test, hosts that
+ * skip it (62), rotation (57) and the CA certificates the browser trusts (61b).
  */
-import { Activity, ClipboardPaste } from "lucide-react";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { Activity, ClipboardPaste, FileUp, ShieldCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckLine } from "@/components/proxies/ProxyEditDialog";
+import { CheckLine, pickVpnConfig } from "@/components/proxies/ProxyEditDialog";
 import { Button, Input, Segmented, Select, Switch, Textarea } from "@/components/ui";
 import { errorMessage } from "@/lib/ipc";
-import { NO_PROXY, parseProxy, type ProxyKind, type ProxySettings } from "@/lib/profiles";
+import { isTunnel, NO_PROXY, parseProxy, type ProxyKind, type ProxySettings, tunnelLabel } from "@/lib/profiles";
 import { flag, groupsOf, type ProxyCheck, proxiesApi, proxyAddress, useProxies, wireProxies } from "@/lib/proxies";
 
 type Source = "none" | "library" | "manual";
@@ -48,7 +50,7 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
 
   const pickSource = (s: Source) => {
     setSource(s);
-    if (s === "none") onChange({ ...NO_PROXY });
+    if (s === "none") onChange({ ...NO_PROXY, certificates: p.certificates });
     else if (s === "manual") set({ proxyId: null, rotateLink: false, kind: p.kind === "none" ? "http" : p.kind });
     else set({ kind: p.kind === "none" ? "http" : p.kind });
   };
@@ -56,14 +58,26 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
   const pickEntry = (id: string) => {
     const e = library.find((x) => x.id === id);
     if (!e) return set({ proxyId: null });
-    set({ proxyId: e.id, kind: e.kind, host: e.host, port: e.port, username: e.username, password: e.password, rotateLink: p.rotateLink && !!e.rotateUrl });
+    set({ proxyId: e.id, kind: e.kind, host: e.host, port: e.port, username: e.username, password: e.password, config: e.config, rotateLink: p.rotateLink && !!e.rotateUrl });
+  };
+
+  // A tunnel's server and kind, as the engine reads its link or config.
+  const [readError, setReadError] = useState<string | null>(null);
+  const setConfig = (config: string, extra: Partial<ProxySettings> = {}) => {
+    set({ config, host: "", port: 0, ...extra });
+    setReadError(null);
+    if (!config.trim()) return;
+    proxiesApi
+      .describe(config)
+      .then((d) => onChange({ ...p, ...extra, config, kind: d.kind, host: d.host, port: d.port }))
+      .catch((e) => setReadError(errorMessage(e)));
   };
 
   const test = async () => {
     setTesting(true);
     setTested(null);
     try {
-      setTested(await proxiesApi.checkSettings(entry ? { ...p, kind: entry.kind, host: entry.host, port: entry.port, username: entry.username, password: entry.password } : p));
+      setTested(await proxiesApi.checkSettings(entry ? { ...p, kind: entry.kind, host: entry.host, port: entry.port, username: entry.username, password: entry.password, config: entry.config } : p));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -71,6 +85,7 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
     }
   };
 
+  const tunnel = isTunnel(p.kind);
   const ready = source === "library" ? !!entry : source === "manual" && !!p.host && p.port > 0;
 
   return (
@@ -117,7 +132,8 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
                   if (!parsed) setError(t("profiles.form.errors.proxyParse"));
                   else {
                     setError(null);
-                    set(parsed);
+                    if (parsed.kind === "xray") setConfig(parsed.config ?? "", { kind: "xray" });
+                    else set({ ...parsed, config: "" });
                     setPaste("");
                   }
                 }}
@@ -128,16 +144,45 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
           </Row>
           <Row label={t("profiles.form.proxyType")}>
             <Select<ProxyKind>
-              value={p.kind === "none" ? "http" : p.kind}
-              onChange={(kind) => set({ kind })}
+              value={p.kind === "none" ? "http" : p.kind === "amneziawg" ? "wireguard" : p.kind}
+              onChange={(kind) => (isTunnel(kind) !== tunnel ? set({ kind, config: "", host: "", port: 0 }) : set({ kind }))}
               options={[
                 { value: "http", label: "HTTP" },
                 { value: "https", label: "HTTPS" },
                 { value: "socks4", label: "SOCKS4" },
                 { value: "socks5", label: "SOCKS5" },
+                { value: "xray", label: t("proxies.kinds.link") },
+                { value: "wireguard", label: t("proxies.kinds.vpn") },
               ]}
             />
           </Row>
+          {tunnel && (
+            <Row label={p.kind === "xray" ? t("proxies.link") : t("proxies.vpnConfig")} hint={p.kind === "xray" ? t("proxies.linkHint") : t("proxies.vpnHint")}>
+              <Textarea
+                className={`w-full font-mono text-xs ${p.kind === "xray" ? "h-20" : "h-40"}`}
+                spellCheck={false}
+                placeholder={p.kind === "xray" ? "vless://…  vmess://…  trojan://…  ss://…" : "[Interface]\nPrivateKey = …\n\n[Peer]\nEndpoint = vpn.example.com:51820"}
+                value={p.config}
+                onChange={(e) => setConfig(p.kind === "xray" ? e.target.value.trim() : e.target.value)}
+              />
+              <div className="mt-1 flex items-center gap-2 text-xs">
+                {p.kind !== "xray" && (
+                  <Button size="sm" onClick={() => void pickVpnConfig().then((f) => f && setConfig(f.text)).catch((e) => setError(errorMessage(e)))}>
+                    <FileUp size={14} /> {t("proxies.fromFile")}
+                  </Button>
+                )}
+                {readError ? (
+                  <span className="text-danger">{readError}</span>
+                ) : p.host ? (
+                  <span className="font-mono text-muted">
+                    {tunnelLabel(p)} · {p.host}:{p.port}
+                  </span>
+                ) : null}
+              </div>
+            </Row>
+          )}
+          {!tunnel && (
+          <>
           <Row label={t("profiles.form.proxyHost")}>
             <div className="flex gap-2">
               <Input className="flex-1" value={p.host} onChange={(e) => set({ host: e.target.value.trim() })} />
@@ -158,6 +203,8 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
           <Row label={t("profiles.form.proxyPass")}>
             <Input className="w-full" type="password" autoComplete="new-password" value={p.password} onChange={(e) => set({ password: e.target.value })} />
           </Row>
+          </>
+          )}
         </>
       )}
 
@@ -218,6 +265,108 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
           </Row>
         </>
       )}
+
+      <Certificates value={p.certificates} onChange={(certificates) => onChange({ ...p, certificates })} setError={setError} />
     </div>
+  );
+}
+
+const PEM = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
+
+/** SHA-256 of a PEM certificate's DER, as shown by browsers and openssl. */
+async function fingerprint(pem: string): Promise<string> {
+  const b64 = pem.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
+  return [...hash].map((b) => b.toString(16).padStart(2, "0").toUpperCase()).join(":");
+}
+
+/** CA certificates the profile's browser trusts: a proxy that reads HTTPS needs its own. */
+function Certificates({ value, onChange, setError }: { value: string[]; onChange: (v: string[]) => void; setError: (e: string | null) => void }) {
+  const { t } = useTranslation();
+  const [prints, setPrints] = useState<string[]>([]);
+  const [pasting, setPasting] = useState(false);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    Promise.all(value.map((c) => fingerprint(c).catch(() => "?"))).then((f) => live && setPrints(f));
+    return () => {
+      live = false;
+    };
+  }, [value]);
+
+  const add = (pems: string[]) => {
+    const fresh = pems.map((c) => c.trim()).filter((c) => c && !value.includes(c));
+    if (fresh.length) onChange([...value, ...fresh].slice(0, 50));
+  };
+
+  const fromFile = async () => {
+    const path = await openFile({ multiple: false, filters: [{ name: "Certificate", extensions: ["pem", "crt", "cer", "der"] }] });
+    if (typeof path !== "string") return;
+    try {
+      add(await proxiesApi.readCertificate(path));
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  return (
+    <Row label={t("proxies.certs.title")} hint={t("proxies.certs.hint")}>
+      <div className="space-y-2">
+        {value.map((c, i) => (
+          <div key={c} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5 text-xs">
+            <ShieldCheck size={14} className="shrink-0 text-success" />
+            <span className="min-w-0 flex-1 truncate font-mono" title={prints[i]}>
+              SHA-256 {prints[i] ?? "…"}
+            </span>
+            <button type="button" className="text-muted hover:text-danger" aria-label={t("common.remove")} onClick={() => onChange(value.filter((x) => x !== c))}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        {pasting && (
+          <div className="space-y-1">
+            <Textarea
+              className="h-28 w-full font-mono text-xs"
+              spellCheck={false}
+              placeholder={"-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----"}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const pems = text.match(PEM) ?? [];
+                  if (!pems.length) return setError(t("proxies.certs.notPem"));
+                  setError(null);
+                  add(pems);
+                  setText("");
+                  setPasting(false);
+                }}
+              >
+                {t("common.add")}
+              </Button>
+              <Button size="sm" onClick={() => setPasting(false)}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => void fromFile()}>
+            <FileUp size={14} /> {t("proxies.fromFile")}
+          </Button>
+          {!pasting && (
+            <Button size="sm" onClick={() => setPasting(true)}>
+              <ClipboardPaste size={14} /> {t("proxies.certs.paste")}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Row>
   );
 }

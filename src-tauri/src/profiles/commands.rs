@@ -596,8 +596,8 @@ pub fn proxies_list() -> Vec<Value> {
 }
 
 #[tauri::command]
-pub fn proxies_save(entry: super::proxies::ProxyEntry) -> CmdResult<super::proxies::ProxyEntry> {
-  super::proxies::save_entry(entry).map_err(err)
+pub async fn proxies_save(entry: super::proxies::ProxyEntry) -> CmdResult<super::proxies::ProxyEntry> {
+  super::proxies::save_entry(entry).await.map_err(err)
 }
 
 #[tauri::command]
@@ -611,8 +611,18 @@ pub fn proxies_set_group(ids: Vec<String>, group: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn proxies_import(input: super::proxies::ImportInput) -> CmdResult<Value> {
-  super::proxies::import(input).map_err(err)
+pub async fn proxies_import(input: super::proxies::ImportInput) -> CmdResult<Value> {
+  super::proxies::import(input).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn proxies_read_certificate(path: String) -> CmdResult<Vec<String>> {
+  super::proxies::read_certificate(&path).map_err(err)
+}
+
+#[tauri::command]
+pub async fn proxies_describe(text: String) -> CmdResult<Value> {
+  super::proxies::describe_text(&text).await.map_err(err)
 }
 
 #[tauri::command]

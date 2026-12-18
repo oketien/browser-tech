@@ -8,6 +8,8 @@
  * while the browser runs (rotation) and counts every byte.
  */
 import { randomBytes } from "node:crypto";
+import * as dgram from "node:dgram";
+import { lookup } from "node:dns/promises";
 import * as net from "node:net";
 import * as tls from "node:tls";
 import { log } from "./rpc.js";
@@ -27,6 +29,12 @@ interface Relay {
   server: net.Server;
   port: number;
   auth: string;
+  username: string;
+  password: string;
+  /** Accept SOCKS5 without a login (Camoucat 159 cannot send one). */
+  socksNoAuth: boolean;
+  /** Turn UDP replies from a host name into a stand-in IPv4 (Camoucat 159 reads only addresses). */
+  udpNamesAsIp: boolean;
   upstream: Upstream;
   up: number;
   down: number;
@@ -137,7 +145,47 @@ async function viaHttp(u: Upstream, host: string, port: number): Promise<net.Soc
   return s;
 }
 
-async function viaSocks5(u: Upstream, host: string, port: number): Promise<net.Socket> {
+/** The SOCKS5 address field (ATYP and address) for a host. */
+function socksAddr(host: string): Buffer {
+  if (net.isIPv4(host)) return Buffer.from([1, ...host.split(".").map(Number)]);
+  if (net.isIPv6(host)) {
+    const full = expandV6(host);
+    return Buffer.concat([Buffer.from([4]), Buffer.from(full.split(":").flatMap((h) => [parseInt(h, 16) >> 8, parseInt(h, 16) & 255]))]);
+  }
+  const name = Buffer.from(host);
+  return Buffer.concat([Buffer.from([3, name.length]), name]);
+}
+
+/** Reads ATYP+address+port at `at`; null when `b` is still short. */
+function readSocksAddr(b: Buffer, at: number): { host: string; port: number; end: number } | null {
+  if (b.length <= at) return null;
+  const t = b[at];
+  let host: string;
+  let end: number;
+  if (t === 1) {
+    end = at + 5;
+    if (b.length < end + 2) return null;
+    host = [...b.subarray(at + 1, end)].join(".");
+  } else if (t === 4) {
+    end = at + 17;
+    if (b.length < end + 2) return null;
+    const parts: string[] = [];
+    for (let i = 0; i < 8; i++) parts.push(b.readUInt16BE(at + 1 + i * 2).toString(16));
+    host = parts.join(":");
+  } else if (t === 3) {
+    if (b.length < at + 2) return null;
+    end = at + 2 + b[at + 1];
+    if (b.length < end + 2) return null;
+    host = b.subarray(at + 2, end).toString("latin1");
+  } else {
+    // An address type no proxy should send: the rest is unusable, not a crash.
+    return { host: "", port: 0, end: b.length };
+  }
+  return { host, port: b.readUInt16BE(end), end: end + 2 };
+}
+
+/** Greets and logs in to a SOCKS5 proxy and sends one command (1 CONNECT, 3 UDP ASSOCIATE). */
+async function socks5Command(u: Upstream, cmd: 1 | 3, host: string, port: number): Promise<{ socket: net.Socket; bind: { host: string; port: number } }> {
   const s = await tcp(u.host, u.port);
   try {
     s.write(Buffer.from(u.username ? [5, 2, 0, 2] : [5, 1, 0]));
@@ -152,27 +200,21 @@ async function viaSocks5(u: Upstream, host: string, port: number): Promise<net.S
     } else if (hello[1] !== 0) {
       throw new Error(u.username ? "the proxy offers no login method this app speaks" : "the proxy wants a login");
     }
-    let addr: Buffer;
-    if (net.isIPv4(host)) addr = Buffer.from([1, ...host.split(".").map(Number)]);
-    else if (net.isIPv6(host)) {
-      const full = expandV6(host);
-      addr = Buffer.concat([Buffer.from([4]), Buffer.from(full.split(":").flatMap((h) => [parseInt(h, 16) >> 8, parseInt(h, 16) & 255]))]);
-    } else {
-      const name = Buffer.from(host);
-      addr = Buffer.concat([Buffer.from([3, name.length]), name]);
+    s.write(Buffer.concat([Buffer.from([5, cmd, 0]), socksAddr(host), Buffer.from([port >> 8, port & 255])]));
+    const reply = await readReply(s, (b) => (b.length >= 2 && b[1] !== 0 ? b.length : readSocksAddr(b, 3)?.end ?? null));
+    if (reply[1] !== 0) {
+      throw new Error(cmd === 1 ? `the proxy could not reach ${host}:${port} (SOCKS code ${reply[1]})` : `the proxy does not relay UDP (SOCKS code ${reply[1]})`);
     }
-    s.write(Buffer.concat([Buffer.from([5, 1, 0]), addr, Buffer.from([port >> 8, port & 255])]));
-    const reply = await readReply(s, (b) => {
-      if (b.length < 5) return null;
-      const n = b[3] === 1 ? 10 : b[3] === 4 ? 22 : b[3] === 3 ? 7 + b[4] : 10;
-      return b.length >= n ? n : null;
-    });
-    if (reply[1] !== 0) throw new Error(`the proxy could not reach ${host}:${port} (SOCKS code ${reply[1]})`);
-    return s;
+    const bind = readSocksAddr(reply, 3) as { host: string; port: number };
+    return { socket: s, bind };
   } catch (e) {
     s.destroy();
     throw e;
   }
+}
+
+async function viaSocks5(u: Upstream, host: string, port: number): Promise<net.Socket> {
+  return (await socks5Command(u, 1, host, port)).socket;
 }
 
 function expandV6(ip: string): string {
@@ -346,6 +388,12 @@ function accept(r: Relay, client: net.Socket) {
   let buf = Buffer.alloc(0);
   const onData = (chunk: Buffer) => {
     buf = Buffer.concat([buf, chunk]);
+    if (buf[0] === 5) {
+      client.off("data", onData);
+      client.unshift(buf);
+      void socksServe(r, client).catch(() => client.destroy());
+      return;
+    }
     const end = buf.indexOf("\r\n\r\n");
     if (end < 0) {
       if (buf.length > HEAD_LIMIT) client.destroy();
@@ -361,16 +409,184 @@ function accept(r: Relay, client: net.Socket) {
   client.on("data", onData);
 }
 
+/* ------------------------------------------------------------ SOCKS5 side */
+
+function socksReply(client: net.Socket, code: number, host = "0.0.0.0", port = 0) {
+  client.write(Buffer.concat([Buffer.from([5, code, 0]), socksAddr(host), Buffer.from([port >> 8, port & 255])]));
+}
+
+/** SOCKS5 from the browser: CONNECT, and UDP ASSOCIATE when the upstream relays UDP. */
+async function socksServe(r: Relay, client: net.Socket) {
+  const hello = await readReply(client, (b) => (b.length >= 2 && b.length >= 2 + b[1] ? 2 + b[1] : null));
+  const methods = [...hello.subarray(2)];
+  if (methods.includes(2) && !(r.socksNoAuth && methods.includes(0))) {
+    client.write(Buffer.from([5, 2]));
+    const a = await readReply(client, (b) => {
+      if (b.length < 2 || b.length < 3 + b[1]) return null;
+      const n = 3 + b[1] + b[2 + b[1]];
+      return b.length >= n ? n : null;
+    });
+    const user = a.subarray(2, 2 + a[1]).toString();
+    const pass = a.subarray(3 + a[1], 3 + a[1] + a[2 + a[1]]).toString();
+    const ok = user === r.username && pass === r.password;
+    client.write(Buffer.from([1, ok ? 0 : 1]));
+    if (!ok) return void client.end();
+  } else if (r.socksNoAuth && methods.includes(0)) {
+    client.write(Buffer.from([5, 0]));
+  } else {
+    client.write(Buffer.from([5, 0xff]));
+    return void client.end();
+  }
+  const req = await readReply(client, (b) => (b.length < 4 ? null : (readSocksAddr(b, 3)?.end ?? null)));
+  const cmd = req[1];
+  const dst = readSocksAddr(req, 3) as { host: string; port: number };
+  if (cmd === 1) {
+    if (!dst.host || !dst.port) return void (socksReply(client, 8), client.end());
+    let remote: net.Socket;
+    try {
+      remote = await connect(r.upstream, dst.host, dst.port);
+    } catch (e) {
+      r.failures++;
+      r.lastError = e instanceof Error ? e.message : String(e);
+      socksReply(client, 5);
+      return void client.end();
+    }
+    socksReply(client, 0);
+    pipe(r, client, remote);
+    return;
+  }
+  if (cmd === 3) return udpAssociate(r, client);
+  socksReply(client, 7);
+  client.end();
+}
+
+/**
+ * A proxy may answer a datagram sent to a host name with that name (RFC 1928
+ * allows it; Xray does). A browser that reads only addresses drops such an
+ * answer, so each name gets a stand-in from 198.18.0.0/15 (reserved for
+ * benchmarks, as fake-DNS proxies use it), turned back into the name on the
+ * way out: the proxy still resolves every name, this machine none.
+ */
+class StandIns {
+  private byName = new Map<string, number>();
+  private byIp = new Map<number, Buffer>();
+
+  toIp(msg: Buffer): Buffer {
+    const end = 5 + msg[4];
+    if (msg.length < end + 2) return msg;
+    const name = msg.subarray(5, end);
+    let ip = this.byName.get(name.toString("latin1"));
+    if (ip === undefined) {
+      if (this.byName.size >= 0x1fffe) return msg;
+      ip = (198 << 24 >>> 0) + (18 << 16) + this.byName.size + 1;
+      this.byName.set(name.toString("latin1"), ip);
+      this.byIp.set(ip, Buffer.from(name));
+    }
+    const head = Buffer.alloc(10);
+    head.writeUInt32BE(ip, 4);
+    head[3] = 1;
+    msg.copy(head, 8, end, end + 2);
+    return Buffer.concat([head, msg.subarray(end + 2)]);
+  }
+
+  toName(msg: Buffer): Buffer | null {
+    if (msg[3] !== 1) return null;
+    const name = this.byIp.get(msg.readUInt32BE(4));
+    if (!name) return null;
+    return Buffer.concat([Buffer.from([0, 0, 0, 3, name.length]), name, msg.subarray(8)]);
+  }
+}
+
+const PRIVATE = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0$|::$|::1$|f[cd]|fe80)/i;
+
+/**
+ * Relays the browser's UDP to the upstream SOCKS5's UDP relay, datagrams
+ * unchanged (both ends frame them the same way). Without one, UDP is refused
+ * and nothing leaves this machine: the page sees a network that drops UDP.
+ */
+async function udpAssociate(r: Relay, client: net.Socket) {
+  const u = r.upstream;
+  if (u.kind !== "socks5") {
+    socksReply(client, 7);
+    return void client.end();
+  }
+  let ctl: net.Socket;
+  let bind: { host: string; port: number };
+  try {
+    ({ socket: ctl, bind } = await socks5Command(u, 3, "0.0.0.0", 0));
+  } catch (e) {
+    r.failures++;
+    r.lastError = e instanceof Error ? e.message : String(e);
+    socksReply(client, 1);
+    return void client.end();
+  }
+  // An unspecified address means "where you reached me" (RFC 1928); a proxy
+  // behind NAT may answer one of its own network: both mean the proxy's host.
+  const unspecified = !bind.host || bind.host === "0.0.0.0" || /^[0:]+$/.test(bind.host);
+  const relayHost = unspecified || (PRIVATE.test(bind.host) && !PRIVATE.test(u.host)) ? u.host : bind.host;
+  let target: { address: string; family: number };
+  try {
+    target = await lookup(relayHost);
+  } catch {
+    ctl.destroy();
+    socksReply(client, 4);
+    return void client.end();
+  }
+  const local = dgram.createSocket("udp4");
+  const remote = dgram.createSocket(target.family === 6 ? "udp6" : "udp4");
+  await new Promise<void>((resolve) => local.bind(0, "127.0.0.1", () => resolve()));
+  let peer: { address: string; port: number } | null = null;
+  const names = r.udpNamesAsIp ? new StandIns() : null;
+  local.on("message", (msg, from) => {
+    // Only the browser on this machine, one socket, unfragmented datagrams.
+    if (from.address !== "127.0.0.1" || msg.length < 10 || msg[2] !== 0) return;
+    if (!peer) peer = { address: from.address, port: from.port };
+    else if (peer.port !== from.port) return;
+    const out = names?.toName(msg) ?? msg;
+    r.up += out.length;
+    remote.send(out, bind.port, target.address);
+  });
+  remote.on("message", (msg, from) => {
+    if (!peer || from.address !== target.address || from.port !== bind.port) return;
+    const back = names && msg.length > 5 && msg[3] === 3 ? names.toIp(msg) : msg;
+    r.down += msg.length;
+    local.send(back, peer.port, peer.address);
+  });
+  local.on("error", () => end());
+  remote.on("error", () => end());
+  r.sockets.add(ctl);
+  let closed = false;
+  const end = () => {
+    if (closed) return;
+    closed = true;
+    r.sockets.delete(ctl);
+    ctl.destroy();
+    client.destroy();
+    local.close();
+    remote.close();
+  };
+  ctl.on("close", end);
+  ctl.on("error", end);
+  client.on("close", end);
+  client.on("error", end);
+  // The association lives as long as the control connection; nothing more arrives on it.
+  client.resume();
+  ctl.resume();
+  socksReply(client, 0, "127.0.0.1", (local.address() as net.AddressInfo).port);
+}
+
 /* ------------------------------------------------------------ API */
 
 export interface RelayInfo {
+  /** The same port speaks HTTP proxy and SOCKS5. */
   server: string;
+  socksServer: string;
   username: string;
   password: string;
 }
 
 /** Starts the profile's relay; the browser gets its address and login. */
-export async function start(id: string, upstream: Upstream): Promise<RelayInfo> {
+export async function start(id: string, upstream: Upstream, opts: { socksNoAuth?: boolean; udpNamesAsIp?: boolean } = {}): Promise<RelayInfo> {
   await stop(id);
   const username = "camou";
   const password = randomBytes(18).toString("base64url");
@@ -380,6 +596,10 @@ export async function start(id: string, upstream: Upstream): Promise<RelayInfo> 
     server,
     port: 0,
     auth: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`,
+    username,
+    password,
+    socksNoAuth: opts.socksNoAuth === true,
+    udpNamesAsIp: opts.udpNamesAsIp === true,
     upstream,
     up: 0,
     down: 0,
@@ -395,7 +615,7 @@ export async function start(id: string, upstream: Upstream): Promise<RelayInfo> 
   });
   r.port = (server.address() as net.AddressInfo).port;
   relays.set(id, r);
-  return { server: `http://127.0.0.1:${r.port}`, username, password };
+  return { server: `http://127.0.0.1:${r.port}`, socksServer: `socks5://127.0.0.1:${r.port}`, username, password };
 }
 
 /** New connections go through `upstream`; with `drop`, open ones are closed so the change applies now. */

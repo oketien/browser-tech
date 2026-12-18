@@ -10,7 +10,8 @@ import type * as net from "node:net";
 import * as tls from "node:tls";
 import * as geo from "camoucore/geolocation.js";
 import { RpcError } from "./errors.js";
-import { connect, type Upstream, upstreamOf } from "./relay.js";
+import { connect, type Upstream } from "./relay.js";
+import { hopOf, isTunnel, withHop } from "./tunnels.js";
 
 const TIMEOUT_MS = 15_000;
 
@@ -75,10 +76,8 @@ export interface CheckResult {
 
 const HOSTING = /(amazon|aws|google cloud|googleusercontent|microsoft|azure|digitalocean|linode|akamai|ovh|hetzner|vultr|contabo|leaseweb|choopa|oracle|alibaba|tencent|scaleway|m247|datacamp|cdn77|hosting|server|data ?center|cloud)/i;
 
-export async function check(p: { proxy?: unknown; lookup?: unknown }): Promise<CheckResult> {
-  const u = upstreamOf(p.proxy);
-  if (!u) throw new RpcError("the proxy is not valid", "bad_request");
-  const result: CheckResult = {
+function blank(): CheckResult {
+  return {
     ok: false,
     ip: null,
     latencyMs: null,
@@ -92,11 +91,32 @@ export async function check(p: { proxy?: unknown; lookup?: unknown }): Promise<C
     error: null,
     checkedAt: new Date().toISOString(),
   };
+}
+
+export async function check(p: { proxy?: unknown; lookup?: unknown }): Promise<CheckResult> {
+  const hop = hopOf(p.proxy);
+  if (!hop) throw new RpcError("the proxy is not valid", "bad_request");
+  if (isTunnel(hop)) {
+    try {
+      return await withHop(hop, (u) => check({ proxy: u, lookup: p.lookup }));
+    } catch (e) {
+      return { ...blank(), error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  const u = hop;
+  const result = blank();
   try {
+    // A TLS handshake through the proxy: a tunnel answers the CONNECT before it
+    // reaches anything, so only a reply from the far side measures the path.
     const t0 = performance.now();
-    const s = await connect(u, "www.google.com", 443, TIMEOUT_MS);
+    const raw = await connect(u, "www.google.com", 443, TIMEOUT_MS);
+    const s = tls.connect({ socket: raw, servername: "www.google.com" });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no TLS answer through the proxy")), TIMEOUT_MS);
+      s.once("secureConnect", () => (clearTimeout(timer), resolve()));
+      s.once("error", (e) => (clearTimeout(timer), reject(e)));
+    }).finally(() => s.destroy());
     result.latencyMs = Math.round(performance.now() - t0);
-    s.destroy();
   } catch (e) {
     result.error = e instanceof Error ? e.message : String(e);
     return result;

@@ -30,6 +30,11 @@
 - Xoay IP trong lúc trình duyệt đang mở: luân phiên trong một nhóm proxy hoặc gọi link đổi IP của nhà cung cấp, tự động mỗi N phút hoặc bằng nút "Đổi IP".
 - Hỗ trợ HTTP, HTTPS, SOCKS4 và SOCKS5 có mật khẩu cho cả hai nhân, qua proxy trung gian trên máy (mật khẩu ngẫu nhiên, đếm byte gửi và nhận).
 - Danh sách host đi thẳng không qua proxy theo từng profile.
+- Link V2Ray/Xray (VMess, VLESS, Trojan, Shadowsocks; TLS, REALITY, WebSocket, gRPC, HTTPUpgrade, XHTTP, mKCP): dán vào profile hoặc nhập hàng loạt vào kho proxy, tên lấy từ link.
+- VPN WireGuard và AmneziaWG theo từng profile: dán cấu hình hoặc chọn file .conf, tự nhận ra AmneziaWG, kiểm tra như proxy.
+- WebRTC và HTTP/3 đi qua proxy SOCKS5 có hỗ trợ UDP, link V2Ray và WireGuard, kể cả khi xoay IP.
+- Trang Trình duyệt có thẻ Công cụ mạng: Xray-core và wireproxy-awg tải từ GitHub, đối chiếu SHA-256, cập nhật hoặc gỡ; tự tải lần đầu hồ sơ cần.
+- Chứng chỉ CA riêng theo từng profile (PEM hoặc DER), cho proxy đọc HTTPS.
 - Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
 - Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
 - Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.

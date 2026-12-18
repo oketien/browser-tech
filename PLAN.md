@@ -118,18 +118,22 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 51. Cài đặt tải file: hỏi nơi lưu, thư mục riêng theo profile
 52. Chặn quảng cáo và tracker theo DNS, DNS riêng cho từng profile (DoH)
 
-## F. Proxy, VPN và mạng (F1 xong bản đầu 18/12/2026; còn 59, 60, phần UDP của 61, 61b)
+## F. Proxy, VPN và mạng (xong bản đầu 18/12/2026)
 53. Kho proxy: thêm, sửa, xóa, nhóm proxy (xong: proxies.json, mỗi profile giữ một bản sao để xóa proxy không làm profile mất proxy)
 54. Nhập proxy hàng loạt (nhiều định dạng: host:port:user:pass, URL...), xuất proxy (xong: dán hoặc từ file, bỏ dòng trùng, báo dòng hỏng; xuất ra clipboard hoặc file 0600)
 55. Kiểm tra proxy: sống hay chết, IP ra, quốc gia, độ trễ, loại IP (xong: đi qua chính proxy đó, ip-api rồi ipify, 8 proxy cùng lúc)
 56. Gán proxy cho profile, chia proxy tự động cho nhiều profile (xong: ít dùng nhất trước, lần lượt, ngẫu nhiên)
 57. Xoay proxy (đổi IP theo thời gian hoặc theo link đổi IP của nhà cung cấp) (xong: luân phiên trong nhóm proxy, gọi link đổi IP, tự động mỗi N phút hoặc bằng nút, không cần mở lại trình duyệt)
 58. Hỗ trợ HTTP, HTTPS, SOCKS4, SOCKS5 có mật khẩu (xong)
-59. Hỗ trợ V2Ray, Xray (VMess, VLESS, Trojan, Shadowsocks), nhập bằng link
-60. VPN WireGuard và AmneziaWG theo từng profile, kiểm tra VPN
-61. Proxy trung gian chạy trên máy: mỗi profile một cổng, đếm lưu lượng, cho phép proxy UDP (HTTP/3, WebRTC) (xong phần TCP: engine/src/relay.ts, HTTP CONNECT trên 127.0.0.1 với mật khẩu ngẫu nhiên. Còn UDP: relay cần nói SOCKS5 với UDP ASSOCIATE)
-   - SOCKS5 đi thẳng vào trình duyệt để giữ UDP khi không xoay: Camouwolf luôn được; Camoucat chỉ khi proxy không có mật khẩu, vì Camoucat 159.0-beta.48 bỏ qua mật khẩu SOCKS5 camoucore gửi (Firefox chỉ đề nghị "không mật khẩu"). Các trường hợp khác đi qua relay.
-61b. Tin chứng chỉ CA riêng của proxy theo từng profile
+59. Hỗ trợ V2Ray, Xray (VMess, VLESS, Trojan, Shadowsocks), nhập bằng link (xong: engine/src/links.ts đọc link, Xray-core chạy mỗi profile một tiến trình (tunnels.ts) với cổng SOCKS5 có UDP; ws, grpc, httpupgrade, xhttp, kcp, TLS, REALITY)
+   - Xray 26 đã bỏ allowInsecure: link có pcs (SHA-256 chứng chỉ) hoặc vcn thì dùng, không có thì chứng chỉ được kiểm tra bình thường.
+60. VPN WireGuard và AmneziaWG theo từng profile, kiểm tra VPN (xong: WireGuard chạy trong Xray (userspace, có UDP), AmneziaWG trong wireproxy-awg (chỉ TCP: trang thấy như mạng chặn UDP); kiểm tra đi qua tunnel tạm)
+   - Công cụ tải từ GitHub (Xray-core, wireproxy-awg) theo hệ điều hành và kiến trúc, đối chiếu SHA-256 nhà phát triển công bố (tools.ts); tự tải lần đầu cần, hoặc ở trang Trình duyệt.
+61. Proxy trung gian chạy trên máy: mỗi profile một cổng, đếm lưu lượng, cho phép proxy UDP (HTTP/3, WebRTC) (xong: relay.ts nói HTTP và SOCKS5 trên cùng cổng; UDP ASSOCIATE chuyển datagram sang UDP relay của proxy SOCKS5 hoặc tunnel Xray)
+   - Mọi proxy giờ đều qua relay (đếm byte, xoay được). Trình duyệt nói SOCKS5 với relay khi UDP ra được, HTTP khi không (để trình duyệt tự biết là không có UDP).
+   - Camoucat 159.0-beta.48 không gửi mật khẩu SOCKS5 (Firefox chỉ đề nghị "không mật khẩu"), nên cổng relay của Camoucat nhận SOCKS5 không mật khẩu (chỉ 127.0.0.1; HTTP vẫn cần mật khẩu).
+   - Camoucat chỉ đọc địa chỉ IP trong gói UDP trả về, còn Xray trả về đúng tên miền đã hỏi (RFC cho phép): relay đổi tên thành IP thay thế 198.18.0.0/15 và đổi lại khi gửi đi, tên vẫn do proxy phân giải.
+61b. Tin chứng chỉ CA riêng của proxy theo từng profile (xong: PEM hoặc DER, từ file hoặc dán; truyền config.certificates cho cả hai nhân)
 62. Danh sách tên miền đi thẳng không qua proxy (xong)
 63. Lấy giờ, ngôn ngữ, vị trí theo IP proxy khi mở (xong từ nhóm D: camoucore geoip đi qua proxy hoặc relay)
 

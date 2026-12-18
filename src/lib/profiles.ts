@@ -13,7 +13,13 @@ import { useApp } from "@/lib/store";
 /* ------------------------------------------------------------ types */
 
 export type TargetOs = "windows" | "macos" | "linux";
-export type ProxyKind = "none" | "http" | "https" | "socks4" | "socks5";
+export type ProxyKind = "none" | "http" | "https" | "socks4" | "socks5" | TunnelKind;
+/** Run by the engine from `config`: a V2Ray-family link (Xray), or a WireGuard/AmneziaWG .conf. */
+export type TunnelKind = "xray" | "wireguard" | "amneziawg";
+export const TUNNEL_KINDS: TunnelKind[] = ["xray", "wireguard", "amneziawg"];
+export const isTunnel = (k: string): k is TunnelKind => (TUNNEL_KINDS as string[]).includes(k);
+/** Share links Xray runs. */
+export const SHARE_LINK = /^(vmess|vless|trojan|ss):\/\//i;
 export type ClearKind = "cookies" | "history" | "cache" | "siteData" | "sessions" | "downloads";
 
 export interface ProxySettings {
@@ -23,6 +29,10 @@ export interface ProxySettings {
   username: string;
   password: string;
   proxyId: string | null;
+  /** A tunnel's link or config. */
+  config: string;
+  /** CA certificates (PEM) the browser trusts. */
+  certificates: string[];
   /** Hosts that skip the proxy. */
   bypass: string[];
   /** Change the exit every so many minutes while open (0: by hand only). */
@@ -33,7 +43,20 @@ export interface ProxySettings {
   rotateLink: boolean;
 }
 
-export const NO_PROXY: ProxySettings = { kind: "none", host: "", port: 0, username: "", password: "", proxyId: null, bypass: [], rotateEveryMin: 0, rotateGroup: null, rotateLink: false };
+export const NO_PROXY: ProxySettings = {
+  kind: "none",
+  host: "",
+  port: 0,
+  username: "",
+  password: "",
+  proxyId: null,
+  config: "",
+  certificates: [],
+  bypass: [],
+  rotateEveryMin: 0,
+  rotateGroup: null,
+  rotateLink: false,
+};
 
 export interface AutoValue {
   mode: "auto" | "manual";
@@ -651,7 +674,7 @@ export function matches(p: Profile, search: string, f: Filters, lib: Library): b
   if (f.oses.length && !f.oses.includes(p.os)) return false;
   if (f.statuses.length && !f.statuses.includes(p.statusId ?? "")) return false;
   if (f.tags.length && !f.tags.every((t) => p.tags.some((x) => x.toLowerCase() === t.toLowerCase()))) return false;
-  const hasProxy = p.proxy.kind !== "none" && !!p.proxy.host;
+  const hasProxy = p.proxy.kind !== "none" && (!!p.proxy.host || !!p.proxy.config);
   if (f.proxy === "with" && !hasProxy) return false;
   if (f.proxy === "without" && hasProxy) return false;
   if (f.locked === "locked" && !p.locked) return false;
@@ -852,6 +875,8 @@ export function profileName(id: string): string {
 export function parseProxy(text: string): Partial<ProxySettings> | null {
   const s = text.trim();
   if (!s) return null;
+  // Read by the engine (proxiesApi.describe) for its server and name.
+  if (SHARE_LINK.test(s)) return { kind: "xray", config: s };
   const url = /^(https?|socks4a?|socks5h?|socks):\/\/(?:([^:@/]*)(?::([^@/]*))?@)?([^:/]+|\[[^\]]+\]):(\d+)\/?$/i.exec(s);
   if (url) {
     const scheme = url[1].toLowerCase();
@@ -875,5 +900,14 @@ export function parseProxy(text: string): Partial<ProxySettings> | null {
 
 export function proxyLabel(p: ProxySettings): string {
   if (p.kind === "none" || !p.host) return "";
-  return `${p.kind}://${p.host}:${p.port}`;
+  return `${tunnelLabel(p) ?? p.kind}://${p.host}:${p.port}`;
+}
+
+/** VLESS, VMess, Trojan, Shadowsocks, WireGuard or AmneziaWG; null for a plain proxy. */
+export function tunnelLabel(p: { kind: string; config: string }): string | null {
+  if (p.kind === "wireguard") return "WireGuard";
+  if (p.kind === "amneziawg") return "AmneziaWG";
+  if (p.kind !== "xray") return null;
+  const scheme = /^([a-z]+):\/\//i.exec(p.config.trim())?.[1]?.toLowerCase();
+  return { vmess: "VMess", vless: "VLESS", trojan: "Trojan", ss: "Shadowsocks" }[scheme ?? ""] ?? "Xray";
 }

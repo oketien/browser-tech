@@ -9,9 +9,12 @@ import * as fingerprint from "./fingerprint.js";
 import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
+import * as links from "./links.js";
 import * as profileData from "./profileData.js";
 import * as proxycheck from "./proxycheck.js";
+import * as tools from "./tools.js";
 import * as transfer from "./transfer.js";
+import * as tunnels from "./tunnels.js";
 import { log, serve } from "./rpc.js";
 
 const require = createRequire(import.meta.url);
@@ -74,6 +77,11 @@ serve({
   "profile.traffic": (p) => launch.traffic(p),
   "profile.rotate": (p) => launch.rotate(p),
   "proxy.check": (p) => proxycheck.check(p as { proxy?: unknown; lookup?: unknown }),
+  "proxy.describe": (p) => links.describe(p as { text?: unknown }),
+  "tools.status": (p) => tools.status(p as { check?: unknown }),
+  "tools.install": (p) => tools.install(p as { tool?: unknown }),
+  "tools.ensure": async (p) => ({ path: await tools.ensure(tools.toolId((p as { tool?: unknown }).tool)) }),
+  "tools.remove": (p) => tools.remove(p as { tool?: unknown }),
 
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),
@@ -86,6 +94,7 @@ serve({
 
 try {
   browsers.cleanupStaging();
+  tunnels.cleanupStale();
 } catch (e) {
   log("warn", `cleanup failed: ${e instanceof Error ? e.message : String(e)}`);
 }

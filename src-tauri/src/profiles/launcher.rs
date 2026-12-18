@@ -280,8 +280,8 @@ fn free_space() -> Option<u64> {
 
 const MIN_FREE: u64 = 300 * 1024 * 1024;
 
-/// The proxy for the engine: {kind, host, port, username, password}, and its
-/// rotation. A library proxy that was deleted is an error, never "no proxy".
+/// The proxy for the engine: {kind, host, port, username, password}, or a
+/// tunnel {kind, config}, and its rotation. A library proxy that was deleted is an error, never "no proxy".
 fn proxy_params(p: &Profile) -> Result<Option<(Value, Option<Value>)>> {
   super::proxies::resolve(&p.proxy)
 }
@@ -295,13 +295,17 @@ pub async fn check(id: &str, lookup: bool) -> Result<Value> {
     require_unlocked(&p)?;
   }
   let manual = |v: &AutoValue| (v.mode == "manual" && !v.value.trim().is_empty()).then(|| v.value.trim().to_string());
+  let proxy = if lookup { proxy_params(&p)?.map(|(u, _)| u) } else { None };
+  if let Some(u) = &proxy {
+    super::proxies::ensure_tools([u]).await?;
+  }
   let params = json!({
     "engine": p.engine,
     "dir": profile_dir(id),
     "os": p.os,
     "locale": manual(&p.locale),
     "timezone": manual(&p.timezone),
-    "proxy": if lookup { proxy_params(&p)?.map(|(u, _)| u) } else { None },
+    "proxy": proxy,
     "lookup": lookup,
   });
   engine::get().call("fingerprint.check", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))
@@ -378,7 +382,13 @@ async fn open(p: &Profile) -> Result<Value> {
   }
   let (proxy, rotation) = match proxy_params(p)? {
     Some((u, r)) => {
-      check_proxy(u["host"].as_str().unwrap_or(""), u["port"].as_u64().unwrap_or(0) as u16).await?;
+      // A tunnel's server may answer only over UDP (WireGuard): the engine
+      // finds out when it starts the tunnel, with the tunnel's own error.
+      if let Some(host) = u["host"].as_str() {
+        check_proxy(host, u["port"].as_u64().unwrap_or(0) as u16).await?;
+      }
+      let pool = r.as_ref().and_then(|r| r["pool"].as_array().cloned()).unwrap_or_default();
+      super::proxies::ensure_tools(std::iter::once(&u).chain(pool.iter())).await?;
       (Some(u), r)
     }
     None => (None, None),
@@ -428,6 +438,7 @@ async fn open(p: &Profile) -> Result<Value> {
     "ephemeral": p.ephemeral,
     "os": if p.os == "auto" { Value::Null } else { json!(p.os) },
     "proxy": proxy,
+    "certificates": p.proxy.certificates,
     "bypass": p.proxy.bypass,
     "rotation": rotation,
     "geoip": geoip,
@@ -576,5 +587,9 @@ mod tests {
     let mut p = with_proxy("socks5", "u", "p");
     p.proxy.proxy_id = Some("gone".into());
     assert!(proxy_params(&p).is_err());
+    // A tunnel goes as its link, never as a host to dial.
+    let mut t = with_proxy("xray", "", "");
+    t.proxy.config = "vless://id@h:443#x".into();
+    assert_eq!(proxy_params(&t).unwrap().unwrap().0, json!({ "kind": "xray", "config": "vless://id@h:443#x" }));
   }
 }

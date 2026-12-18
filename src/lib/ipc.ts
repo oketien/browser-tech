@@ -195,7 +195,29 @@ export interface GeoLookup {
   longitude: number;
 }
 
-export type EngineEvent = BrowserJobEvent | GeoipJobEvent;
+/** A helper the engine runs beside the browsers: Xray-core, wireproxy-awg. */
+export interface ToolStatus {
+  id: "xray" | "wireproxy";
+  title: string;
+  repo: string;
+  supported: boolean;
+  installed: string | null;
+  installedAt: string | null;
+  latest: string | null;
+  busy: boolean;
+}
+
+export interface ToolEvent {
+  type: "tool-progress";
+  tool: ToolStatus["id"];
+  phase: "download" | "verify" | "extract" | "done" | "error";
+  downloaded?: number;
+  total?: number;
+  version?: string;
+  error?: string;
+}
+
+export type EngineEvent = BrowserJobEvent | GeoipJobEvent | ToolEvent;
 
 function engineCall<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return invoke<T>("engine_call", { method, params });
@@ -219,6 +241,9 @@ export const engineApi = {
   geoipUpdate: (force = false, source?: string) =>
     engineCall<{ updated: boolean; status: GeoipStatus }>("geoip.update", { force, ...(source ? { source } : {}) }),
   geoipLookup: (ip?: string) => engineCall<GeoLookup>("geoip.lookup", ip ? { ip } : {}),
+  tools: (check = false) => engineCall<ToolStatus[]>("tools.status", { check }),
+  installTool: (tool: ToolStatus["id"]) => engineCall<{ tool: string; version: string }>("tools.install", { tool }),
+  removeTool: (tool: ToolStatus["id"]) => engineCall<{ removed: boolean }>("tools.remove", { tool }),
   presets: (os?: string) => engineCall<DevicePreset[]>("fingerprint.presets", os ? { os } : {}),
   properties: (engine: EngineId, executable?: string) =>
     engineCall<{ property: string; type: string }[]>("fingerprint.properties", { engine, executable }),

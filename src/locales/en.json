@@ -47,7 +47,9 @@
     "delete": "Delete",
     "edit": "Edit",
     "undo": "Undo",
-    "more": "More"
+    "more": "More",
+    "add": "Add",
+    "remove": "Remove"
   },
   "placeholder": {
     "title": "{{page}} is under construction",
@@ -998,7 +1000,7 @@
     "import": "Import",
     "importTitle": "Import proxies",
     "export": "Export",
-    "importHelp": "One proxy per line, in any usual form: scheme://user:pass@host:port, host:port:user:pass, user:pass@host:port, host:port@user:pass, or \"socks5 host port user pass\". Text after \" # \" becomes the name. Duplicates are skipped.",
+    "importHelp": "One proxy per line, in any usual form: scheme://user:pass@host:port, host:port:user:pass, user:pass@host:port, host:port@user:pass, or \"socks5 host port user pass\". vmess://, vless://, trojan:// and ss:// links work too, and a WireGuard or AmneziaWG .conf file is imported as one VPN. Text after \" # \" becomes the name. Duplicates are skipped.",
     "importN_one": "Import {{count}} line",
     "importN_other": "Import {{count}} lines",
     "fromFile": "From a file…",
@@ -1106,13 +1108,56 @@
       "bypass": "Skip the proxy for",
       "bypassHint": "One host a line; *.example.com covers its subdomains. These go out directly from this machine.",
       "rotate": "Rotation",
-      "rotateHint": "Change the exit IP while the browser stays open. The browser then reaches the proxy through a relay on this machine, which carries no UDP: WebRTC and HTTP/3 act as behind a firewall that drops it.",
+      "rotateHint": "Change the exit IP while the browser stays open. UDP (WebRTC, HTTP/3) goes through SOCKS5 proxies that relay it, V2Ray links and WireGuard; through HTTP proxies and AmneziaWG it acts as behind a firewall that drops it.",
       "rotateGroup": "Take turns with the group",
       "noRotateGroup": "Do not rotate",
       "rotateLink": "Call the change-IP link",
       "noLink": "this proxy has no link",
       "every": "Automatically every",
       "minutes": "minutes (empty: only with the button)"
+    },
+    "kinds": {
+      "proxy": "Proxy",
+      "link": "V2Ray/Xray link",
+      "vpn": "WireGuard / AmneziaWG"
+    },
+    "nameFromLink": "Taken from the link if left empty",
+    "link": "Link",
+    "linkHint": "A vmess://, vless://, trojan:// or ss:// link. It runs through Xray-core, which the app downloads the first time it is needed; WebRTC and HTTP/3 go through it too.",
+    "vpnConfig": "Config",
+    "vpnHint": "The .conf from your VPN provider. WireGuard runs in Xray-core and carries UDP (WebRTC, HTTP/3). AmneziaWG runs in wireproxy-awg, which carries TCP only: pages see UDP as blocked.",
+    "vpnNotExported_one": "{{count}} WireGuard config is not in the list: it is a file of its own (open it to copy it).",
+    "vpnNotExported_other": "{{count}} WireGuard configs are not in the list: each is a file of its own (open one to copy it).",
+    "certs": {
+      "title": "CA certificates",
+      "hint": "Certificates this browser trusts, e.g. of a proxy that inspects HTTPS. Only for this profile.",
+      "paste": "Paste PEM",
+      "notPem": "No PEM certificate (-----BEGIN CERTIFICATE-----) in the text."
     }
+  },
+  "tools": {
+    "title": "Network tools",
+    "subtitle": "Run V2Ray/Xray links and WireGuard/AmneziaWG VPNs. Downloaded from the projects' GitHub releases and checked against their SHA-256; fetched by themselves the first time a profile needs one.",
+    "checkUpdates": "Check for updates",
+    "use": {
+      "xray": "VMess · VLESS · Trojan · Shadowsocks · WireGuard",
+      "wireproxy": "AmneziaWG"
+    },
+    "phase": {
+      "download": "Downloading…",
+      "verify": "Checking SHA-256…",
+      "extract": "Unpacking…",
+      "done": "Done",
+      "error": "Failed"
+    },
+    "unsupported": "No build for this system.",
+    "installed": "{{version}}, installed {{date}}",
+    "notInstalled": "Not installed: downloaded when a profile first needs it.",
+    "newer": "{{version}} is out",
+    "upToDate": "Up to date",
+    "install": "Install",
+    "update": "Update",
+    "reinstall": "Reinstall",
+    "remove": "Remove"
   }
 }

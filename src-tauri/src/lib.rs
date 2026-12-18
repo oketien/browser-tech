@@ -182,6 +182,8 @@ pub fn run() {
       profiles::commands::proxies_delete,
       profiles::commands::proxies_set_group,
       profiles::commands::proxies_import,
+      profiles::commands::proxies_describe,
+      profiles::commands::proxies_read_certificate,
       profiles::commands::proxies_export,
       profiles::commands::proxies_read_file,
       profiles::commands::proxies_export_file,

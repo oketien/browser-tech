@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Globe,
   MapPin,
+  Network,
   RefreshCw,
   Settings2,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { Button, Card, cx, Dialog, IconButton, Input, PageHeader, Switch } from "@/components/ui";
 import { defaultBuild, formatBytes, formatDate, type JobState, useBrowsers } from "@/lib/browsers";
 import {
@@ -25,7 +27,11 @@ import {
   engineApi,
   errorMessage,
   type GeoLookup,
+  events,
   type InstalledBuild,
+  on,
+  type ToolEvent,
+  type ToolStatus,
   type VerifyResult,
 } from "@/lib/ipc";
 import { useProfiles } from "@/lib/profiles";
@@ -82,6 +88,7 @@ export function BrowsersPage() {
             <EngineCard key={d.id} engine={d} />
           ))}
           {info && <GeoipCard />}
+          {info && <ToolsCard />}
           {info && (
             <p className="text-xs text-muted">
               {t("browsers.engineLine", {
@@ -302,8 +309,9 @@ function BuildRow({
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // Profiles pinned to this build fall back to the engine's default once it is gone.
-  const users = useProfiles((st) =>
-    Object.values(st.profiles).filter((p) => !p.deletedAt && p.engine === build.engine && p.browserVersion === build.id).map((p) => p.name),
+  // A new array every call: compared by its items, or each store change re-renders without end.
+  const users = useProfiles(
+    useShallow((st) => Object.values(st.profiles).filter((p) => !p.deletedAt && p.engine === build.engine && p.browserVersion === build.id).map((p) => p.name)),
   );
 
   const setDefault = () => {
@@ -622,6 +630,125 @@ function GeoipCard() {
             </dd>
           </dl>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** Xray-core and wireproxy-awg: downloaded when a link or VPN first needs them, or here. */
+function ToolsCard() {
+  const { t, i18n } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const [tools, setTools] = useState<ToolStatus[]>([]);
+  const [jobs, setJobs] = useState<Partial<Record<ToolStatus["id"], ToolEvent>>>({});
+  const [checking, setChecking] = useState(false);
+
+  const load = async (check: boolean) => {
+    setChecking(check);
+    try {
+      setTools(await engineApi.tools(check));
+    } catch (e) {
+      toast("error", errorMessage(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    void load(false);
+    const off = on<ToolEvent>(events.engine, (e) => {
+      if (e.type !== "tool-progress") return;
+      setJobs((j) => ({ ...j, [e.tool]: e.phase === "done" || e.phase === "error" ? undefined : e }));
+      if (e.phase === "done") void load(false);
+      if (e.phase === "error") toast("error", e.error ?? "");
+    });
+    return () => void off.then((f) => f());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const install = (id: ToolStatus["id"]) =>
+    engineApi.installTool(id).catch(() => {
+      // Reported by the "error" event.
+    });
+
+  const remove = async (id: ToolStatus["id"]) => {
+    try {
+      await engineApi.removeTool(id);
+      await load(false);
+    } catch (e) {
+      toast("error", errorMessage(e));
+    }
+  };
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-panel-2 text-accent">
+          <Network size={20} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold">{t("tools.title")}</h2>
+          <p className="text-xs text-muted">{t("tools.subtitle")}</p>
+        </div>
+        <Button size="sm" disabled={checking} onClick={() => void load(true)}>
+          <RefreshCw size={14} className={checking ? "animate-spin" : ""} />
+          {t("tools.checkUpdates")}
+        </Button>
+      </div>
+      <div className="divide-y divide-line">
+        {tools.map((tool) => {
+          const job = jobs[tool.id];
+          const pct = job?.total ? Math.min(100, ((job.downloaded ?? 0) / job.total) * 100) : 0;
+          const outdated = !!tool.installed && !!tool.latest && tool.latest !== tool.installed;
+          return (
+            <div key={tool.id} className="flex items-center gap-3 px-5 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">
+                  {tool.title}
+                  <span className="ml-2 text-xs font-normal text-muted">{t(`tools.use.${tool.id}`)}</span>
+                </div>
+                {job ? (
+                  <div className="mt-1">
+                    <div className="flex justify-between text-xs text-muted">
+                      <span>{t(`tools.phase.${job.phase}`)}</span>
+                      {job.phase === "download" && (
+                        <span className="tabular-nums">
+                          {formatBytes(job.downloaded)} / {formatBytes(job.total)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-panel-2">
+                      <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${job.phase === "download" ? pct : 100}%` }} />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs text-muted">
+                    {!tool.supported
+                      ? t("tools.unsupported")
+                      : tool.installed
+                        ? t("tools.installed", { version: tool.installed, date: formatDate(tool.installedAt, i18n.language) })
+                        : t("tools.notInstalled")}
+                    {outdated && <span className="ml-2 text-warning">{t("tools.newer", { version: tool.latest })}</span>}
+                    {tool.installed && !outdated && tool.latest && <span className="ml-2 text-success">{t("tools.upToDate")}</span>}
+                  </div>
+                )}
+              </div>
+              {tool.supported && !job && (
+                <>
+                  {tool.installed && (
+                    <IconButton label={t("tools.remove")} onClick={() => void remove(tool.id)}>
+                      <Trash2 size={15} />
+                    </IconButton>
+                  )}
+                  <Button size="sm" variant={tool.installed && !outdated ? "secondary" : "primary"} onClick={() => void install(tool.id)}>
+                    <Download size={14} />
+                    {!tool.installed ? t("tools.install") : outdated ? t("tools.update") : t("tools.reinstall")}
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
     </Card>
   );

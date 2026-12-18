@@ -47,7 +47,9 @@
     "delete": "Xóa",
     "edit": "Sửa",
     "undo": "Hoàn tác",
-    "more": "Thêm"
+    "more": "Thêm",
+    "add": "Thêm",
+    "remove": "Gỡ"
   },
   "placeholder": {
     "title": "{{page}} đang được xây dựng",
@@ -992,7 +994,7 @@
     "import": "Nhập",
     "importTitle": "Nhập proxy",
     "export": "Xuất",
-    "importHelp": "Mỗi dòng một proxy, theo các dạng thường gặp: kiểu://user:pass@host:port, host:port:user:pass, user:pass@host:port, host:port@user:pass hoặc \"socks5 host port user pass\". Phần sau \" # \" là tên. Proxy trùng sẽ được bỏ qua.",
+    "importHelp": "Mỗi dòng một proxy, theo các dạng thường gặp: kiểu://user:pass@host:port, host:port:user:pass, user:pass@host:port, host:port@user:pass hoặc \"socks5 host port user pass\". Nhận cả link vmess://, vless://, trojan://, ss://; file .conf WireGuard hoặc AmneziaWG được nhập thành một VPN. Phần sau \" # \" là tên. Proxy trùng sẽ được bỏ qua.",
     "importN_one": "Nhập {{count}} dòng",
     "importN_other": "Nhập {{count}} dòng",
     "fromFile": "Từ file…",
@@ -1100,13 +1102,56 @@
       "bypass": "Không qua proxy với",
       "bypassHint": "Mỗi dòng một host; *.example.com gồm cả tên miền con. Các host này đi thẳng từ máy này.",
       "rotate": "Xoay IP",
-      "rotateHint": "Đổi IP ra trong khi trình duyệt vẫn mở. Khi đó trình duyệt đi qua một proxy trung gian trên máy này, không chở UDP: WebRTC và HTTP/3 sẽ như sau tường lửa chặn UDP.",
+      "rotateHint": "Đổi IP ra trong khi trình duyệt vẫn mở. UDP (WebRTC, HTTP/3) đi được qua proxy SOCKS5 có hỗ trợ UDP, link V2Ray và WireGuard; với proxy HTTP và AmneziaWG thì như sau tường lửa chặn UDP.",
       "rotateGroup": "Luân phiên trong nhóm",
       "noRotateGroup": "Không xoay",
       "rotateLink": "Gọi link đổi IP",
       "noLink": "proxy này không có link",
       "every": "Tự động mỗi",
       "minutes": "phút (để trống: chỉ đổi bằng nút)"
+    },
+    "kinds": {
+      "proxy": "Proxy",
+      "link": "Link V2Ray/Xray",
+      "vpn": "WireGuard / AmneziaWG"
+    },
+    "nameFromLink": "Để trống thì lấy tên trong link",
+    "link": "Link",
+    "linkHint": "Link vmess://, vless://, trojan:// hoặc ss://. Chạy qua Xray-core (ứng dụng tự tải lần đầu cần dùng); WebRTC và HTTP/3 cũng đi qua đó.",
+    "vpnConfig": "Cấu hình",
+    "vpnHint": "File .conf nhà cung cấp VPN đưa. WireGuard chạy trong Xray-core, đi được cả UDP (WebRTC, HTTP/3). AmneziaWG chạy trong wireproxy-awg, chỉ đi được TCP: trang web sẽ thấy UDP bị chặn.",
+    "vpnNotExported_one": "{{count}} cấu hình WireGuard không nằm trong danh sách vì nó là một file riêng (mở ra để sao chép).",
+    "vpnNotExported_other": "{{count}} cấu hình WireGuard không nằm trong danh sách vì mỗi cái là một file riêng (mở ra để sao chép).",
+    "certs": {
+      "title": "Chứng chỉ CA",
+      "hint": "Chứng chỉ trình duyệt này tin cậy, vd. của proxy đọc HTTPS. Chỉ áp dụng cho hồ sơ này.",
+      "paste": "Dán PEM",
+      "notPem": "Không có chứng chỉ PEM (-----BEGIN CERTIFICATE-----) trong đoạn văn bản."
     }
+  },
+  "tools": {
+    "title": "Công cụ mạng",
+    "subtitle": "Chạy link V2Ray/Xray và VPN WireGuard/AmneziaWG. Tải từ bản phát hành GitHub của dự án, có kiểm tra SHA-256; lần đầu hồ sơ cần đến thì ứng dụng tự tải.",
+    "checkUpdates": "Kiểm tra bản mới",
+    "use": {
+      "xray": "VMess · VLESS · Trojan · Shadowsocks · WireGuard",
+      "wireproxy": "AmneziaWG"
+    },
+    "phase": {
+      "download": "Đang tải…",
+      "verify": "Đang kiểm tra SHA-256…",
+      "extract": "Đang giải nén…",
+      "done": "Xong",
+      "error": "Lỗi"
+    },
+    "unsupported": "Không có bản cho hệ điều hành này.",
+    "installed": "{{version}}, cài ngày {{date}}",
+    "notInstalled": "Chưa cài: sẽ tự tải khi hồ sơ cần đến.",
+    "newer": "Đã có {{version}}",
+    "upToDate": "Đã mới nhất",
+    "install": "Cài",
+    "update": "Cập nhật",
+    "reinstall": "Cài lại",
+    "remove": "Gỡ"
   }
 }

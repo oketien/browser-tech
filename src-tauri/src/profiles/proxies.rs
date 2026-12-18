@@ -3,6 +3,9 @@
 //! kind of address), and handed out to profiles. Kept in proxies.json next to
 //! library.json; a profile refers to one by id and keeps a copy of it, so a
 //! deleted proxy leaves its profiles with the same settings, never with none.
+//! Besides plain proxies it keeps tunnels (59, 60): V2Ray-family share links,
+//! run by Xray, and WireGuard or AmneziaWG configs; the engine reads them
+//! (proxy.describe), so there is one parser.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -17,20 +20,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::Emitter;
 
+use super::model::TUNNEL_KINDS;
 use super::{app, coded, emit_changed, fresh_id, is_running, is_sealed, write_profile, BulkResult, ProxySettings, STORE};
 use crate::{engine, paths};
 
 pub const CHANGED_EVENT: &str = "proxies://changed";
 pub const CHECK_EVENT: &str = "proxies://check";
 const KINDS: &[&str] = &["http", "https", "socks4", "socks5"];
+const SHARE_LINKS: &[&str] = &["vmess", "vless", "trojan", "ss"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxyEntry {
   pub id: String,
   pub name: String,
-  /// http, https, socks4 or socks5.
+  /// http, https, socks4, socks5, or a tunnel: xray, wireguard, amneziawg.
   pub kind: String,
+  /// For a tunnel, the server it reaches (shown and de-duplicated, not dialled).
   pub host: String,
   pub port: u16,
   pub username: String,
@@ -41,6 +47,8 @@ pub struct ProxyEntry {
   pub notes: String,
   /// The provider's link that gives this proxy a new IP.
   pub rotate_url: String,
+  /// A tunnel's share link or .conf text.
+  pub config: String,
   /// The last check (see the engine's proxycheck.ts).
   pub check: Option<Value>,
   pub created_at: Option<DateTime<Utc>>,
@@ -52,14 +60,65 @@ impl ProxyEntry {
     format!("{}://{}:{}", self.kind, self.host, self.port)
   }
 
+  pub fn is_tunnel(&self) -> bool {
+    TUNNEL_KINDS.contains(&self.kind.as_str())
+  }
+
   fn same_endpoint(&self, o: &ProxyEntry) -> bool {
+    if self.is_tunnel() || o.is_tunnel() {
+      return self.config.trim() == o.config.trim();
+    }
     self.kind == o.kind && self.host.eq_ignore_ascii_case(&o.host) && self.port == o.port && self.username == o.username
   }
 
   /// What the engine connects through.
   pub fn upstream(&self) -> Value {
-    json!({ "kind": self.kind, "host": self.host, "port": self.port, "username": self.username, "password": self.password })
+    upstream_of(&self.kind, &self.host, self.port, &self.username, &self.password, &self.config)
   }
+}
+
+fn upstream_of(kind: &str, host: &str, port: u16, username: &str, password: &str, config: &str) -> Value {
+  if TUNNEL_KINDS.contains(&kind) {
+    json!({ "kind": kind, "config": config })
+  } else {
+    json!({ "kind": kind, "host": host, "port": port, "username": username, "password": password })
+  }
+}
+
+/// Reads a tunnel's link or config the way the engine will run it: its kind
+/// (a WireGuard config with AmneziaWG keys is AmneziaWG), server and name.
+async fn describe(e: &mut ProxyEntry) -> Result<()> {
+  let d = engine::get().call("proxy.describe", json!({ "text": e.config }), Duration::from_secs(20)).await.map_err(|m| coded("bad_request", m))?;
+  e.kind = d["kind"].as_str().unwrap_or("xray").to_string();
+  e.host = d["host"].as_str().unwrap_or("").to_string();
+  e.port = d["port"].as_u64().unwrap_or(0) as u16;
+  if e.name.trim().is_empty() {
+    e.name = d["name"].as_str().unwrap_or("").to_string();
+  }
+  Ok(())
+}
+
+/// The tools the hops need, installed now (a download the first time):
+/// starting one inside a launch or check would eat its time limit.
+pub async fn ensure_tools<'a>(hops: impl IntoIterator<Item = &'a Value>) -> Result<()> {
+  let mut tools: Vec<&str> = Vec::new();
+  for h in hops {
+    let tool = match h["kind"].as_str() {
+      Some("xray") | Some("wireguard") => "xray",
+      Some("amneziawg") => "wireproxy",
+      _ => continue,
+    };
+    if !tools.contains(&tool) {
+      tools.push(tool);
+    }
+  }
+  for tool in tools {
+    engine::get()
+      .call("tools.ensure", json!({ "tool": tool }), Duration::from_secs(600))
+      .await
+      .map_err(|m| coded("proxy", format!("could not install {tool}: {m}")))?;
+  }
+  Ok(())
 }
 
 static PROXIES: Lazy<RwLock<Vec<ProxyEntry>>> = Lazy::new(|| RwLock::new(Vec::new()));
@@ -125,12 +184,22 @@ fn clean(e: &mut ProxyEntry) -> Result<()> {
   if e.kind == "socks" {
     e.kind = "socks5".into();
   }
-  if !KINDS.contains(&e.kind.as_str()) {
+  if !KINDS.contains(&e.kind.as_str()) && !e.is_tunnel() {
     bail!("[bad_request] unknown proxy type {}", e.kind);
   }
   e.host = e.host.trim().trim_start_matches('[').trim_end_matches(']').chars().take(255).collect();
-  if e.host.is_empty() || e.host.contains(char::is_whitespace) || e.port == 0 {
-    bail!("[bad_request] the proxy needs a host and a port");
+  e.config = e.config.trim().chars().take(64 * 1024).collect();
+  if e.is_tunnel() {
+    if e.config.is_empty() {
+      bail!("[bad_request] paste the link or the WireGuard config");
+    }
+    e.username.clear();
+    e.password.clear();
+  } else {
+    e.config.clear();
+    if e.host.is_empty() || e.host.contains(char::is_whitespace) || e.port == 0 {
+      bail!("[bad_request] the proxy needs a host and a port");
+    }
   }
   e.name = e.name.trim().chars().take(200).collect();
   e.username = e.username.chars().take(255).collect();
@@ -146,11 +215,14 @@ fn clean(e: &mut ProxyEntry) -> Result<()> {
 }
 
 /// Add or change one. A change refreshes the copy the profiles using it keep.
-pub fn save_entry(mut input: ProxyEntry) -> Result<ProxyEntry> {
+pub async fn save_entry(mut input: ProxyEntry) -> Result<ProxyEntry> {
   clean(&mut input)?;
+  if input.is_tunnel() {
+    describe(&mut input).await?;
+  }
   let mut list = PROXIES.write();
   let out = if let Some(e) = list.iter_mut().find(|e| !input.id.is_empty() && e.id == input.id) {
-    let keep_check = e.same_endpoint(&input) && e.password == input.password;
+    let keep_check = e.same_endpoint(&input) && e.password == input.password && e.kind == input.kind;
     let check = if keep_check { e.check.take() } else { None };
     *e = ProxyEntry { id: e.id.clone(), created_at: e.created_at, order: e.order, check, ..input };
     e.clone()
@@ -193,6 +265,7 @@ fn copy_into(ps: &mut ProxySettings, e: &ProxyEntry) {
   ps.port = e.port;
   ps.username = e.username.clone();
   ps.password = e.password.clone();
+  ps.config = e.config.clone();
 }
 
 /// Delete. Profiles using one keep its settings as their own.
@@ -257,6 +330,14 @@ pub fn parse_line(line: &str, default_kind: &str) -> Option<ProxyEntry> {
     return None;
   }
   let mut e = ProxyEntry { name: name.into(), kind: default_kind.into(), ..Default::default() };
+  if let Some((scheme, _)) = body.split_once("://") {
+    if SHARE_LINKS.contains(&scheme.to_lowercase().as_str()) {
+      // Read by the engine (describe) before it is kept.
+      e.kind = "xray".into();
+      e.config = body.into();
+      return Some(e);
+    }
+  }
   let is_port = |s: &str| s.parse::<u16>().ok().filter(|p| *p > 0);
   let mut rest = body.to_string();
   if let Some((scheme, after)) = body.split_once("://") {
@@ -336,23 +417,48 @@ pub struct ImportInput {
   pub kind: String,
   pub group: String,
   pub rotate_url: String,
+  /// The name for a WireGuard config (its file's name).
+  pub name: String,
 }
 
-pub fn import(input: ImportInput) -> Result<Value> {
+pub async fn import(input: ImportInput) -> Result<Value> {
   let kind = if KINDS.contains(&input.kind.as_str()) { input.kind.clone() } else { "http".to_string() };
+  let mut bad = Vec::new();
+  // With the line each came from, for the report.
+  let mut found: Vec<(usize, ProxyEntry)> = Vec::new();
+  let text = input.text.trim_start_matches('\u{feff}');
+  if text.lines().any(|l| l.trim().eq_ignore_ascii_case("[interface]")) {
+    // A WireGuard or AmneziaWG config is one tunnel, the whole text.
+    found.push((1, ProxyEntry { kind: "wireguard".into(), config: text.trim().into(), name: input.name.trim().into(), ..Default::default() }));
+  } else {
+    for (i, line) in text.lines().enumerate().take(100_000) {
+      if line.trim().is_empty() || line.trim_start().starts_with('#') {
+        continue;
+      }
+      match parse_line(line, &kind) {
+        Some(e) => found.push((i + 1, e)),
+        None => bad.push(json!({ "line": i + 1, "text": line.chars().take(80).collect::<String>() })),
+      }
+    }
+  }
+  let mut ready = Vec::with_capacity(found.len());
+  for (line, mut e) in found {
+    if e.is_tunnel() {
+      if let Err(err) = describe(&mut e).await {
+        // The message without its "[code] " prefix, which is for the UI's error mapping.
+        let msg = err.to_string();
+        let msg = msg.strip_prefix('[').and_then(|m| m.split_once("] ")).map_or(msg.as_str(), |(_, m)| m).to_string();
+        bad.push(json!({ "line": line, "text": e.config.lines().next().unwrap_or("").chars().take(80).collect::<String>(), "error": msg }));
+        continue;
+      }
+    }
+    ready.push(e);
+  }
   let mut added = 0usize;
   let mut duplicates = 0usize;
-  let mut bad = Vec::new();
   let mut list = PROXIES.write();
   let mut order = list.iter().map(|e| e.order).fold(0.0, f64::max);
-  for (i, line) in input.text.lines().enumerate().take(100_000) {
-    if line.trim().is_empty() || line.trim_start().starts_with('#') {
-      continue;
-    }
-    let Some(mut e) = parse_line(line, &kind) else {
-      bad.push(json!({ "line": i + 1, "text": line.chars().take(80).collect::<String>() }));
-      continue;
-    };
+  for mut e in ready {
     if list.iter().any(|x| x.same_endpoint(&e)) {
       duplicates += 1;
       continue;
@@ -379,7 +485,10 @@ pub fn export(ids: &[String], format: &str) -> String {
     .read()
     .iter()
     .filter(|e| ids.is_empty() || ids.contains(&e.id))
+    // A WireGuard config is a file of its own, not a line (exported one by one).
+    .filter(|e| e.kind != "wireguard" && e.kind != "amneziawg")
     .map(|e| match format {
+      _ if e.kind == "xray" => e.config.clone(),
       "colon" if e.username.is_empty() => format!("{}:{}", e.host, e.port),
       "colon" => format!("{}:{}:{}:{}", e.host, e.port, e.username, e.password),
       _ if e.username.is_empty() => e.label(),
@@ -400,6 +509,37 @@ pub fn read_list_file(path: &str) -> Result<String> {
   Ok(text)
 }
 
+const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+const PEM_END: &str = "-----END CERTIFICATE-----";
+
+/// The certificates in a file the user picked (61b), as PEM: every PEM block
+/// in it, or the file itself when it is one DER certificate.
+pub fn read_certificate(path: &str) -> Result<Vec<String>> {
+  let meta = std::fs::metadata(path)?;
+  if !meta.is_file() || meta.len() > 1024 * 1024 {
+    bail!("[bad_request] pick a certificate file under 1 MB");
+  }
+  let bytes = std::fs::read(path)?;
+  let text = String::from_utf8_lossy(&bytes);
+  let mut out = Vec::new();
+  let mut rest = text.as_ref();
+  while let Some(i) = rest.find(PEM_BEGIN) {
+    let Some(j) = rest[i..].find(PEM_END) else { break };
+    out.push(rest[i..i + j + PEM_END.len()].to_string());
+    rest = &rest[i + j + PEM_END.len()..];
+  }
+  if out.is_empty() {
+    // DER is an ASN.1 SEQUENCE; anything else is not a certificate.
+    if bytes.len() < 64 || bytes[0] != 0x30 {
+      bail!("[bad_request] the file is not a PEM or DER certificate");
+    }
+    let b64 = data_encoding::BASE64.encode(&bytes);
+    let body: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap_or("")).collect();
+    out.push(format!("{PEM_BEGIN}\n{}\n{PEM_END}", body.join("\n")));
+  }
+  Ok(out)
+}
+
 /// Writes the list to a file the user picked; it holds passwords, so 0600.
 pub fn export_file(ids: &[String], format: &str, path: &str) -> Result<usize> {
   let text = export(ids, format);
@@ -414,6 +554,7 @@ pub fn export_file(ids: &[String], format: &str, path: &str) -> Result<usize> {
 pub async fn check(ids: Vec<String>, lookup: bool) -> Result<Value> {
   let entries: Vec<ProxyEntry> = PROXIES.read().iter().filter(|e| ids.contains(&e.id)).cloned().collect();
   let total = entries.len();
+  ensure_tools(entries.iter().map(|e| e.upstream()).collect::<Vec<_>>().iter()).await?;
   let sem = Arc::new(tokio::sync::Semaphore::new(8));
   let mut set = tokio::task::JoinSet::new();
   for e in entries {
@@ -453,10 +594,16 @@ pub async fn check(ids: Vec<String>, lookup: bool) -> Result<Value> {
 
 /// Checks a proxy that is not saved (the profile form's own fields).
 pub async fn check_one(ps: &ProxySettings, lookup: bool) -> Result<Value> {
-  let e = ProxyEntry { kind: ps.kind.clone(), host: ps.host.clone(), port: ps.port, username: ps.username.clone(), password: ps.password.clone(), ..Default::default() };
-  let mut e2 = e.clone();
-  clean(&mut e2)?;
-  engine::get().call("proxy.check", json!({ "proxy": e2.upstream(), "lookup": lookup }), Duration::from_secs(60)).await.map_err(|e| anyhow::anyhow!(e))
+  let mut e = ProxyEntry { kind: ps.kind.clone(), host: ps.host.clone(), port: ps.port, username: ps.username.clone(), password: ps.password.clone(), config: ps.config.clone(), ..Default::default() };
+  clean(&mut e)?;
+  let hop = e.upstream();
+  ensure_tools([&hop]).await?;
+  engine::get().call("proxy.check", json!({ "proxy": hop, "lookup": lookup }), Duration::from_secs(60)).await.map_err(|e| anyhow::anyhow!(e))
+}
+
+/// What the app shows for a link or config before it is saved.
+pub async fn describe_text(text: &str) -> Result<Value> {
+  engine::get().call("proxy.describe", json!({ "text": text }), Duration::from_secs(20)).await.map_err(|m| coded("bad_request", m))
 }
 
 /* ------------------------------------------------------------ handing out */
@@ -530,11 +677,11 @@ pub fn resolve(ps: &ProxySettings) -> Result<Option<(Value, Option<Value>)>> {
   };
   let upstream = match &entry {
     Some(e) => e.upstream(),
-    None if ps.is_set() && !ps.host.is_empty() => {
-      if !KINDS.contains(&ps.kind.as_str()) {
+    None if ps.is_set() => {
+      if !KINDS.contains(&ps.kind.as_str()) && !ps.is_tunnel() {
         return Err(coded("proxy", format!("unknown proxy type {}", ps.kind)));
       }
-      json!({ "kind": ps.kind, "host": ps.host, "port": ps.port, "username": ps.username, "password": ps.password })
+      upstream_of(&ps.kind, &ps.host, ps.port, &ps.username, &ps.password, &ps.config)
     }
     None => return Ok(None),
   };
@@ -580,5 +727,9 @@ mod tests {
     assert!(p("1.2.3.4:99999").is_none());
     assert!(p("ftp://1.2.3.4:21").is_none());
     assert!(p("just text").is_none());
+    // Share links are kept whole for the engine to read.
+    let l = parse_line("vless://id@h.example:443?type=ws#Tokyo", "http").unwrap();
+    assert_eq!((l.kind.as_str(), l.config.as_str()), ("xray", "vless://id@h.example:443?type=ws#Tokyo"));
+    assert_eq!(parse_line("SS://abc@h:1", "http").map(|e| e.kind), Some("xray".into()));
   }
 }

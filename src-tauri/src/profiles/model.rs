@@ -8,18 +8,27 @@ use serde_json::Value;
 
 pub const ENGINES: &[&str] = &["camouwolf", "camoucat"];
 pub const OSES: &[&str] = &["windows", "macos", "linux"];
-pub const PROXY_KINDS: &[&str] = &["none", "http", "https", "socks4", "socks5"];
+pub const PROXY_KINDS: &[&str] = &["none", "http", "https", "socks4", "socks5", "xray", "wireguard", "amneziawg"];
+/// Kinds the engine runs a tunnel process for, from `config`.
+pub const TUNNEL_KINDS: &[&str] = &["xray", "wireguard", "amneziawg"];
 pub const CLEAR_KINDS: &[&str] = &["cookies", "history", "cache", "siteData", "sessions", "downloads"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxySettings {
-  /// none, http, https, socks4 or socks5.
+  /// none, http, https, socks4, socks5, or a tunnel: xray (a vmess://,
+  /// vless://, trojan:// or ss:// link), wireguard or amneziawg (a .conf).
   pub kind: String,
+  /// For a tunnel, the server it reaches (shown, not used to connect).
   pub host: String,
   pub port: u16,
   pub username: String,
   pub password: String,
+  /// A tunnel's link or config.
+  pub config: String,
+  /// CA certificates (PEM) the browser trusts, e.g. of a proxy that inspects
+  /// HTTPS. The profile's own: a library proxy does not replace them.
+  pub certificates: Vec<String>,
   /// A proxy from the proxy library (group F); wins over the fields above,
   /// which keep a copy of it.
   pub proxy_id: Option<String>,
@@ -43,7 +52,11 @@ impl ProxySettings {
 impl ProxySettings {
   #[allow(dead_code)] // the launcher (group E)
   pub fn is_set(&self) -> bool {
-    self.proxy_id.is_some() || (self.kind != "none" && !self.kind.is_empty() && !self.host.is_empty())
+    self.proxy_id.is_some() || (self.kind != "none" && !self.kind.is_empty() && (!self.host.is_empty() || (self.is_tunnel() && !self.config.is_empty())))
+  }
+
+  pub fn is_tunnel(&self) -> bool {
+    TUNNEL_KINDS.contains(&self.kind.as_str())
   }
 }
 
@@ -390,6 +403,8 @@ pub fn sanitize(p: &mut ProfileSettings) {
   p.proxy.host = clip(p.proxy.host.trim(), 255);
   p.proxy.username = clip(&p.proxy.username, 255);
   p.proxy.password = clip(&p.proxy.password, 255);
+  p.proxy.config = clip(p.proxy.config.trim(), 64 * 1024);
+  p.proxy.certificates = p.proxy.certificates.iter().map(|c| clip(c.trim(), 64 * 1024)).filter(|c| !c.is_empty()).take(50).collect();
   p.proxy.bypass = p.proxy.bypass.iter().map(|h| clip(h.trim(), 255).to_lowercase()).filter(|h| !h.is_empty()).take(500).collect();
   p.proxy.rotate_every_min = p.proxy.rotate_every_min.min(24 * 60);
   for v in [&mut p.locale, &mut p.timezone] {

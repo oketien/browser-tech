@@ -18,6 +18,8 @@ import { type BrowserContext, chromium, firefox, type Page } from "playwright-co
 import { BROWSERS_DIR, DATA_DIR, TMP_DIR } from "./config.js";
 import * as bookmarks from "./bookmarks.js";
 import * as relay from "./relay.js";
+import * as links from "./links.js";
+import * as tunnels from "./tunnels.js";
 import * as transfer from "./transfer.js";
 import { ensureWolfAddons } from "./browsers.js";
 import { properties } from "./fingerprint.js";
@@ -43,8 +45,10 @@ export interface LaunchParams {
   /** Keep the data in memory (a tmpfs where there is one) and delete it on close. */
   ephemeral?: unknown;
   os?: unknown;
-  /** The profile's proxy: {kind, host, port, username?, password?}; the browser reaches it through a local relay. */
+  /** The profile's proxy: {kind, host, port, username?, password?}, or a tunnel {kind: xray|wireguard|amneziawg, config}; the browser reaches it through a local relay. */
   proxy?: unknown;
+  /** CA certificates to trust (PEM or base64 DER), e.g. a proxy's that inspects HTTPS. */
+  certificates?: unknown;
   /** Hosts that skip the proxy: ["*.example.com", "10.0.0.5"]. */
   bypass?: unknown;
   /** Change the proxy while it runs: {everyMin?, pool?: [proxy...], url?: "provider's change-IP link", drop?: bool}. */
@@ -96,6 +100,10 @@ interface Session {
   screenshotFile: string | null;
   timers: NodeJS.Timeout[];
   rotation: Rotation | null;
+  /** The tunnel process the relay goes through now, if the hop is one. */
+  tunnel: string | null;
+  /** Where the relay goes now, as shown (describe). */
+  hop: string | null;
   misses: number;
   crashedPages: number;
   traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
@@ -137,25 +145,75 @@ function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
 }
 
-function proxyOf(v: unknown): relay.Upstream | null {
+function proxyOf(v: unknown): tunnels.Hop | null {
   if (!v || typeof v !== "object") return null;
-  const u = relay.upstreamOf(v);
-  if (!u || u.kind === "direct") throw new RpcError("the proxy address is not valid", "bad_request");
-  return u;
+  const h = tunnels.hopOf(v);
+  if (!h) throw new RpcError("the proxy address is not valid", "bad_request");
+  return h;
+}
+
+/** Whether UDP can leave through the hop: a SOCKS5 proxy may relay it, an Xray tunnel does. */
+function carriesUdp(h: tunnels.Hop): boolean {
+  return tunnels.isTunnel(h) ? tunnels.carriesUdp(h) : h.kind === "socks5";
+}
+
+/** How the app shows a hop: a tunnel by its server, not by the loopback port it listens on. */
+function describe(h: tunnels.Hop): string {
+  if (!tunnels.isTunnel(h)) return `${h.kind}://${h.host}:${h.port}`;
+  const d = links.describe({ text: h.config });
+  return `${d.protocol}://${d.host.includes(":") ? `[${d.host}]` : d.host}:${d.port}`;
+}
+
+let tunnelSeq = 0;
+
+/** The hop as a plain upstream: a tunnel is started for the session (and the previous one stopped). */
+async function openHop(s: Session, h: tunnels.Hop): Promise<relay.Upstream> {
+  if (!tunnels.isTunnel(h)) {
+    if (s.tunnel) tunnels.stop(s.tunnel);
+    s.tunnel = null;
+    s.hop = describe(h);
+    return h;
+  }
+  const tid = `${s.id}:${++tunnelSeq}`;
+  const t = await tunnels.start(tid, h);
+  if (s.tunnel) tunnels.stop(s.tunnel);
+  s.tunnel = tid;
+  s.hop = describe(h);
+  return t.upstream;
+}
+
+const PEM = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
+
+/** CA certificates the profile trusts, PEM or base64 DER, as the base64 DER both browsers read. */
+function certificatesOf(v: unknown): string[] {
+  const out: string[] = [];
+  for (const text of strings(v).slice(0, 50)) {
+    const pems = [...text.matchAll(PEM)].map((m) => m[1]);
+    for (const body of pems.length ? pems : [text]) {
+      const b64 = body.replace(/\s+/g, "");
+      const der = Buffer.from(b64, "base64");
+      // A DER certificate is an ASN.1 SEQUENCE: anything else is not one.
+      if (!/^[A-Za-z0-9+/]+=*$/.test(b64) || der.length < 64 || der[0] !== 0x30) {
+        throw new RpcError("a CA certificate is not a PEM or base64 DER certificate", "bad_request");
+      }
+      out.push(b64);
+    }
+  }
+  return out;
 }
 
 interface Rotation {
   everyMs: number;
-  pool: relay.Upstream[];
+  pool: tunnels.Hop[];
   url: string | null;
   drop: boolean;
   next: number;
 }
 
-function rotationOf(v: unknown, first: relay.Upstream | null): Rotation | null {
+function rotationOf(v: unknown, first: tunnels.Hop | null): Rotation | null {
   if (!v || typeof v !== "object" || !first) return null;
   const o = v as Record<string, unknown>;
-  const pool = Array.isArray(o.pool) ? o.pool.map(relay.upstreamOf).filter((x): x is relay.Upstream => !!x && x.kind !== "direct") : [];
+  const pool = Array.isArray(o.pool) ? o.pool.map(tunnels.hopOf).filter((x): x is tunnels.Hop => !!x) : [];
   const url = typeof o.url === "string" && /^https?:\/\//i.test(o.url.trim()) ? o.url.trim() : null;
   const everyMin = typeof o.everyMin === "number" && o.everyMin > 0 ? Math.max(1, Math.min(24 * 60, o.everyMin)) : 0;
   if (!pool.length && !url) return null;
@@ -397,6 +455,7 @@ function finish(s: Session, state: "closed" | "crashed", reason?: string) {
   const runSeconds = Math.round((Date.now() - s.startedAt) / 1000);
   const relayed = relay.stats(s.id);
   void relay.stop(s.id);
+  if (s.tunnel) tunnels.stop(s.tunnel);
   // The relay sees every byte (websockets too); the page events only finished requests.
   const traffic = { requests: s.traffic.requests, bytes: relayed ? relayed.up + relayed.down : s.traffic.bytes };
   // The app encrypts or clears the folder on "closed": only once nothing writes to it.
@@ -441,6 +500,7 @@ export async function launch(p: LaunchParams) {
   if (geo) Object.assign(config, geo);
   const doh = dohOf(p.doh);
   const proxy = proxyOf(p.proxy);
+  const certificates = certificatesOf(p.certificates);
   const addons = strings(p.extensions).map((e) => within(DATA_DIR, e, "extension"));
   const record = passthrough ? null : (JSON.parse(fs.readFileSync(fingerprintFile as string, "utf8")) as Record<string, unknown>);
   const locale = strings(Array.isArray(p.locale) ? p.locale : typeof p.locale === "string" ? p.locale.split(",") : []);
@@ -510,6 +570,8 @@ export async function launch(p: LaunchParams) {
     screenshotFile,
     timers: [],
     rotation: null,
+    tunnel: null,
+    hop: null,
     misses: 0,
     crashedPages: 0,
     traffic: { requests: 0, bytes: 0, hosts: new Map() },
@@ -519,22 +581,33 @@ export async function launch(p: LaunchParams) {
 
   const imports = { cookies: 0, bookmarks: 0, cookiesFailed: 0 };
   if (proxy) {
-    const rotation = rotationOf(p.rotation, proxy);
-    const bypass = bypassOf(p.bypass);
-    // SOCKS5 can carry UDP (WebRTC, HTTP/3), which the local relay (HTTP)
-    // cannot: hand it to the browser when it can log in itself. Camouwolf
-    // can; Camoucat 159 offers the proxy no login method, so only a SOCKS5
-    // without a login goes to it directly.
-    const direct = proxy.kind === "socks5" && !rotation && (engine === "camouwolf" || !proxy.username);
-    if (direct) {
-      const host = proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host;
-      opts.proxy = { server: `socks5://${host}:${proxy.port}`, ...(proxy.username ? { username: proxy.username, password: proxy.password ?? "" } : {}), bypass };
-    } else {
-      const r = await relay.start(id, proxy);
-      opts.proxy = { server: r.server, username: r.username, password: r.password, bypass };
+    try {
+      const rotation = rotationOf(p.rotation, proxy);
+      const bypass = bypassOf(p.bypass);
+      const first = await openHop(s, proxy);
+      // The browser goes through the relay, which counts the traffic and lets the
+      // exit change. It speaks SOCKS5 to it when UDP (WebRTC, HTTP/3) can
+      // leave, and HTTP otherwise, where the browser itself knows UDP is gone.
+      const udp = carriesUdp(proxy) || !!rotation?.pool.some(carriesUdp);
+      // Camoucat 159 offers a SOCKS5 proxy no login method, so its relay port
+      // takes SOCKS5 without one (loopback only; HTTP there still needs the
+      // password), and it reads UDP answers only from addresses.
+      const cat = engine === "camoucat";
+      const r = await relay.start(id, first, { socksNoAuth: cat, udpNamesAsIp: cat });
+      if (!udp) opts.proxy = { server: r.server, username: r.username, password: r.password, bypass };
+      else if (engine === "camouwolf") opts.proxy = { server: r.socksServer, username: r.username, password: r.password, bypass };
+      else opts.proxy = { server: r.socksServer, bypass };
       s.rotation = rotation;
+    } catch (e) {
+      sessions.delete(id);
+      void relay.stop(id);
+      if (s.tunnel) tunnels.stop(s.tunnel);
+      const message = e instanceof Error ? e.message : String(e);
+      emit(s, "closed", { error: message });
+      throw new RpcError(`the proxy could not start: ${message}`, "proxy");
     }
   }
+  if (certificates.length) opts.config = { ...((opts.config as object) ?? {}), certificates };
   let context: BrowserContext;
   try {
     if (engine === "camoucat" && (managed?.marks.length || importMarks.length) && !bookmarks.hasPlaces(userDataDir)) {
@@ -572,6 +645,7 @@ export async function launch(p: LaunchParams) {
   } catch (e) {
     sessions.delete(id);
     void relay.stop(id);
+    if (s.tunnel) tunnels.stop(s.tunnel);
     removeQuietly(ephemeralDir);
     const message = e instanceof Error ? e.message : String(e);
     emit(s, "closed", { error: message });
@@ -813,7 +887,7 @@ export function traffic(p: { id?: unknown; top?: unknown }) {
     bytes: r ? r.up + r.down : s.traffic.bytes,
     up: r?.up ?? null,
     down: r?.down ?? null,
-    proxy: r ? { upstream: r.upstream, failures: r.failures, lastError: r.lastError, open: r.open, rotates: !!s.rotation } : null,
+    proxy: r ? { upstream: s.hop ?? r.upstream, failures: r.failures, lastError: r.lastError, open: r.open, rotates: !!s.rotation } : null,
     since: s.startedAt,
     hosts,
   };
@@ -826,10 +900,12 @@ export async function rotate(p: { id?: unknown }) {
   if (!rot) throw new RpcError("this profile has no proxy rotation", "unsupported");
   let changedTo: string | null = null;
   if (rot.pool.length) {
-    const u = rot.pool[rot.next % rot.pool.length];
+    const h = rot.pool[rot.next % rot.pool.length];
     rot.next++;
-    relay.setUpstream(s.id, u, rot.drop);
-    changedTo = `${u.kind}://${u.host}:${u.port}`;
+    const u = await openHop(s, h);
+    // A tunnel's process changed, so the connections through the old one are gone anyway.
+    relay.setUpstream(s.id, u, rot.drop || tunnels.isTunnel(h));
+    changedTo = describe(h);
   }
   let link: { status: number } | null = null;
   if (rot.url) {

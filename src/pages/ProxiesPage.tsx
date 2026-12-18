@@ -99,6 +99,9 @@ export function ProxiesPage() {
   };
 
   const exportTo = async (ids: string[], how: "copy" | "file", format: "url" | "colon") => {
+    // A WireGuard config is a whole file, not a line: those stay out of a list.
+    const vpns = list.filter((p) => (!ids.length || ids.includes(p.id)) && (p.kind === "wireguard" || p.kind === "amneziawg")).length;
+    if (vpns) toast("info", t("proxies.vpnNotExported", { count: vpns }));
     try {
       if (how === "copy") {
         const text = await proxiesApi.export(ids, format);
@@ -394,14 +397,22 @@ function ImportDialog({ groups, defaultGroup, onClose }: { groups: string[]; def
   const [rotateUrl, setRotateUrl] = useState("");
   const [checkAfter, setCheckAfter] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [bad, setBad] = useState<{ line: number; text: string }[]>([]);
-  const lines = text.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length;
+  const [bad, setBad] = useState<{ line: number; text: string; error?: string }[]>([]);
+  const [name, setName] = useState("");
+  const vpn = /^\s*\[interface\]\s*$/im.test(text);
+  const lines = vpn ? 1 : text.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length;
 
   const pick = async () => {
-    const path = await openFile({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "csv", "list"] }] });
+    const path = await openFile({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "csv", "list", "conf"] }] });
     if (typeof path !== "string") return;
     try {
       const body = await proxiesApi.readFile(path);
+      // A WireGuard config is imported alone, named after its file.
+      if (/^\s*\[interface\]\s*$/im.test(body)) {
+        setName(path.split(/[\\/]/).pop()?.replace(/\.conf$/i, "") ?? "");
+        setText(body);
+        return;
+      }
       setText((t0) => (t0.trim() ? `${t0.trimEnd()}\n${body}` : body));
     } catch (e) {
       toast("error", errorMessage(e));
@@ -412,7 +423,7 @@ function ImportDialog({ groups, defaultGroup, onClose }: { groups: string[]; def
     setBusy(true);
     try {
       const before = new Set(useProxies.getState().list.map((p) => p.id));
-      const r = await proxiesApi.import({ text, kind, group, rotateUrl });
+      const r = await proxiesApi.import({ text, kind, group, rotateUrl, name });
       setBad(r.bad);
       toast("success", t("proxies.imported", { added: r.added, duplicates: r.duplicates, bad: r.bad.length }));
       if (checkAfter && r.added) {
@@ -448,7 +459,7 @@ function ImportDialog({ groups, defaultGroup, onClose }: { groups: string[]; def
         <Textarea
           className="h-48 w-full font-mono text-xs"
           spellCheck={false}
-          placeholder={"socks5://user:pass@1.2.3.4:1080\n1.2.3.4:8080:user:pass\nuser:pass@proxy.example:3128 # Shop A"}
+          placeholder={"socks5://user:pass@1.2.3.4:1080\n1.2.3.4:8080:user:pass\nuser:pass@proxy.example:3128 # Shop A\nvless://…@server.example:443?…#Tokyo"}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -485,8 +496,9 @@ function ImportDialog({ groups, defaultGroup, onClose }: { groups: string[]; def
           <div className="max-h-32 overflow-y-auto rounded-lg border border-danger/40 bg-danger/5 p-2 text-xs">
             <p className="mb-1 font-medium text-danger">{t("proxies.badLines", { count: bad.length })}</p>
             {bad.slice(0, 50).map((b) => (
-              <div key={b.line} className="truncate font-mono">
+              <div key={b.line} className="truncate font-mono" title={b.error}>
                 {b.line}: {b.text}
+                {b.error && <span className="ml-2 font-sans text-danger">{b.error}</span>}
               </div>
             ))}
           </div>

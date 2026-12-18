@@ -445,6 +445,10 @@ pub fn allowed(method: &str) -> Option<Duration> {
     "fingerprint.osTargets" | "fingerprint.inspect" | "fingerprint.presets" | "fingerprint.properties" => Some(Duration::from_secs(30)),
     "fingerprint.generate" => Some(Duration::from_secs(180)),
     "profileData.clear" | "profileData.usage" => Some(Duration::from_secs(300)),
+    // Status may ask GitHub for the newest releases; an install downloads one.
+    "tools.status" => Some(Duration::from_secs(60)),
+    "tools.install" => Some(Duration::from_secs(900)),
+    "tools.remove" => Some(Duration::from_secs(30)),
     _ => None,
   }
 }

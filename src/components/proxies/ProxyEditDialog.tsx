@@ -1,22 +1,54 @@
-import { Activity } from "lucide-react";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { Activity, FileUp } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Dialog, Input, Select, Textarea } from "@/components/ui";
+import { Button, Dialog, Input, Segmented, Select, Textarea } from "@/components/ui";
 import { errorMessage } from "@/lib/ipc";
-import { NO_PROXY, parseProxy } from "@/lib/profiles";
+import { isTunnel, NO_PROXY, parseProxy } from "@/lib/profiles";
 import { EMPTY_PROXY, flag, type LibraryKind, type ProxyCheck, type ProxyEntry, proxiesApi } from "@/lib/proxies";
 import { useApp } from "@/lib/store";
 
-/** Add or change one proxy of the library. */
-export function ProxyEditDialog({ entry, groups, defaultGroup, onClose }: { entry: ProxyEntry | null; groups: string[]; defaultGroup: string; onClose: () => void }) {
+export type EditMode = "proxy" | "link" | "vpn";
+
+export const modeOf = (kind: string): EditMode => (kind === "xray" ? "link" : isTunnel(kind) ? "vpn" : "proxy");
+
+/** Asks for a WireGuard or AmneziaWG .conf and returns its text and name. */
+export async function pickVpnConfig(): Promise<{ text: string; name: string } | null> {
+  const path = await openFile({ multiple: false, filters: [{ name: "WireGuard", extensions: ["conf"] }] });
+  if (typeof path !== "string") return null;
+  const text = await proxiesApi.readFile(path);
+  return { text, name: path.split(/[\\/]/).pop()?.replace(/\.conf$/i, "") ?? "" };
+}
+
+/** Add or change one proxy of the library: a proxy, a V2Ray-family link, or a WireGuard/AmneziaWG config. */
+export function ProxyEditDialog({
+  entry,
+  groups,
+  defaultGroup,
+  initialMode,
+  onClose,
+}: {
+  entry: ProxyEntry | null;
+  groups: string[];
+  defaultGroup: string;
+  initialMode?: EditMode;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
-  const [e, setE] = useState<ProxyEntry>(entry ?? { ...EMPTY_PROXY, group: defaultGroup });
+  const [e, setE] = useState<ProxyEntry>(
+    entry ?? { ...EMPTY_PROXY, group: defaultGroup, kind: initialMode === "link" ? "xray" : initialMode === "vpn" ? "wireguard" : "http" },
+  );
   const [paste, setPaste] = useState("");
   const [busy, setBusy] = useState(false);
   const [tested, setTested] = useState<ProxyCheck | null>(null);
   const patch = (p: Partial<ProxyEntry>) => setE((x) => ({ ...x, ...p }));
-  const valid = !!e.host.trim() && e.port > 0;
+  const mode = modeOf(e.kind);
+  const valid = mode === "proxy" ? !!e.host.trim() && e.port > 0 : !!e.config.trim();
+  const setMode = (m: EditMode) => {
+    setTested(null);
+    patch({ kind: m === "link" ? "xray" : m === "vpn" ? "wireguard" : "http", config: "", host: "", port: 0 });
+  };
 
   const save = async () => {
     setBusy(true);
@@ -34,7 +66,7 @@ export function ProxyEditDialog({ entry, groups, defaultGroup, onClose }: { entr
     setBusy(true);
     setTested(null);
     try {
-      setTested(await proxiesApi.checkSettings({ ...NO_PROXY, kind: e.kind, host: e.host, port: e.port, username: e.username, password: e.password }));
+      setTested(await proxiesApi.checkSettings({ ...NO_PROXY, kind: e.kind, host: e.host, port: e.port, username: e.username, password: e.password, config: e.config }));
     } catch (err) {
       toast("error", errorMessage(err));
     } finally {
@@ -61,52 +93,102 @@ export function ProxyEditDialog({ entry, groups, defaultGroup, onClose }: { entr
       }
     >
       <div className="space-y-3 text-sm">
-        <div className="flex gap-2">
-          <Input className="flex-1" value={paste} placeholder="socks5://user:pass@1.2.3.4:1080" onChange={(x) => setPaste(x.target.value)} />
-          <Button
-            disabled={!paste.trim()}
-            onClick={() => {
-              const p = parseProxy(paste);
-              if (!p || p.kind === "none") return toast("error", t("profiles.form.errors.proxyParse"));
-              patch({ ...(p as Partial<ProxyEntry>), kind: (p.kind ?? e.kind) as LibraryKind });
-              setPaste("");
-            }}
-          >
-            {t("proxies.fill")}
-          </Button>
-        </div>
+        {!entry && (
+          <Segmented<EditMode>
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "proxy", label: t("proxies.kinds.proxy") },
+              { value: "link", label: t("proxies.kinds.link") },
+              { value: "vpn", label: t("proxies.kinds.vpn") },
+            ]}
+          />
+        )}
+        {mode === "proxy" && (
+          <div className="flex gap-2">
+            <Input className="flex-1" value={paste} placeholder="socks5://user:pass@1.2.3.4:1080" onChange={(x) => setPaste(x.target.value)} />
+            <Button
+              disabled={!paste.trim()}
+              onClick={() => {
+                const p = parseProxy(paste);
+                if (!p || p.kind === "none") return toast("error", t("profiles.form.errors.proxyParse"));
+                patch({ ...(p as Partial<ProxyEntry>), kind: (p.kind ?? e.kind) as LibraryKind });
+                setPaste("");
+              }}
+            >
+              {t("proxies.fill")}
+            </Button>
+          </div>
+        )}
         <Labeled label={t("proxies.name")}>
-          <Input className="w-full" value={e.name} placeholder={t("proxies.namePlaceholder")} onChange={(x) => patch({ name: x.target.value })} />
+          <Input className="w-full" value={e.name} placeholder={mode === "link" ? t("proxies.nameFromLink") : t("proxies.namePlaceholder")} onChange={(x) => patch({ name: x.target.value })} />
         </Labeled>
-        <div className="grid grid-cols-[8rem_1fr_6rem] gap-2">
-          <Labeled label={t("profiles.form.proxyType")}>
-            <Select<LibraryKind>
-              className="w-full"
-              value={e.kind}
-              onChange={(kind) => patch({ kind })}
-              options={(["http", "https", "socks4", "socks5"] as LibraryKind[]).map((k) => ({ value: k, label: k.toUpperCase() }))}
+        {mode === "link" && (
+          <Labeled label={t("proxies.link")} hint={t("proxies.linkHint")}>
+            <Textarea
+              className="h-24 w-full font-mono text-xs"
+              spellCheck={false}
+              placeholder="vless://…  vmess://…  trojan://…  ss://…"
+              value={e.config}
+              onChange={(x) => patch({ config: x.target.value.trim() })}
             />
           </Labeled>
-          <Labeled label={t("profiles.form.proxyHost")}>
-            <Input className="w-full" value={e.host} onChange={(x) => patch({ host: x.target.value.trim() })} />
-          </Labeled>
-          <Labeled label={t("proxies.port")}>
-            <Input
-              className="w-full"
-              inputMode="numeric"
-              value={e.port || ""}
-              onChange={(x) => patch({ port: Math.max(0, Math.min(65535, Number(x.target.value) || 0)) })}
+        )}
+        {mode === "vpn" && (
+          <Labeled label={t("proxies.vpnConfig")} hint={t("proxies.vpnHint")}>
+            <Textarea
+              className="h-44 w-full font-mono text-xs"
+              spellCheck={false}
+              placeholder={"[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = …\nEndpoint = vpn.example.com:51820"}
+              value={e.config}
+              onChange={(x) => patch({ config: x.target.value })}
             />
+            <Button
+              size="sm"
+              className="mt-1"
+              onClick={() =>
+                void pickVpnConfig()
+                  .then((f) => f && patch({ config: f.text, name: e.name || f.name }))
+                  .catch((err) => toast("error", errorMessage(err)))
+              }
+            >
+              <FileUp size={14} /> {t("proxies.fromFile")}
+            </Button>
           </Labeled>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <Labeled label={t("profiles.form.proxyUser")}>
-            <Input className="w-full" autoComplete="off" value={e.username} onChange={(x) => patch({ username: x.target.value })} />
-          </Labeled>
-          <Labeled label={t("profiles.form.proxyPass")}>
-            <Input className="w-full" type="password" autoComplete="new-password" value={e.password} onChange={(x) => patch({ password: x.target.value })} />
-          </Labeled>
-        </div>
+        )}
+        {mode === "proxy" && (
+          <>
+            <div className="grid grid-cols-[8rem_1fr_6rem] gap-2">
+              <Labeled label={t("profiles.form.proxyType")}>
+                <Select<LibraryKind>
+                  className="w-full"
+                  value={e.kind}
+                  onChange={(kind) => patch({ kind })}
+                  options={(["http", "https", "socks4", "socks5"] as LibraryKind[]).map((k) => ({ value: k, label: k.toUpperCase() }))}
+                />
+              </Labeled>
+              <Labeled label={t("profiles.form.proxyHost")}>
+                <Input className="w-full" value={e.host} onChange={(x) => patch({ host: x.target.value.trim() })} />
+              </Labeled>
+              <Labeled label={t("proxies.port")}>
+                <Input
+                  className="w-full"
+                  inputMode="numeric"
+                  value={e.port || ""}
+                  onChange={(x) => patch({ port: Math.max(0, Math.min(65535, Number(x.target.value) || 0)) })}
+                />
+              </Labeled>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Labeled label={t("profiles.form.proxyUser")}>
+                <Input className="w-full" autoComplete="off" value={e.username} onChange={(x) => patch({ username: x.target.value })} />
+              </Labeled>
+              <Labeled label={t("profiles.form.proxyPass")}>
+                <Input className="w-full" type="password" autoComplete="new-password" value={e.password} onChange={(x) => patch({ password: x.target.value })} />
+              </Labeled>
+            </div>
+          </>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Labeled label={t("proxies.group")}>
             <Input className="w-full" list="proxy-edit-groups" value={e.group} placeholder={t("proxies.groupPlaceholder")} onChange={(x) => patch({ group: x.target.value })} />
@@ -124,9 +206,11 @@ export function ProxyEditDialog({ entry, groups, defaultGroup, onClose }: { entr
             />
           </Labeled>
         </div>
-        <Labeled label={t("proxies.rotateUrl")} hint={t("proxies.rotateUrlHint")}>
-          <Input className="w-full" value={e.rotateUrl} placeholder="https://provider.example/change-ip?key=…" onChange={(x) => patch({ rotateUrl: x.target.value })} />
-        </Labeled>
+        {mode === "proxy" && (
+          <Labeled label={t("proxies.rotateUrl")} hint={t("proxies.rotateUrlHint")}>
+            <Input className="w-full" value={e.rotateUrl} placeholder="https://provider.example/change-ip?key=…" onChange={(x) => patch({ rotateUrl: x.target.value })} />
+          </Labeled>
+        )}
         <Labeled label={t("proxies.notes")}>
           <Textarea className="w-full" value={e.notes} onChange={(x) => patch({ notes: x.target.value })} />
         </Labeled>
