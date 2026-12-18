@@ -1,3 +1,4 @@
+mod api;
 mod browser_updates;
 mod commands;
 mod default_browser;
@@ -95,6 +96,7 @@ pub fn run() {
       profiles::launcher::init();
       profiles::robot::init();
       profiles::extensions::init();
+      api::apply();
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
@@ -124,6 +126,10 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       commands::app_info,
+      commands::api_status,
+      commands::api_regenerate_token,
+      commands::api_save_sdk,
+      commands::profile_automation,
       commands::frontend_ready,
       commands::take_pending_links,
       commands::get_settings,
@@ -272,7 +278,10 @@ pub fn run() {
         });
       }
     }
-    RunEvent::Exit => tracing::info!("exited"),
+    RunEvent::Exit => {
+      api::shutdown();
+      tracing::info!("exited");
+    }
     _ => {}
     }
   });

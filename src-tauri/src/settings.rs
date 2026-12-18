@@ -14,6 +14,8 @@ use crate::paths;
 
 static SETTINGS: OnceCell<RwLock<Settings>> = OnceCell::new();
 
+pub const DEFAULT_API_PORT: u16 = 50325;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -87,6 +89,11 @@ pub struct Settings {
   pub trash_retention_days: u32,
   /// How many profiles a bulk open starts at the same time.
   pub launch_parallel: u32,
+  /// The local API (group I): off until the user turns it on.
+  pub api_enabled: bool,
+  pub api_port: u16,
+  /// What a script sends to use the API; made when the API is first turned on.
+  pub api_token: String,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -131,6 +138,9 @@ impl Default for Settings {
       github_token: String::new(),
       trash_retention_days: 30,
       launch_parallel: 3,
+      api_enabled: false,
+      api_port: DEFAULT_API_PORT,
+      api_token: String::new(),
       extra: BTreeMap::new(),
     }
   }
@@ -155,6 +165,9 @@ impl Settings {
     self.log_retention_days = self.log_retention_days.clamp(1, 365);
     self.trash_retention_days = self.trash_retention_days.min(3650);
     self.launch_parallel = self.launch_parallel.clamp(1, 10);
+    if self.api_port < 1024 {
+      self.api_port = DEFAULT_API_PORT;
+    }
     self
   }
 }

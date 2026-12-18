@@ -328,8 +328,21 @@ pub async fn launch(id: &str) -> Result<Value> {
   launch_with(id, false).await
 }
 
+/// How a profile opens besides its own settings.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LaunchOpts {
+  /// Without a window (the cookie robot, scripts).
+  pub headless: bool,
+  /// Camouwolf: a DevTools port for Puppeteer, also when the profile does not ask for one.
+  pub remote_debugging: bool,
+}
+
 /// Opens a profile; `headless` runs it without a window (the cookie robot).
 pub async fn launch_with(id: &str, headless: bool) -> Result<Value> {
+  launch_opts(id, LaunchOpts { headless, ..Default::default() }).await
+}
+
+pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
   check_id(id)?;
   if SHUTTING_DOWN.load(Ordering::SeqCst) {
     return Err(coded("busy", "the app is closing"));
@@ -339,6 +352,9 @@ pub async fn launch_with(id: &str, headless: bool) -> Result<Value> {
     return Err(coded("bad_request", "restore the profile from the trash first"));
   }
   require_unlocked(&p)?;
+  if opts.remote_debugging && p.engine != "camouwolf" {
+    return Err(coded("bad_request", "only Camouwolf profiles open a DevTools port; connect to Camoucat with Playwright"));
+  }
   {
     // Claim the profile before anything slow, so a double click opens it once.
     let mut runs = RUNS.lock();
@@ -351,7 +367,7 @@ pub async fn launch_with(id: &str, headless: bool) -> Result<Value> {
     runs.insert(id.to_string(), RunInfo { state: "starting".into(), started_at: Utc::now().timestamp_millis(), finishing: false });
   }
   set_running(id, true);
-  match open(&p, headless).await {
+  match open(&p, opts).await {
     Ok(v) => Ok(v),
     Err(e) => {
       RUNS.lock().remove(id);
@@ -363,7 +379,8 @@ pub async fn launch_with(id: &str, headless: bool) -> Result<Value> {
   }
 }
 
-async fn open(p: &Profile, headless: bool) -> Result<Value> {
+async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
+  let headless = opts.headless;
   let id = p.id.as_str();
   let o = &p.fingerprint_options;
   let passthrough = o.get("passthrough").and_then(Value::as_bool).unwrap_or(false);
@@ -468,6 +485,7 @@ async fn open(p: &Profile, headless: bool) -> Result<Value> {
     "adblock": o.get("adblock").and_then(Value::as_bool).unwrap_or(true),
     "doh": o.get("doh").and_then(Value::as_str).unwrap_or(""),
     "humanize": flag("humanize"),
+    "remoteDebugging": p.engine == "camouwolf" && (opts.remote_debugging || flag("remoteDebugging")),
     "headless": headless,
     "bookmarks": bookmarks,
     "windowBounds": screen_bounds(o),
@@ -559,6 +577,18 @@ pub async fn shutdown() {
 
 pub fn is_shutting_down() -> bool {
   SHUTTING_DOWN.load(Ordering::SeqCst)
+}
+
+/// Where an outside script connects to a running profile (Playwright, and CDP when its port is open).
+pub async fn automation(id: &str) -> Result<Value> {
+  check_id(id)?;
+  if !matches!(run_info(id).map(|r| r.state), Some(s) if s == "running" || s == "unresponsive") {
+    return Err(coded("not_running", "the profile is not open"));
+  }
+  engine::get()
+    .call_coded("profile.automation", json!({ "id": id }), Duration::from_secs(30))
+    .await
+    .map_err(|(code, message)| coded(if code == "error" { "automation" } else { &code }, message))
 }
 
 /// Engine calls the window makes on a running profile.

@@ -130,6 +130,8 @@ export interface FingerprintOptions {
   doh?: string;
   /** Human-like mouse and typing for automation. */
   humanize?: boolean;
+  /** Camouwolf: a DevTools port on 127.0.0.1 for Puppeteer. */
+  remoteDebugging?: boolean;
   window?: { x: number; y: number; width: number; height: number } | null;
 }
 
@@ -557,6 +559,7 @@ export type Dialog =
   | { kind: "assignProxies"; ids: string[] }
   | { kind: "assignExtensions"; ids: string[] }
   | { kind: "groupExtensions"; groupId: string }
+  | { kind: "connectCode"; id: string }
   | { kind: "library"; tab: "groups" | "statuses" | "tags" | "templates" }
   | { kind: "bookmarks"; groupId: string }
   | { kind: "switchEngine"; ids: string[] }

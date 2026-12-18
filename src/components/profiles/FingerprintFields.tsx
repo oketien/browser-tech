@@ -314,6 +314,11 @@ export function PrivacyFields({
       <Row label={t("profiles.fp.humanize")} hint={t("profiles.fp.humanizeHint")}>
         <Switch checked={!!fo.humanize} onChange={(v) => set({ humanize: v })} />
       </Row>
+      {s.engine === "camouwolf" && (
+        <Row label={t("profiles.fp.remoteDebugging")} hint={t("profiles.fp.remoteDebuggingHint")}>
+          <Switch checked={!!fo.remoteDebugging} onChange={(v) => set({ remoteDebugging: v })} />
+        </Row>
+      )}
       <Row label={t("profiles.fp.askDownload")} hint={t("profiles.fp.askDownloadHint")}>
         <Switch checked={!!fo.askDownload} onChange={(v) => set({ askDownload: v })} />
       </Row>

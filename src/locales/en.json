@@ -667,7 +667,9 @@
         "mullvad": "Mullvad (blocks ads and trackers)"
       },
       "humanize": "Human-like input",
-      "humanizeHint": "For automation (API, scripts), the mouse moves and keys are typed like a person."
+      "humanizeHint": "For automation (API, scripts), the mouse moves and keys are typed like a person.",
+      "remoteDebugging": "DevTools port for Puppeteer",
+      "remoteDebuggingHint": "The browser opens a DevTools port on 127.0.0.1 for Puppeteer (or Playwright of any version). Not needed for Playwright alone. Any program on this computer can use the port."
     },
     "importOther": {
       "menu": "Import from a browser or another tool…",
@@ -1555,5 +1557,102 @@
     "existsFile": "This file is in the library already. To update it, use “Replace with a new file…” in its menu.",
     "autoUpdated_one": "Updated {{count}} extension: {{names}}",
     "autoUpdated_other": "Updated {{count}} extensions: {{names}}"
+  },
+  "automation": {
+    "tabs": {
+      "api": "API"
+    },
+    "api": {
+      "enable": "Local API",
+      "enableHint": "Lets scripts, the SDKs and other programs on this computer create, open and close profiles and drive the browser. Only connections from this computer, and only with the token.",
+      "state": "State",
+      "running": "Running",
+      "failed": "Could not start",
+      "off": "Off",
+      "offHint": "Turn it on to use it.",
+      "requests_one": "{{count}} request since the app started.",
+      "requests_other": "{{count}} requests since the app started.",
+      "portError": "Port {{port}} cannot be used ({{error}}). Choose another.",
+      "address": "Address",
+      "addressHint": "Every route starts with /api/v1.",
+      "port": "Port",
+      "portHint": "1024 to 65535. Scripts that hard-code the port need the new one (the SDKs find it).",
+      "badPort": "The port must be a number from 1024 to 65535.",
+      "token": "Token",
+      "tokenHint": "Sent as Authorization: Bearer <token>. Whoever has it controls every profile: keep it private.",
+      "noToken": "Made when the API is turned on.",
+      "showToken": "Show the token",
+      "hideToken": "Hide the token",
+      "regenerate": "New token",
+      "regenerateTitle": "Make a new token?",
+      "regenerateBody": "Scripts that use the old token stop working until they get the new one (the SDKs read it by themselves).",
+      "regenerated": "A new token is in place."
+    },
+    "samples": {
+      "title": "Code samples",
+      "hint": "Open a profile through the API, then drive it with Playwright or Puppeteer. The browser keeps the profile's fingerprint, proxy and cookies. Disconnecting leaves the profile open.",
+      "turnOn": "The API is off: turn it on above for this code to run.",
+      "profile": "Profile",
+      "language": "Language",
+      "langs": {
+        "python": "Python (Playwright)",
+        "pythonSdk": "Python (SDK)",
+        "node": "Node.js (Playwright)",
+        "nodeSdk": "Node.js (SDK)",
+        "puppeteer": "Node.js (Puppeteer)",
+        "curl": "cURL"
+      },
+      "copy": "Copy",
+      "copied": "Copied",
+      "versionNote": "Playwright must be {{version}}.x, like the app's engine (other versions are refused). Camouwolf profiles can also be reached over CDP, with any Playwright version.",
+      "puppeteerNote": "Puppeteer connects to Camouwolf's DevTools port (CDP), with any Puppeteer version.",
+      "puppeteerWolfOnly": "This profile runs Camoucat (Firefox): Puppeteer cannot connect to it; use Playwright.",
+      "curlNote": "Call the API from the command line, or from any language that speaks HTTP."
+    },
+    "sdk": {
+      "title": "SDKs",
+      "hint": "Each SDK is one file with no dependencies: put it next to your script and import it. A function for every route, and connect() opens a profile and connects Playwright (Puppeteer for Camouwolf) in one line.",
+      "savePython": "Save the Python SDK…",
+      "saveNode": "Save the Node.js SDK…",
+      "saved": "Saved {{path}}",
+      "discovery": "The SDKs find the address and token in the api.json the app writes while the API is on (readable by your account only). Portable install: set CAMOU_MANAGER_DATA to its data folder. Or set CAMOU_API_URL and CAMOU_API_TOKEN."
+    },
+    "routes": {
+      "title": "Routes",
+      "hint": "JSON in and out. Errors come as {\"error\": {\"code\", \"message\"}} with a matching HTTP status.",
+      "status": "The app, the engine, how many profiles are open",
+      "list": "Profiles; filter with search, group (id or name), tag, engine, running, trash, limit, offset",
+      "create": "New profiles: name, engine, os, group, tags, proxy (one line, e.g. socks5://user:pass@host:port), count…",
+      "get": "One profile",
+      "update": "Change settings (the same keys as create)",
+      "delete": "To the trash; ?permanent=true deletes for good",
+      "restore": "Back from the trash",
+      "start": "Open the profile (or find it open): headless, remoteDebugging, url. Answers where Playwright/CDP connect",
+      "stop": "Close the profile, once its data is put away",
+      "kill": "Force it to stop",
+      "automation": "Where a running profile is connected to",
+      "open": "Open a link in a new tab: url",
+      "tabs": "Its open tabs",
+      "cookies": "Its cookies",
+      "setCookies": "Add cookies: cookies [..], or text (cookies.txt / JSON), replace",
+      "fingerprint": "Draw a new fingerprint: os",
+      "running": "Open profiles",
+      "stopAll": "Close every profile",
+      "groups": "Groups",
+      "createGroup": "New group: name, color",
+      "proxies": "The proxy library",
+      "addProxy": "Add a proxy to the library: line, name",
+      "extensions": "The extension library"
+    },
+    "connect": {
+      "menu": "Connect with code…",
+      "title": "Connect to “{{name}}” with code",
+      "apiOff": "The local API is off: the code below runs once it is on.",
+      "openApi": "Open the API settings",
+      "liveTitle": "Open now, ready to connect:",
+      "notRunning": "The profile is not open: the code opens it through the API, then connects.",
+      "liveHint": "These change every time the profile opens. Playwright: {{type}}.connect(address).",
+      "reopen": "Takes effect the next time the profile opens."
+    }
   }
 }

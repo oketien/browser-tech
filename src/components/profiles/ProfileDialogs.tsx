@@ -2,6 +2,7 @@
  * Every dialog the profiles page opens, shown from one place by the store's
  * `dialog` value.
  */
+import { ConnectCodeDialog } from "@/components/automation/ConnectCodeDialog";
 import { AssignExtensionsDialog, GroupExtensionsDialog } from "@/components/extensions/ExtensionDialogs";
 import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FileArchive, Lock, Pencil, Plus, Trash2, Upload } from "lucide-react";
@@ -1160,6 +1161,8 @@ export function ProfileDialogs() {
       return <AssignExtensionsDialog profileIds={dialog.ids} onClose={close} />;
     case "groupExtensions":
       return <GroupExtensionsDialog groupId={dialog.groupId} onClose={close} />;
+    case "connectCode":
+      return <ConnectCodeDialog id={dialog.id} onClose={close} />;
     case "library":
       return <LibraryDialog tab={dialog.tab} />;
     case "bookmarks":

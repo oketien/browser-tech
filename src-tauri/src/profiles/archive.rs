@@ -88,7 +88,7 @@ fn app_version() -> String {
 fn portable_settings() -> Value {
   let mut v = serde_json::to_value(settings::get()).unwrap_or(Value::Null);
   if let Value::Object(o) = &mut v {
-    for k in ["githubToken", "updatePubkey", "nodePath", "launchAtLogin"] {
+    for k in ["githubToken", "updatePubkey", "nodePath", "launchAtLogin", "apiToken", "apiEnabled"] {
       o.remove(k);
     }
   }

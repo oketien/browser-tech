@@ -41,6 +41,9 @@ export interface Settings {
   githubToken: string;
   trashRetentionDays: number;
   launchParallel: number;
+  apiEnabled: boolean;
+  apiPort: number;
+  apiToken: string;
   /** Columns and sort of the profile list. */
   profileTable?: { columns?: string[]; sort?: string; desc?: boolean };
 }

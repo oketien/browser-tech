@@ -45,7 +45,8 @@ sha2 = "0.10"
 data-encoding = "2"
 zeroize = "1"
 walkdir = "2"
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+tokio = { version = "1", features = ["process", "io-util", "net", "sync", "time", "macros", "rt-multi-thread"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

@@ -17,6 +17,7 @@ import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { CookiesPage } from "@/pages/CookiesPage";
 import { ExtensionsPage } from "@/pages/ExtensionsPage";
+import { AutomationPage } from "@/pages/AutomationPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { ProxiesPage } from "@/pages/ProxiesPage";
 import { ProfilesPage } from "@/pages/ProfilesPage";
@@ -131,6 +132,8 @@ function Page({ page }: { page: PageId }) {
       return <ProfilesPage />;
     case "proxies":
       return <ProxiesPage />;
+    case "automation":
+      return <AutomationPage />;
     case "extensions":
       return <ExtensionsPage />;
     case "cookies":

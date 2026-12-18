@@ -11,6 +11,7 @@ import childProcess, { type ChildProcess, execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { NewBrowser as NewCatBrowser } from "camoucore/camoucat/sync_api.js";
 import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
@@ -85,6 +86,8 @@ export interface LaunchParams {
   windowBounds?: unknown;
   /** A JSON file {cookies, bookmarks} to add once (engine switch, import); deleted once added. */
   importFile?: unknown;
+  /** Camouwolf: a DevTools port on 127.0.0.1 for Puppeteer and other CDP clients. */
+  remoteDebugging?: unknown;
 }
 
 interface Session {
@@ -109,6 +112,10 @@ interface Session {
   /** The browser's main process, and how it ended (null while it runs). */
   child: ChildProcess | null;
   exit: { code: number | null; signal: string | null } | null;
+  /** Where outside Playwright clients connect (made on the first ask). */
+  server: Promise<string> | null;
+  /** The DevTools port (Camouwolf launched with remoteDebugging). */
+  cdp: { port: number; path: string } | null;
   traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
 }
 
@@ -511,6 +518,8 @@ export async function launch(p: LaunchParams) {
   const downloadsDir = optionalWithin(DATA_DIR, p.downloadsDir, "downloadsDir");
   const screenshotFile = optionalWithin(DATA_DIR, p.screenshotFile, "screenshotFile");
   const ephemeral = p.ephemeral === true;
+  const remoteDebugging = p.remoteDebugging === true;
+  if (remoteDebugging && engine !== "camouwolf") throw new RpcError("only Camouwolf opens a DevTools port; connect to Camoucat with Playwright", "bad_request");
 
   // Everything that can refuse the parameters runs before anything is created.
   const config: Record<string, unknown> = {};
@@ -585,6 +594,11 @@ export async function launch(p: LaunchParams) {
     if (Object.keys(config).length) opts.config = config;
     if (typeof p.canvasNoise === "boolean") opts.canvas_noise = p.canvasNoise;
   }
+  if (remoteDebugging) {
+    // Port 0: Chromium picks a free one and writes it to DevToolsActivePort.
+    opts.args = ["--remote-debugging-port=0"];
+    fs.rmSync(path.join(userDataDir, "DevToolsActivePort"), { force: true });
+  }
   if (engine === "camouwolf") opts.chromium_prefs = prefs;
   else opts.firefox_user_prefs = prefs;
   if (p.humanize === true) opts.humanize = true;
@@ -607,6 +621,8 @@ export async function launch(p: LaunchParams) {
     crashedPages: 0,
     child: null,
     exit: null,
+    server: null,
+    cdp: null,
     traffic: { requests: 0, bytes: 0, hosts: new Map() },
   };
   sessions.set(id, s);
@@ -744,6 +760,7 @@ export async function launch(p: LaunchParams) {
   await openStartPages(context, strings(p.startUrls));
   if (p.windowBounds && engine === "camouwolf") await placeWindow(context, p.windowBounds).catch(() => undefined);
 
+  if (remoteDebugging) s.cdp = await devToolsPort(userDataDir);
   s.timers.push(setInterval(() => void heartbeat(s), HEARTBEAT_MS));
   if (s.rotation?.everyMs) s.timers.push(setInterval(() => void rotate({ id }).catch(() => undefined), s.rotation.everyMs));
   if (screenshotFile) {
@@ -969,4 +986,98 @@ export async function rotate(p: { id?: unknown }) {
   }
   notify({ type: "profile-rotated", id: s.id, proxy: changedTo, link });
   return { proxy: changedTo, link };
+}
+
+
+/* ------------------------------------------------------------ outside clients */
+
+const require_ = createRequire(import.meta.url);
+/** Playwright's version: a client connecting over its protocol must have the same major.minor. */
+export const PLAYWRIGHT_VERSION: string = (require_("playwright-core/package.json") as { version: string }).version;
+
+/** The port Chromium chose for --remote-debugging-port=0, from the file it writes. */
+async function devToolsPort(dir: string): Promise<{ port: number; path: string } | null> {
+  const file = path.join(dir, "DevToolsActivePort");
+  for (let i = 0; i < 50; i++) {
+    try {
+      const [port, p] = fs.readFileSync(file, "utf8").split("\n");
+      if (Number(port) > 0 && p?.startsWith("/devtools/browser/")) return { port: Number(port), path: p.trim() };
+    } catch {
+      /* not written yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  log("warn", "the browser did not open its DevTools port");
+  return null;
+}
+
+/* Playwright lists each browser it serves in a folder of its cache, with the
+ * launch options, and that includes the profile's whole fingerprint; for a
+ * persistent profile it never takes the entry away. The app needs no list:
+ * its entries go as soon as they are written, and at startup. */
+const REGISTRY_TITLE = "camou-manager:";
+function registryDir(): string {
+  const home = os.homedir();
+  const cache =
+    process.platform === "darwin"
+      ? path.join(home, "Library", "Caches")
+      : process.platform === "win32"
+        ? (process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"))
+        : (process.env.XDG_CACHE_HOME ?? path.join(home, ".cache"));
+  return path.join(cache, "ms-playwright", "b");
+}
+
+export function forgetServed(): number {
+  let removed = 0;
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(registryDir());
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    const file = path.join(registryDir(), name);
+    try {
+      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { title?: unknown };
+      if (typeof d.title === "string" && d.title.startsWith(REGISTRY_TITLE)) {
+        fs.rmSync(file, { force: true });
+        removed++;
+      }
+    } catch {
+      /* not ours, or half written */
+    }
+  }
+  return removed;
+}
+
+interface Bindable {
+  bind(title: string, options: { host: string; port: number }): Promise<{ endpoint: string }>;
+}
+
+/** How an outside script reaches a running profile: Playwright (both engines), and CDP when the port is open. */
+export async function automation(p: { id?: unknown }) {
+  const s = session(p.id);
+  if (!s.server) {
+    // A persistent context has no public Browser object, but Playwright keeps one.
+    const c = s.context as unknown as { browser(): Bindable | null; _browser?: Bindable };
+    const browser = c.browser() ?? c._browser;
+    if (!browser || typeof browser.bind !== "function") throw new RpcError("this Playwright cannot serve the browser", "unsupported");
+    s.server = browser.bind(`${REGISTRY_TITLE}${s.id}`, { host: "127.0.0.1", port: 0 }).then(
+      ({ endpoint }) => {
+        forgetServed();
+        return endpoint;
+      },
+      (e: unknown) => {
+        s.server = null;
+        throw e;
+      },
+    );
+  }
+  const wsEndpoint = await s.server;
+  return {
+    id: s.id,
+    engine: s.engine,
+    playwright: { wsEndpoint, browserType: s.engine === "camouwolf" ? "chromium" : "firefox", version: PLAYWRIGHT_VERSION },
+    cdp: s.cdp ? { url: `http://127.0.0.1:${s.cdp.port}`, wsEndpoint: `ws://127.0.0.1:${s.cdp.port}${s.cdp.path}` } : null,
+  };
 }

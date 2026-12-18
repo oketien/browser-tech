@@ -62,3 +62,7 @@
 - Extension: thêm từ Chrome Web Store (cho Camouwolf), addons.mozilla.org (cho Camoucat, có tìm kiếm) hoặc từ file .crx, .xpi, .zip, thư mục; gán cho profile hoặc cả nhóm.
 - Extension giữ nguyên dữ liệu (ví, mật khẩu) khi cập nhật; tự cập nhật mỗi 6 giờ hoặc bấm tay.
 - Cảnh báo extension có thể làm lộ IP (đổi proxy, đổi WebRTC, nói chuyện với chương trình VPN trên máy), cả khi gán và khi kiểm tra profile.
+- API cục bộ (Tự động hóa → API): script tạo, sửa, mở, đóng profile, lấy cookie, quản lý nhóm và proxy. Chỉ nhận kết nối từ máy này, cần mã khóa.
+- Nối Playwright vào profile đang chạy, cả Camouwolf và Camoucat; Puppeteer với Camouwolf khi bật cổng CDP.
+- Ví dụ code Python, Node.js, Puppeteer, cURL điền sẵn; "Kết nối bằng code…" trên menu profile.
+- SDK Python và Node.js (mỗi cái một file), tự tìm ứng dụng.

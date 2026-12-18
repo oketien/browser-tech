@@ -59,6 +59,43 @@ pub fn take_pending_links() -> Vec<String> {
   std::mem::take(&mut *crate::PENDING_LINKS.lock())
 }
 
+/// The local API: running or not, where, and why not.
+#[tauri::command]
+pub fn api_status() -> crate::api::Status {
+  crate::api::status()
+}
+
+#[tauri::command]
+pub fn api_regenerate_token() -> CmdResult<settings::Settings> {
+  crate::api::regenerate_token().map_err(err)
+}
+
+const SDK_PYTHON: &str = include_str!("../../sdk/python/camou_manager.py");
+const SDK_NODE: &str = include_str!("../../sdk/node/camou-manager.mjs");
+const SDK_NODE_TYPES: &str = include_str!("../../sdk/node/camou-manager.d.ts");
+
+/// Saves an SDK file where the user chose (the Node one with its types beside it).
+#[tauri::command]
+pub fn api_save_sdk(kind: String, path: String) -> CmdResult<()> {
+  let path = std::path::PathBuf::from(path);
+  let write = |p: &std::path::Path, text: &str| std::fs::write(p, text).map_err(|e| err(format!("{}: {e}", p.display())));
+  match kind.as_str() {
+    "python" => write(&path, SDK_PYTHON),
+    "node" => {
+      write(&path, SDK_NODE)?;
+      let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("camou-manager").to_string();
+      write(&path.with_file_name(format!("{stem}.d.ts")), SDK_NODE_TYPES)
+    }
+    _ => Err(err(format!("unknown SDK {kind}"))),
+  }
+}
+
+/// Where a script connects to a running profile.
+#[tauri::command]
+pub async fn profile_automation(id: String) -> CmdResult<serde_json::Value> {
+  crate::profiles::launcher::automation(&id).await.map_err(err)
+}
+
 #[tauri::command]
 pub fn get_settings() -> settings::Settings {
   settings::get()
@@ -109,6 +146,9 @@ fn apply_side_effects(app: &AppHandle, before: &settings::Settings, after: &sett
     || before.node_path != after.node_path
   {
     browser_updates::restart_engine_when_idle(app.clone());
+  }
+  if before.api_enabled != after.api_enabled || before.api_port != after.api_port || before.api_token != after.api_token {
+    crate::api::apply();
   }
   if before.geoip_source != after.geoip_source && !after.geoip_source.is_empty() {
     let source = after.geoip_source.clone();

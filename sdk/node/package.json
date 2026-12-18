@@ -1,0 +1,13 @@
+{
+  "name": "camou-manager",
+  "version": "1.0.0",
+  "description": "Manage Camou Manager profiles and drive them with Playwright or Puppeteer",
+  "type": "module",
+  "main": "camou-manager.mjs",
+  "types": "camou-manager.d.ts",
+  "exports": { ".": { "types": "./camou-manager.d.ts", "default": "./camou-manager.mjs" } },
+  "files": ["camou-manager.mjs", "camou-manager.d.ts", "README.md"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "license": "MIT"
+}

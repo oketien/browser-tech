@@ -663,7 +663,9 @@
         "mullvad": "Mullvad (chặn quảng cáo và tracker)"
       },
       "humanize": "Thao tác giống người",
-      "humanizeHint": "Khi tự động hóa (API, script), chuột và bàn phím di chuyển, gõ như người thật."
+      "humanizeHint": "Khi tự động hóa (API, script), chuột và bàn phím di chuyển, gõ như người thật.",
+      "remoteDebugging": "Mở cổng CDP cho Puppeteer",
+      "remoteDebuggingHint": "Khi mở, trình duyệt có thêm cổng DevTools trên 127.0.0.1 để Puppeteer (hoặc Playwright mọi bản) nối vào. Không cần nếu chỉ dùng Playwright. Chương trình nào trên máy cũng gọi được cổng này."
     },
     "importOther": {
       "menu": "Nhập từ trình duyệt hoặc công cụ khác…",
@@ -1536,5 +1538,101 @@
     },
     "existsFile": "Extension từ file này đã có trong kho. Để cập nhật, dùng “Thay bằng file mới…” trong menu của nó.",
     "autoUpdated_other": "Đã tự cập nhật {{count}} extension: {{names}}"
+  },
+  "automation": {
+    "tabs": {
+      "api": "API"
+    },
+    "api": {
+      "enable": "Bật API cục bộ",
+      "enableHint": "Cho script, SDK và chương trình khác trên máy này tạo, mở, đóng profile và điều khiển trình duyệt. Chỉ nhận kết nối từ chính máy này, và phải có mã khóa.",
+      "state": "Trạng thái",
+      "running": "Đang chạy",
+      "failed": "Không mở được",
+      "off": "Đang tắt",
+      "offHint": "Bật lên để dùng.",
+      "requests_other": "Đã nhận {{count}} yêu cầu từ lúc mở ứng dụng.",
+      "portError": "Cổng {{port}} không dùng được ({{error}}). Hãy chọn cổng khác.",
+      "address": "Địa chỉ",
+      "addressHint": "Mọi đường dẫn bắt đầu bằng /api/v1.",
+      "port": "Cổng",
+      "portHint": "Từ 1024 đến 65535. Đổi cổng thì script cũ phải sửa theo (SDK tự tìm).",
+      "badPort": "Cổng phải là số từ 1024 đến 65535.",
+      "token": "Mã khóa",
+      "tokenHint": "Gửi trong header Authorization: Bearer <mã>. Ai có mã này điều khiển được mọi profile: đừng chia sẻ.",
+      "noToken": "Có sau khi bật API.",
+      "showToken": "Hiện mã khóa",
+      "hideToken": "Ẩn mã khóa",
+      "regenerate": "Tạo mã mới",
+      "regenerateTitle": "Tạo mã khóa mới?",
+      "regenerateBody": "Script đang dùng mã cũ sẽ không gọi được API nữa cho đến khi bạn thay mã mới vào (SDK tự đọc mã mới).",
+      "regenerated": "Đã tạo mã khóa mới."
+    },
+    "samples": {
+      "title": "Ví dụ code",
+      "hint": "Mở profile qua API rồi điều khiển bằng Playwright hoặc Puppeteer. Trình duyệt vẫn giữ vân tay, proxy, cookie của profile. Ngắt kết nối thì profile vẫn mở.",
+      "turnOn": "API đang tắt: bật ở trên thì code mới chạy được.",
+      "profile": "Profile",
+      "language": "Ngôn ngữ",
+      "langs": {
+        "python": "Python (Playwright)",
+        "pythonSdk": "Python (SDK)",
+        "node": "Node.js (Playwright)",
+        "nodeSdk": "Node.js (SDK)",
+        "puppeteer": "Node.js (Puppeteer)",
+        "curl": "cURL"
+      },
+      "copy": "Sao chép",
+      "copied": "Đã chép",
+      "versionNote": "Playwright phải đúng bản {{version}}.x như engine của ứng dụng (bản khác sẽ bị từ chối). Profile Camouwolf có thêm cách nối bằng CDP, dùng được Playwright mọi bản.",
+      "puppeteerNote": "Puppeteer nối qua cổng DevTools (CDP) của Camouwolf, dùng được mọi bản Puppeteer.",
+      "puppeteerWolfOnly": "Profile này dùng nhân Camoucat (Firefox): Puppeteer không nối được, hãy dùng Playwright.",
+      "curlNote": "Gọi thẳng API từ dòng lệnh, hoặc từ bất kỳ ngôn ngữ nào gửi được HTTP."
+    },
+    "sdk": {
+      "title": "SDK",
+      "hint": "Mỗi SDK là một file, không cần cài thêm thư viện: đặt cạnh script rồi import. Có sẵn hàm cho mọi đường dẫn API, và hàm connect() mở profile rồi nối Playwright (Puppeteer với Camouwolf) trong một dòng.",
+      "savePython": "Lưu SDK Python…",
+      "saveNode": "Lưu SDK Node.js…",
+      "saved": "Đã lưu {{path}}",
+      "discovery": "SDK tự tìm địa chỉ và mã khóa trong file api.json ứng dụng ghi khi API bật (chỉ tài khoản của bạn đọc được). Bản portable: đặt biến CAMOU_MANAGER_DATA là thư mục data của nó. Hoặc đặt CAMOU_API_URL và CAMOU_API_TOKEN."
+    },
+    "routes": {
+      "title": "Danh sách API",
+      "hint": "Dữ liệu gửi và nhận đều là JSON. Lỗi trả về {\"error\": {\"code\", \"message\"}} với mã HTTP tương ứng.",
+      "status": "Thông tin ứng dụng, engine, số profile đang mở",
+      "list": "Danh sách profile; lọc bằng search, group (id hoặc tên), tag, engine, running, trash, limit, offset",
+      "create": "Tạo profile: name, engine, os, group, tags, proxy (một dòng, vd socks5://user:pass@host:port), count…",
+      "get": "Một profile",
+      "update": "Sửa cài đặt (cùng các khóa như khi tạo)",
+      "delete": "Bỏ vào thùng rác; ?permanent=true để xóa hẳn",
+      "restore": "Lấy lại từ thùng rác",
+      "start": "Mở profile (hoặc lấy profile đang mở): headless, remoteDebugging, url. Trả về địa chỉ nối Playwright/CDP",
+      "stop": "Đóng profile, chờ dữ liệu cất xong",
+      "kill": "Buộc dừng",
+      "automation": "Địa chỉ nối của profile đang mở",
+      "open": "Mở một link trong tab mới: url",
+      "tabs": "Các tab đang mở",
+      "cookies": "Cookie của profile",
+      "setCookies": "Thêm cookie: cookies [..], hoặc text (file cookies.txt / JSON), replace",
+      "fingerprint": "Tạo vân tay mới: os",
+      "running": "Profile đang mở",
+      "stopAll": "Đóng mọi profile",
+      "groups": "Danh sách nhóm",
+      "createGroup": "Tạo nhóm: name, color",
+      "proxies": "Kho proxy",
+      "addProxy": "Thêm proxy vào kho: line, name",
+      "extensions": "Kho extension"
+    },
+    "connect": {
+      "menu": "Kết nối bằng code…",
+      "title": "Kết nối “{{name}}” bằng code",
+      "apiOff": "API cục bộ đang tắt: code bên dưới chỉ chạy được sau khi bật.",
+      "openApi": "Mở cài đặt API",
+      "liveTitle": "Đang mở, nối vào ngay được:",
+      "notRunning": "Profile chưa mở: code sẽ mở nó qua API rồi nối vào.",
+      "liveHint": "Địa chỉ này đổi mỗi lần mở profile. Playwright: {{type}}.connect(địa chỉ).",
+      "reopen": "Thay đổi có hiệu lực khi mở lại profile."
+    }
   }
 }

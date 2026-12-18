@@ -80,6 +80,7 @@ serve({
   "profile.setWindow": (p) => launch.setWindow(p),
   "profile.traffic": (p) => launch.traffic(p),
   "profile.rotate": (p) => launch.rotate(p),
+  "profile.automation": (p) => launch.automation(p as { id?: unknown }),
   "proxy.check": (p) => proxycheck.check(p as { proxy?: unknown; lookup?: unknown }),
   "proxy.describe": (p) => links.describe(p as { text?: unknown }),
   "tools.status": (p) => tools.status(p as { check?: unknown }),
@@ -116,6 +117,7 @@ serve({
 try {
   browsers.cleanupStaging();
   tunnels.cleanupStale();
+  launch.forgetServed();
 } catch (e) {
   log("warn", `cleanup failed: ${e instanceof Error ? e.message : String(e)}`);
 }

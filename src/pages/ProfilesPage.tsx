@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Columns3,
   Blocks,
+  Code2,
   Cookie,
   Copy,
   Dices,
@@ -711,6 +712,15 @@ function rowMenu(ids: string[]): MenuItem[] {
       icon: <Blocks size={13} />,
       onSelect: () => open({ kind: "assignExtensions", ids }),
     },
+    ...(list.length === 1
+      ? [
+          {
+            label: t("automation.connect.menu"),
+            icon: <Code2 size={13} />,
+            onSelect: () => open({ kind: "connectCode", id: ids[0] }),
+          },
+        ]
+      : []),
     {
       label: t("profiles.actions.moveTo"),
       icon: <FolderInput size={13} />,

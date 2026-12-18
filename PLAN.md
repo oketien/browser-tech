@@ -164,11 +164,18 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 72. Tự cập nhật extension (xong: 2 phút sau khi mở ứng dụng rồi mỗi 6 giờ, hoặc bấm tay; tắt được từng extension; bản trước được giữ cho profile đang mở và dọn ở lần mở ứng dụng sau; bản mới xin thêm quyền nguy hiểm thì báo ngay; extension từ file cập nhật bằng "Thay bằng file mới…")
 73. Phát hiện extension VPN hoặc proxy có thể làm lộ IP (xong: đọc manifest: quyền proxy hoặc vpnProvider (cao), privacy tức đổi được WebRTC (vừa), nativeMessaging (vừa), tên hoặc mô tả giống VPN (vừa); hiện trên danh sách, khi gán, trong chi tiết, và trong "Kiểm tra" vân tay của profile có proxy. Đã thử với Browsec VPN)
 
-## I. Tự động hóa và API
-74. API cục bộ (REST): tạo, sửa, mở, đóng profile, lấy địa chỉ điều khiển
-75. Kết nối Playwright và Puppeteer vào profile đang chạy (CDP cho Camouwolf; giao thức Juggler hoặc WebDriver BiDi cho Camoucat)
-76. Ví dụ code (Python, Node.js) hiện ngay trong ứng dụng
-77. SDK Python và Node.js
+## I. Tự động hóa và API (I1 xong 18/12/2026: mục 74 đến 77)
+74. API cục bộ (REST): tạo, sửa, mở, đóng profile, lấy địa chỉ điều khiển (xong: src-tauri/src/api; 23 đường dẫn /api/v1, trang Tự động hóa → API)
+   - Tắt sẵn; bật trong ứng dụng. Chỉ nghe 127.0.0.1, cần mã khóa (Bearer, X-Api-Key hoặc ?token=), so mã không lộ thời gian; từ chối yêu cầu từ trang web (có Origin) và Host lạ (chống DNS rebinding). Đổi cổng, tạo mã mới ngay trong ứng dụng.
+   - Khi bật, ghi api.json (quyền 0600) cho SDK tự tìm; tắt hoặc thoát thì xóa.
+   - Tạo hoặc sửa profile nhận proxy viết một dòng và nhóm theo tên. Mở profile qua API trả luôn địa chỉ nối; gọi lại khi đang mở thì trả địa chỉ cũ.
+75. Kết nối Playwright và Puppeteer vào profile đang chạy (xong)
+   - Playwright, cả hai nhân: engine mở cổng máy chủ Playwright cho chính trình duyệt đã chạy (Browser.bind của Playwright 1.62), script nối bằng chromium/firefox.connect(địa chỉ) và thấy đúng profile (cookie, vân tay, proxy). Ngắt kết nối thì profile vẫn mở. Script phải dùng Playwright 1.62.x.
+   - Playwright ghi file mô tả trình duyệt (có cả vân tay) vào cache và không tự xóa với profile lâu dài: engine xóa ngay sau khi mở cổng và lúc khởi động.
+   - Puppeteer (và Playwright mọi bản qua connectOverCDP): chỉ Camouwolf, khi bật "Mở cổng CDP cho Puppeteer" trong profile hoặc mở qua API với remoteDebugging. Camoucat không có: chế độ điều khiển từ xa của Firefox để lộ dấu hiệu tự động hóa.
+   - Đã thử: Playwright nối cả hai nhân, Puppeteer 26 và connectOverCDP nối Camouwolf; navigator.webdriver vẫn false.
+76. Ví dụ code (Python, Node.js) hiện ngay trong ứng dụng (xong: Python, Python SDK, Node.js, Node.js SDK, Puppeteer, cURL; điền sẵn địa chỉ, mã khóa, profile; "Kết nối bằng code…" trên menu profile hiện địa chỉ nối đang dùng)
+77. SDK Python và Node.js (xong: sdk/, mỗi SDK một file không cần thư viện ngoài, có hàm cho mọi đường dẫn và connect() nối Playwright/Puppeteer trong một dòng; nút "Lưu SDK…" trong ứng dụng; bài thử chạy với máy chủ giả, và đã chạy với ứng dụng thật)
 78. Ghi lại thao tác thành kịch bản (recipe), chạy lại kịch bản
 79. Lập lịch chạy kịch bản
 80. Máy chủ MCP: cho AI agent (Claude và các agent khác) điều khiển profile
