@@ -14,7 +14,7 @@
 - Xuất và nhập profile bằng file .camou (có thể đặt mật khẩu), sao lưu và khôi phục toàn bộ trong Cài đặt.
 - Mở và đóng profile, buộc dừng, mở hàng loạt có giới hạn số mở cùng lúc, đóng tất cả. Đóng ứng dụng thì trình duyệt được đóng và dữ liệu mã hóa lại trước khi thoát.
 - Kiểm tra trước khi mở: bản trình duyệt, vân tay, dung lượng ổ đĩa, proxy còn sống, cơ sở dữ liệu GeoIP.
-- Theo dõi trạng thái đang chạy, báo khi trình duyệt crash hoặc treo (có nút buộc dừng).
+- Theo dõi trạng thái đang chạy, báo khi trình duyệt crash (cả Camouwolf và Camoucat, kèm lý do) hoặc treo (có nút buộc dừng).
 - Xem và đóng tab đang mở, mở link vào profile đang chạy, xếp cửa sổ thành lưới (Camouwolf).
 - Lưu lượng mạng theo từng tên miền trong lúc chạy, cộng dồn tổng lưu lượng của profile.
 - Ảnh xem trước cập nhật trong lúc chạy và khi đóng.

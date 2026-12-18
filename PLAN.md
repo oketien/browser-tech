@@ -53,7 +53,7 @@ C1 đã làm: 19 đến 26, 29, 30, 33, cùng phần lưu trữ và cài đặt 
 C2 đã làm cùng nhóm E (18/12/2026):
 - 27: ảnh xem trước chụp lúc chạy (8 giây sau khi mở, rồi mỗi phút) và lúc đóng, bỏ qua tab trống. Đã thử trong ứng dụng.
 - 28: số lần mở, lần mở cuối, tổng thời gian chạy, lưu lượng tổng; lịch sử mở, đóng, crash, buộc dừng, treo, mở lỗi. Đã thử trong ứng dụng.
-- 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Chưa thử thật trong ứng dụng.
+- 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Thử lại 18/12/2026 trên cả hai nhân: thư mục tạm chỉ có lúc chạy, đóng là mất, không ghi gì vào thư mục dữ liệu thật; xóa cookie, lịch sử, bộ nhớ đệm, dữ liệu trang, phiên xong mở lại thì trang không còn thấy cookie nào.
 
 C2 phần còn lại, xong 18/12/2026:
 - 32: thư mục bookmark của nhóm nằm trên thanh bookmark, ghi lại mỗi lần mở (đổi tên, thêm, bớt; profile rời nhóm thì thư mục bị gỡ); bookmark riêng của người dùng giữ nguyên. Chromium: file `Default/Bookmarks` có checksum; Firefox: `places.sqlite` (tự tính `url_hash`, đã đối chiếu với Firefox thật). Profile Firefox mới được chạy ẩn một lần để có `places.sqlite`. Đã thử cả hai nhân.
@@ -102,7 +102,9 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 - 46: chỉ xếp được cửa sổ Camouwolf (qua CDP); Firefox không cho điều khiển cửa sổ từ ngoài.
 - 49: tùy chọn humanize của camoucore đã truyền vào lúc mở; có tác dụng khi tự động hóa (nhóm I).
 - 52: chặn quảng cáo bằng uBlock Origin (addon mặc định, tự tải cho Camouwolf) và DoH riêng từng profile, có sẵn các DNS chặn quảng cáo (AdGuard, Mullvad).
-- Chưa thử: Camoucat (chưa cài bản Camoucat trong máy thử), Windows và macOS.
+- Thử lại 18/12/2026 với Camoucat: mở, đóng, buộc dừng, mở link, danh sách tab, tải lại và đóng tab, lưu lượng; xếp cửa sổ báo rõ là Camoucat không hỗ trợ.
+- Sửa 18/12/2026: nhận ra crash bằng mã thoát thật của tiến trình trình duyệt (trước đây Camoucat không nhận ra được, Camouwolf chỉ nhận ra khi Chromium đã kịp ghi Preferences). Đã thử cả hai nhân, có giao diện và chạy ẩn: kill -9 và SIGSEGV báo crash kèm lý do; người dùng đóng cửa sổ cuối và ứng dụng đóng báo đóng bình thường.
+- Chưa thử: Windows và macOS.
 - Còn lại: 47 (đồng bộ thao tác) và 48 (xem trực tiếp màn hình trong ứng dụng), làm sau nhóm I vì dùng chung phần điều khiển trang.
 
 41. Mở, đóng, buộc dừng profile, mở nhiều profile cùng lúc, mở hàng loạt

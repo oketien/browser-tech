@@ -7,7 +7,7 @@
  * process: if the engine exits, the browsers it started exit with it. The app
  * learns every change through "profile-state" events.
  */
-import { execFile } from "node:child_process";
+import childProcess, { type ChildProcess, execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -106,6 +106,9 @@ interface Session {
   hop: string | null;
   misses: number;
   crashedPages: number;
+  /** The browser's main process, and how it ended (null while it runs). */
+  child: ChildProcess | null;
+  exit: { code: number | null; signal: string | null } | null;
   traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
 }
 
@@ -114,6 +117,34 @@ const sessions = new Map<string, Session>();
  * the user namespaces it needs unless an AppArmor profile allows them. */
 let wolfSandbox: boolean | null = null;
 const PREVIEW_EVERY_MS = 60_000;
+
+/* Playwright starts each browser from this process but keeps its exit code to
+ * itself, and that code is the one sure sign of a crash on every OS (a window
+ * the user closed exits with 0; a crash with a signal or another code). So
+ * spawn is watched: a process started while a profile starts, with the
+ * profile's folder in its command line, is that profile's browser. The last
+ * one wins: a Firefox profile may run a short headless pass first. */
+const realSpawn = childProcess.spawn;
+childProcess.spawn = function spawn(this: unknown, ...args: unknown[]) {
+  const child = (realSpawn as (...a: unknown[]) => ChildProcess).apply(this, args);
+  const argv = Array.isArray(args[1]) ? (args[1] as unknown[]).map(String) : [];
+  const s = [...sessions.values()].find((x) => x.state === "starting" && argv.some((a) => a.includes(x.userDataDir)));
+  if (s) {
+    s.child = child;
+    s.exit = null;
+    child.once("exit", (code, signal) => {
+      if (s.child === child) s.exit = { code, signal };
+    });
+  }
+  return child;
+} as typeof childProcess.spawn;
+
+function abnormalExit(e: Session["exit"]): string | null {
+  if (!e) return null;
+  if (e.signal) return `signal ${e.signal}`;
+  if (e.code !== null && e.code !== 0) return `exit code ${e.code}`;
+  return null;
+}
 const HEARTBEAT_MS = 20_000;
 
 /* ------------------------------------------------------------ checks */
@@ -574,6 +605,8 @@ export async function launch(p: LaunchParams) {
     hop: null,
     misses: 0,
     crashedPages: 0,
+    child: null,
+    exit: null,
     traffic: { requests: 0, bytes: 0, hosts: new Map() },
   };
   sessions.set(id, s);
@@ -654,8 +687,12 @@ export async function launch(p: LaunchParams) {
   s.context = context;
 
   context.on("close", () => {
-    const crashed = !s.closing && (s.crashedPages > 0 || exitedUncleanly(s));
-    finish(s, crashed ? "crashed" : "closed");
+    void (async () => {
+      // The pipe to the browser closes a moment before its process is reaped.
+      for (let i = 0; i < 30 && s.child && !s.exit; i++) await new Promise((r) => setTimeout(r, 100));
+      const why = s.closing ? null : (abnormalExit(s.exit) ?? (s.crashedPages > 0 || exitedUncleanly(s) ? "page crashed" : null));
+      finish(s, why ? "crashed" : "closed", why ?? undefined);
+    })();
   });
   const watch = (page: Page) => {
     page.on("crash", () => {
