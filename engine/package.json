@@ -1,0 +1,27 @@
+{
+  "name": "camou-manager-engine",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sidecar that drives camoucore for Camou Manager over JSON-RPC on stdio",
+  "type": "module",
+  "main": "dist/main.js",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "tsc -p . && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "camoucore": "0.8.3",
+    "maxmind": "^5.1.1",
+    "playwright-core": "1.62.1",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/yauzl": "^2.10.3",
+    "typescript": "^7.0.2"
+  }
+}

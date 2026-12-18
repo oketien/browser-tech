@@ -19,12 +19,19 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 /** A text setting saved when the field loses focus or Enter is pressed. */
-function TextSetting({ value, onSave, placeholder, className }: { value: string; onSave: (v: string) => void; placeholder?: string; className?: string }) {
+function TextSetting({
+  value,
+  onSave,
+  placeholder,
+  className,
+  type = "text",
+}: { value: string; onSave: (v: string) => void; placeholder?: string; className?: string; type?: "text" | "password" }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => draft !== value && onSave(draft.trim());
   return (
     <Input
+      type={type}
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}
@@ -358,6 +365,43 @@ export function SettingsPage() {
             </Field>
             <Field label={t("settings.updatePubkey")}>
               <TextSetting value={settings.updatePubkey} onSave={(updatePubkey) => void set({ updatePubkey })} className="w-72 font-mono text-xs" />
+            </Field>
+          </Section>
+
+          <Section id="browsers" title={t("settings.sections.browsers")}>
+            <Field label={t("settings.defaultEngine")} hint={t("settings.defaultEngineHint")}>
+              <Segmented
+                value={settings.defaultEngine}
+                onChange={(defaultEngine) => void set({ defaultEngine })}
+                options={[
+                  { value: "camouwolf", label: "Camouwolf" },
+                  { value: "camoucat", label: "Camoucat" },
+                ]}
+              />
+            </Field>
+            <Field label={t("settings.checkBrowserUpdates")}>
+              <Switch checked={settings.checkBrowserUpdates} onChange={(checkBrowserUpdates) => void set({ checkBrowserUpdates })} label={t("settings.checkBrowserUpdates")} />
+            </Field>
+            <Field label={t("settings.autoUpdateBrowsers")} hint={t("settings.autoUpdateBrowsersHint")}>
+              <Switch checked={settings.autoUpdateBrowsers} onChange={(autoUpdateBrowsers) => void set({ autoUpdateBrowsers })} label={t("settings.autoUpdateBrowsers")} />
+            </Field>
+            <Field label={t("settings.removeOldBrowsers")} hint={t("settings.removeOldBrowsersHint")}>
+              <Switch checked={settings.removeOldBrowsers} onChange={(removeOldBrowsers) => void set({ removeOldBrowsers })} label={t("settings.removeOldBrowsers")} />
+            </Field>
+            <Field label={t("settings.includePrerelease")} hint={t("settings.includePrereleaseHint")}>
+              <Switch checked={settings.includePrerelease} onChange={(includePrerelease) => void set({ includePrerelease })} label={t("settings.includePrerelease")} />
+            </Field>
+            <Field label={t("settings.autoUpdateGeoip")} hint={t("settings.autoUpdateGeoipHint")}>
+              <Switch checked={settings.autoUpdateGeoip} onChange={(autoUpdateGeoip) => void set({ autoUpdateGeoip })} label={t("settings.autoUpdateGeoip")} />
+            </Field>
+            <Field label={t("settings.telemetry")} hint={t("settings.telemetryHint")}>
+              <Switch checked={settings.telemetryEnabled} onChange={(telemetryEnabled) => void set({ telemetryEnabled })} label={t("settings.telemetry")} />
+            </Field>
+            <Field label={t("settings.nodePath")} hint={t("settings.nodePathHint")}>
+              <TextSetting value={settings.nodePath} onSave={(nodePath) => void set({ nodePath })} placeholder={t("settings.nodePathAuto")} className="w-72 font-mono text-xs" />
+            </Field>
+            <Field label={t("settings.githubToken")} hint={t("settings.githubTokenHint")}>
+              <TextSetting type="password" value={settings.githubToken} onSave={(githubToken) => void set({ githubToken })} className="w-72 font-mono text-xs" />
             </Field>
           </Section>
 

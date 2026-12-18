@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{default_browser, diagnostics, logging, paths, settings, tray, updater};
+use crate::{browser_updates, default_browser, diagnostics, engine, logging, paths, settings, tray, updater};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -102,6 +102,24 @@ fn apply_side_effects(app: &AppHandle, before: &settings::Settings, after: &sett
   }
   if before.log_retention_days != after.log_retention_days {
     logging::prune(after.log_retention_days);
+  }
+  // The engine reads these when it starts: restart it once it is idle.
+  if before.telemetry_enabled != after.telemetry_enabled
+    || before.github_token != after.github_token
+    || before.node_path != after.node_path
+  {
+    browser_updates::restart_engine_when_idle(app.clone());
+  }
+  if before.geoip_source != after.geoip_source && !after.geoip_source.is_empty() {
+    let source = after.geoip_source.clone();
+    tauri::async_runtime::spawn(async move {
+      let r = engine::get()
+        .call("geoip.activate", serde_json::json!({ "source": source }), std::time::Duration::from_secs(30))
+        .await;
+      if let Err(e) = r {
+        tracing::warn!("GeoIP source switch: {e}");
+      }
+    });
   }
 }
 
@@ -221,4 +239,44 @@ pub fn hide_window(app: AppHandle) {
   if let Some(w) = app.get_webview_window("main") {
     let _ = w.hide();
   }
+}
+
+/* ------------------------------------------------------------- engine */
+
+/// Call a whitelisted engine method (browsers.*, geoip.*, engine.info).
+#[tauri::command]
+pub async fn engine_call(method: String, params: Option<Value>) -> CmdResult<Value> {
+  let timeout = engine::allowed(&method).ok_or_else(|| format!("unknown engine method {method}"))?;
+  engine::get()
+    .call(&method, params.unwrap_or(Value::Object(Default::default())), timeout)
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub fn engine_status() -> engine::EngineStatus {
+  engine::get().status()
+}
+
+#[tauri::command]
+pub async fn engine_restart() -> CmdResult<engine::EngineStatus> {
+  engine::get().restart().await.map_err(err)
+}
+
+/// Check every engine for a newer build now (the scheduler does it daily).
+#[tauri::command]
+pub async fn browsers_check_updates(app: AppHandle) -> CmdResult<Value> {
+  browser_updates::check_now(&app, false).await.map_err(err)
+}
+
+/// Show a file or folder of ours in the system file manager.
+#[tauri::command]
+pub fn reveal_path(app: AppHandle, path: String) -> CmdResult<()> {
+  let target = std::path::PathBuf::from(&path);
+  let root = &paths::get().root;
+  let inside = target.canonicalize().ok().zip(root.canonicalize().ok()).is_some_and(|(t, r)| t.starts_with(r));
+  if !inside {
+    return Err(err("only files of this app can be shown"));
+  }
+  app.opener().reveal_item_in_dir(&target).map_err(err)
 }

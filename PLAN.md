@@ -30,7 +30,10 @@ Ký hiệu:
 12. Xem log, chẩn đoán lỗi, xuất báo cáo lỗi
 13. Đặt làm trình duyệt mặc định: link mở từ ứng dụng khác thì hỏi mở bằng profile nào
 
-## B. Quản lý trình duyệt Camouwolf và Camoucat
+## B. Quản lý trình duyệt Camouwolf và Camoucat (xong bản đầu 17/12/2026, trừ 18b)
+
+Đã làm 14 đến 18. Phần "chọn nhân và phiên bản cho từng profile" của mục 15 và mục 18b cần có profile, làm cùng nhóm C. Bộ máy chạy bằng chương trình phụ Node.js (`engine/`) dùng camoucore 0.8.3. Còn chờ: đóng gói Node.js kèm ứng dụng (nhóm L).
+
 14. Tự tải bản Camouwolf hoặc Camoucat đúng hệ điều hành và kiến trúc máy, kiểm tra checksum
 15. Quản lý nhiều phiên bản của cả hai nhân, chọn nhân và phiên bản cho từng profile
 16. Tự kiểm tra và cập nhật cả hai nhân, tải lại khi file bị hỏng

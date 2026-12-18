@@ -7,9 +7,11 @@ import { Sidebar } from "@/components/Sidebar";
 import { Button, EmptyState } from "@/components/ui";
 import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
+import { subscribeBrowserEvents } from "@/lib/browsers";
 import { api, events, on, type Settings } from "@/lib/ipc";
 import { comboFromEvent, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { type PageId, useApp } from "@/lib/store";
+import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -77,7 +79,11 @@ function useBackendEvents() {
         else if (action.startsWith("profile:")) app.navigate("profiles");
       }),
     ];
-    return () => subs.forEach((p) => void p.then((f) => f()));
+    const unsubBrowsers = subscribeBrowserEvents();
+    return () => {
+      subs.forEach((p) => void p.then((f) => f()));
+      unsubBrowsers();
+    };
   }, []);
 }
 
@@ -108,6 +114,8 @@ function Page({ page }: { page: PageId }) {
       return <LogsPage />;
     case "shortcuts":
       return <ShortcutsPage />;
+    case "browsers":
+      return <BrowsersPage />;
     default:
       return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
   }

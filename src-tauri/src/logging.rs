@@ -53,6 +53,8 @@ static REDACTIONS: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
     ),
     // Authorization: Bearer xxx
     (Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").unwrap(), "${1} ***"),
+    // GitHub tokens anywhere
+    (Regex::new(r"\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}").unwrap(), "${1}***"),
   ]
 });
 
@@ -276,6 +278,7 @@ mod tests {
   #[test]
   fn redacts_url_credentials() {
     assert_eq!(redact("socks5://bob:hunter2@1.2.3.4:1080"), "socks5://bob:***@1.2.3.4:1080");
+    assert_eq!(redact("using ghp_abcdefghijklmnopqrstuvwxyz0123 now"), "using ghp_*** now");
   }
 
   #[test]

@@ -61,6 +61,28 @@ pub struct Settings {
   /// Profile id that opens links without asking, when set.
   pub default_link_profile: Option<String>,
   pub sidebar_collapsed: bool,
+  /// Engine a new profile gets: "camouwolf" (Chromium) or "camoucat" (Firefox).
+  pub default_engine: String,
+  /// Engine id -> installed version id new profiles use. Missing: the newest installed.
+  pub default_browser_versions: BTreeMap<String, String>,
+  /// Check the release feeds for new browser builds at start and daily.
+  pub check_browser_updates: bool,
+  /// Download a new build by itself when one appears.
+  pub auto_update_browsers: bool,
+  /// Offer prerelease (alpha / beta) builds.
+  pub include_prerelease: bool,
+  /// After an update, remove older builds no profile is pinned to.
+  pub remove_old_browsers: bool,
+  /// camoucore telemetry (api.camoufox.com). Off unless the user turns it on.
+  pub telemetry_enabled: bool,
+  /// GeoIP database source name; empty: camoucore's default.
+  pub geoip_source: String,
+  /// Refresh the GeoIP database when it is over a week old.
+  pub auto_update_geoip: bool,
+  /// Node.js the engine runs on; empty: bundled, then PATH.
+  pub node_path: String,
+  /// GitHub token for the release feeds (lifts the anonymous rate limit). Optional.
+  pub github_token: String,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -92,6 +114,17 @@ impl Default for Settings {
       ask_profile_for_links: true,
       default_link_profile: None,
       sidebar_collapsed: false,
+      default_engine: "camouwolf".into(),
+      default_browser_versions: BTreeMap::new(),
+      check_browser_updates: true,
+      auto_update_browsers: false,
+      include_prerelease: false,
+      remove_old_browsers: false,
+      telemetry_enabled: false,
+      geoip_source: String::new(),
+      auto_update_geoip: true,
+      node_path: String::new(),
+      github_token: String::new(),
       extra: BTreeMap::new(),
     }
   }
@@ -106,6 +139,9 @@ impl Settings {
     self.sound_volume = self.sound_volume.clamp(0.0, 1.0);
     if !is_hex_color(&self.accent_color) {
       self.accent_color = Settings::default().accent_color;
+    }
+    if !matches!(self.default_engine.as_str(), "camouwolf" | "camoucat") {
+      self.default_engine = "camouwolf".into();
     }
     if !matches!(self.log_level.as_str(), "info" | "debug" | "trace") {
       self.log_level = "info".into();

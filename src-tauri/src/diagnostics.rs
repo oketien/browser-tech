@@ -76,7 +76,7 @@ pub fn collect(app_version: &str) -> Diagnostics {
 fn redacted_settings() -> serde_json::Value {
   let mut value = serde_json::to_value(settings::get()).unwrap_or_default();
   if let Some(obj) = value.as_object_mut() {
-    for key in ["updatePubkey"] {
+    for key in ["updatePubkey", "githubToken"] {
       if obj.contains_key(key) {
         obj.insert(key.into(), serde_json::Value::String("***".into()));
       }

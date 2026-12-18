@@ -1,6 +1,8 @@
+mod browser_updates;
 mod commands;
 mod default_browser;
 mod diagnostics;
+mod engine;
 mod logging;
 mod paths;
 mod settings;
@@ -87,6 +89,8 @@ pub fn run() {
       if s.show_tray_icon {
         tray::create(app.handle())?;
       }
+      engine::init(app.handle());
+      browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
         commands::sync_autostart(app.handle(), s.launch_at_login);
@@ -137,6 +141,11 @@ pub fn run() {
       commands::quit_app,
       commands::show_window,
       commands::hide_window,
+      commands::engine_call,
+      commands::engine_status,
+      commands::engine_restart,
+      commands::browsers_check_updates,
+      commands::reveal_path,
     ])
     .build(tauri::generate_context!())
     .expect("error while building the app");

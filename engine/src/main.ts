@@ -1,0 +1,58 @@
+/**
+ * Camou Manager engine: the app starts this with Node and talks to it over
+ * stdio (see rpc.ts). It owns everything camoucore does: browser builds,
+ * the GeoIP database, and (later) launching profiles.
+ */
+import { createRequire } from "node:module";
+import * as browsers from "./browsers.js";
+import { BROWSERS_DIR, DATA_DIR } from "./config.js";
+import * as geoip from "./geoip.js";
+import { log, serve } from "./rpc.js";
+
+const require = createRequire(import.meta.url);
+const camoucoreVersion = (require("camoucore/package.json") as { version: string }).version;
+const playwrightVersion = (require("playwright-core/package.json") as { version: string }).version;
+const ownVersion = (require("../package.json") as { version: string }).version;
+
+function telemetryEnabled(): boolean {
+  const off = ["0", "false", "off", "no"];
+  return !["CAMOUCAT_TELEMETRY", "CAMOUWOLF_TELEMETRY"].some((k) => off.includes((process.env[k] ?? "").toLowerCase()));
+}
+
+serve({
+  "engine.ping": () => ({ pong: true, at: Date.now() }),
+  "engine.info": () => ({
+    engineVersion: ownVersion,
+    camoucoreVersion,
+    playwrightVersion,
+    nodeVersion: process.versions.node,
+    platform: process.platform,
+    arch: process.arch,
+    dataDir: DATA_DIR,
+    browsersDir: BROWSERS_DIR,
+    telemetry: telemetryEnabled(),
+    engines: Object.values(browsers.ENGINES).map(browsers.engineInfo),
+  }),
+
+  "browsers.available": (p) => browsers.listAvailable(p as { engine: unknown }),
+  "browsers.installed": (p) => browsers.listInstalled(p),
+  "browsers.install": (p) => browsers.install(p as { engine: unknown }),
+  "browsers.cancel": (p) => browsers.cancel(p as { jobId: unknown }),
+  "browsers.remove": (p) => browsers.remove(p as { engine: unknown; id: unknown }),
+  "browsers.verify": (p) => browsers.verify(p as { engine: unknown; id: unknown }),
+  "browsers.checkUpdates": (p) => browsers.checkUpdates(p),
+  "browsers.jobs": () => browsers.listJobs(),
+
+  "geoip.sources": () => geoip.sources(),
+  "geoip.status": (p) => geoip.status(p),
+  "geoip.update": (p) => geoip.update(p),
+  "geoip.activate": (p) => geoip.activate(p as { source: unknown }),
+  "geoip.lookup": (p) => geoip.lookup(p),
+});
+
+try {
+  browsers.cleanupStaging();
+} catch (e) {
+  log("warn", `cleanup failed: ${e instanceof Error ? e.message : String(e)}`);
+}
+log("info", `engine ${ownVersion} ready (camoucore ${camoucoreVersion}, node ${process.versions.node})`);

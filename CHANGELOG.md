@@ -2,6 +2,12 @@
 
 ## 0.1.0
 
+- Trang Trình duyệt: tải Camouwolf (Chromium) và Camoucat (Firefox) đúng hệ điều hành và kiến trúc máy, đối chiếu SHA-256, xem tiến độ, hủy giữa chừng.
+- Cài nhiều phiên bản cùng lúc, chọn phiên bản mặc định cho hồ sơ mới, chọn nhân mặc định.
+- Kiểm tra tệp của bản đã cài, sửa bằng cách tải lại, gỡ bản không dùng.
+- Tự kiểm tra bản mới, tùy chọn tự tải và gỡ bản cũ.
+- Cơ sở dữ liệu GeoIP: tải, tự cập nhật, tra cứu IP ra múi giờ, ngôn ngữ và vị trí.
+- Telemetry của camoucore tắt sẵn, bật lại được trong Cài đặt.
 - Khung ứng dụng desktop cho Linux, Windows và macOS (Tauri).
 - Cửa sổ tự vẽ: kéo, đổi kích thước, nhớ vị trí và kích thước.
 - Biểu tượng ở khay hệ thống, chạy ngầm khi đóng cửa sổ, tự khởi động cùng máy.

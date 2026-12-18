@@ -28,7 +28,194 @@ export interface Settings {
   askProfileForLinks: boolean;
   defaultLinkProfile: string | null;
   sidebarCollapsed: boolean;
+  defaultEngine: EngineId;
+  defaultBrowserVersions: Record<string, string>;
+  checkBrowserUpdates: boolean;
+  autoUpdateBrowsers: boolean;
+  includePrerelease: boolean;
+  removeOldBrowsers: boolean;
+  telemetryEnabled: boolean;
+  geoipSource: string;
+  autoUpdateGeoip: boolean;
+  nodePath: string;
+  githubToken: string;
 }
+
+/* ------------------------------------------------------------ engine */
+
+export type EngineId = "camouwolf" | "camoucat";
+
+export interface EngineStatus {
+  running: boolean;
+  nodePath: string | null;
+  nodeVersion: string | null;
+  script: string | null;
+  pid: number | null;
+  error: string | null;
+  restarts: number;
+  startedAt: string | null;
+}
+
+export interface EngineDescriptor {
+  id: EngineId;
+  title: string;
+  core: "chromium" | "firefox";
+  os: string;
+  arch: string;
+  supported: boolean;
+  repo: string;
+}
+
+export interface EngineInfo {
+  engineVersion: string;
+  camoucoreVersion: string;
+  playwrightVersion: string;
+  nodeVersion: string;
+  platform: string;
+  arch: string;
+  dataDir: string;
+  browsersDir: string;
+  telemetry: boolean;
+  engines: EngineDescriptor[];
+}
+
+export interface AvailableBuild {
+  id: string;
+  version: string;
+  build: string;
+  prerelease: boolean;
+  size: number | null;
+  date: string | null;
+  sha256: string | null;
+  url: string;
+  interface: number;
+}
+
+export interface AvailableList {
+  engine: EngineId;
+  stale: boolean;
+  checkedAt: string;
+  versions: AvailableBuild[];
+  error?: string;
+}
+
+export interface InstalledBuild {
+  engine: EngineId;
+  id: string;
+  version: string;
+  build: string;
+  prerelease: boolean;
+  interface: number;
+  path: string;
+  executable: string;
+  size: number;
+  installedAt: string;
+  releaseDate: string | null;
+  sha256: string;
+  verified: boolean;
+  healthy: boolean;
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  checked: number;
+  missing: string[];
+  changed: string[];
+  missingCount: number;
+  changedCount: number;
+  executableOk: boolean;
+}
+
+export interface UpdateCheck {
+  engine: EngineId;
+  supported: boolean;
+  latest: AvailableBuild | null;
+  newestInstalled: string | null;
+  updateAvailable: boolean;
+  error?: string;
+}
+
+export type JobPhase = "download" | "verify" | "extract" | "done" | "error" | "cancelled";
+
+export interface BrowserJobEvent {
+  type: "browser-job";
+  jobId: string;
+  engine: EngineId;
+  versionId: string;
+  phase: JobPhase;
+  downloaded?: number;
+  total?: number;
+  speed?: number;
+  /** Unpacking progress. */
+  entries?: number;
+  totalEntries?: number;
+  error?: string;
+  code?: string;
+  installed?: InstalledBuild;
+}
+
+export interface GeoipStatus {
+  source: string;
+  path: string;
+  installed: boolean;
+  size: number;
+  checkedAt: string | null;
+  buildDate: string | null;
+  needsUpdate: boolean;
+  updating: boolean;
+}
+
+export interface GeoipJobEvent {
+  type: "geoip-job";
+  phase: "download" | "done" | "error";
+  source: string;
+  downloaded?: number;
+  total?: number;
+  error?: string;
+  status?: GeoipStatus;
+}
+
+export interface GeoipSources {
+  defaultName: string;
+  active: string;
+  sources: { name: string; deprecated: boolean; combined: boolean }[];
+}
+
+export interface GeoLookup {
+  ip: string;
+  locale: string;
+  language: string;
+  region: string | null;
+  timezone: string;
+  latitude: number;
+  longitude: number;
+}
+
+export type EngineEvent = BrowserJobEvent | GeoipJobEvent;
+
+function engineCall<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  return invoke<T>("engine_call", { method, params });
+}
+
+export const engineApi = {
+  status: () => invoke<EngineStatus>("engine_status"),
+  restart: () => invoke<EngineStatus>("engine_restart"),
+  info: () => engineCall<EngineInfo>("engine.info"),
+  available: (engine: EngineId, refresh = false) => engineCall<AvailableList>("browsers.available", { engine, refresh }),
+  installed: (engine?: EngineId) => engineCall<InstalledBuild[]>("browsers.installed", engine ? { engine } : {}),
+  install: (engine: EngineId, id?: string, replace = false) =>
+    engineCall<{ jobId: string; versionId: string; alreadyRunning: boolean }>("browsers.install", { engine, id, replace }),
+  cancel: (jobId: string) => engineCall<{ cancelled: boolean }>("browsers.cancel", { jobId }),
+  remove: (engine: EngineId, id: string) => engineCall<{ removed: boolean }>("browsers.remove", { engine, id }),
+  verify: (engine: EngineId, id: string) => engineCall<VerifyResult>("browsers.verify", { engine, id }),
+  jobs: () => engineCall<{ jobId: string; engine: EngineId; versionId: string; phase: JobPhase }[]>("browsers.jobs"),
+  checkUpdates: () => invoke<UpdateCheck[]>("browsers_check_updates"),
+  geoipSources: () => engineCall<GeoipSources>("geoip.sources"),
+  geoipStatus: (source?: string) => engineCall<GeoipStatus>("geoip.status", source ? { source } : {}),
+  geoipUpdate: (force = false, source?: string) =>
+    engineCall<{ updated: boolean; status: GeoipStatus }>("geoip.update", { force, ...(source ? { source } : {}) }),
+  geoipLookup: (ip?: string) => engineCall<GeoLookup>("geoip.lookup", ip ? { ip } : {}),
+};
 
 /** A settings change: top-level keys replace; `shortcuts` merges, null removes. */
 export type SettingsPatch = Partial<Omit<Settings, "shortcuts">> & {
@@ -139,6 +326,7 @@ export const api = {
   quit: () => invoke<void>("quit_app"),
   showWindow: () => invoke<void>("show_window"),
   hideWindow: () => invoke<void>("hide_window"),
+  revealPath: (path: string) => invoke<void>("reveal_path", { path }),
 };
 
 export const events = {
@@ -147,6 +335,9 @@ export const events = {
   link: "link://open",
   tray: "tray://action",
   updateProgress: "update://progress",
+  engine: "engine://event",
+  engineStatus: "engine://status",
+  browserUpdates: "browsers://updates",
 } as const;
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
