@@ -55,13 +55,14 @@ function sameSiteOf(v: number): Cookie["sameSite"] {
   return v === 2 ? "Strict" : v === 0 ? "None" : "Lax";
 }
 
-function live(c: Cookie): boolean {
+export function live(c: Cookie): boolean {
   return c.expires === -1 || c.expires > Date.now() / 1000;
 }
 
 /* ------------------------------------------------------------ Firefox */
 
-export function firefoxCookies(profileDir: string, warnings: string[] = []): Cookie[] {
+/** A profile folder's cookies; expired ones too when `all` (the cookie manager shows them). */
+export function firefoxCookies(profileDir: string, warnings: string[] = [], all = false): Cookie[] {
   const file = path.join(profileDir, "cookies.sqlite");
   if (!fs.existsSync(file)) return [];
   let snap: ReturnType<typeof snapshot>;
@@ -93,7 +94,7 @@ export function firefoxCookies(profileDir: string, warnings: string[] = []): Coo
             sameSite: sameSiteOf(Number(r.sameSite)),
           };
         })
-        .filter(live);
+        .filter((c) => all || live(c));
     } finally {
       db.close();
     }
@@ -106,7 +107,7 @@ export function firefoxCookies(profileDir: string, warnings: string[] = []): Coo
 
 export type ChromiumKind = "camouwolf" | "chrome" | "chromium" | "edge" | "brave";
 
-interface Keys {
+export interface Keys {
   /** AES-128-CBC keys for v10 and v11 (Linux, macOS). */
   v10?: Buffer;
   v11?: Buffer;
@@ -150,7 +151,7 @@ async function dpapiUnprotect(data: Buffer): Promise<Buffer> {
   return Buffer.from(out.trim(), "base64");
 }
 
-async function keysFor(kind: ChromiumKind, userDataDir: string, warnings: string[]): Promise<Keys> {
+export async function keysFor(kind: ChromiumKind, userDataDir: string, warnings: string[]): Promise<Keys> {
   if (process.platform === "win32") {
     try {
       const state = JSON.parse(fs.readFileSync(path.join(userDataDir, "Local State"), "utf8"));
@@ -218,9 +219,14 @@ function fromChromiumTime(v: unknown): number {
   return Math.floor(n - 11644473600);
 }
 
-export async function chromiumCookies(kind: ChromiumKind, userDataDir: string, profile: string, warnings: string[]): Promise<Cookie[]> {
+/** Where a Chromium profile keeps its cookies (Network/ since Chrome 96), if anywhere yet. */
+export function chromiumCookieFile(userDataDir: string, profile: string): string | undefined {
   const candidates = [path.join(userDataDir, profile, "Network", "Cookies"), path.join(userDataDir, profile, "Cookies")];
-  const file = candidates.find((f) => fs.existsSync(f));
+  return candidates.find((f) => fs.existsSync(f));
+}
+
+export async function chromiumCookies(kind: ChromiumKind, userDataDir: string, profile: string, warnings: string[], all = false): Promise<Cookie[]> {
+  const file = chromiumCookieFile(userDataDir, profile);
   if (!file) return [];
   let snap: ReturnType<typeof snapshot>;
   try {
@@ -270,7 +276,7 @@ export async function chromiumCookies(kind: ChromiumKind, userDataDir: string, p
           secure: !!Number(r.is_secure),
           sameSite: sameSiteOf(Number(r.samesite)),
         };
-        if (live(c)) out.push(c);
+        if (all || live(c)) out.push(c);
       }
       // Chrome 127+ on Windows binds its key to Chrome itself (app-bound): no one else can read it.
       if (v20) warnings.push("cookies_v20");
@@ -509,8 +515,10 @@ function cookieFromJson(v: unknown): Cookie | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const name = typeof o.name === "string" ? o.name : null;
-  const domain = typeof o.domain === "string" ? o.domain : typeof o.host === "string" ? o.host : null;
+  let domain = typeof o.domain === "string" ? o.domain.trim() : typeof o.host === "string" ? o.host.trim() : null;
   if (name === null || !domain) return null;
+  // Cookie-Editor and EditThisCookie mark a domain cookie by hostOnly, not always by the dot.
+  if (o.hostOnly === false && !domain.startsWith(".")) domain = `.${domain}`;
   const raw = o.expirationDate ?? o.expires ?? o.expiry ?? o.expiration;
   let expires = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) / 1000 || Number(raw) : -1;
   if (expires > 1e11) expires = expires / 1000;

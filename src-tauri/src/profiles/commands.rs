@@ -654,3 +654,90 @@ pub async fn proxies_check_settings(proxy: super::model::ProxySettings) -> CmdRe
 pub fn proxies_assign(input: super::proxies::AssignInput) -> CmdResult<super::BulkResult> {
   super::proxies::assign(input).map_err(err)
 }
+
+/* ------------------------------------------------------------ cookies and site data (group G) */
+
+#[tauri::command]
+pub async fn cookies_list(id: String, expired: bool) -> CmdResult<Value> {
+  super::sitedata::cookies_list(&id, expired).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cookies_write(id: String, change: super::sitedata::CookieWrite) -> CmdResult<Value> {
+  super::sitedata::cookies_write(&id, change).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cookies_copy(input: super::sitedata::CookieCopy) -> CmdResult<Value> {
+  super::sitedata::cookies_copy(input).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cookies_check(ids: Vec<String>, soon_days: u32) -> CmdResult<Vec<Value>> {
+  super::sitedata::cookies_check(ids, soon_days).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cookies_export_file(id: String, cookies: Option<Vec<Value>>, format: String, path: String) -> CmdResult<usize> {
+  super::sitedata::cookies_export_file(&id, cookies, &format, path.into()).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cookies_export_many(ids: Vec<String>, format: String, dir: String) -> CmdResult<Value> {
+  super::sitedata::cookies_export_many(ids, &format, dir.into()).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn storage_origins(id: String) -> CmdResult<Value> {
+  super::sitedata::storage_origins(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn storage_local_get(id: String, origin: String) -> CmdResult<Value> {
+  super::sitedata::storage_local_get(&id, &origin).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn storage_call(id: String, method: String, params: Value) -> CmdResult<Value> {
+  super::sitedata::storage_call(&id, &method, params).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn robot_list() -> Value {
+  super::robot::list()
+}
+
+#[tauri::command]
+pub fn robot_save(task: super::robot::Task) -> CmdResult<Value> {
+  super::robot::save_task(task).map_err(err)
+}
+
+#[tauri::command]
+pub fn robot_delete(id: String) -> CmdResult<()> {
+  super::robot::delete(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn robot_set_enabled(id: String, enabled: bool) -> CmdResult<()> {
+  super::robot::set_enabled(&id, enabled).map_err(err)
+}
+
+#[tauri::command]
+pub fn robot_start(id: String) -> CmdResult<()> {
+  super::robot::start(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn robot_stop(id: String) {
+  super::robot::stop(&id);
+}
+
+#[tauri::command]
+pub fn robot_log(limit: usize) -> Vec<super::robot::Entry> {
+  super::robot::log(limit)
+}
+
+#[tauri::command]
+pub fn robot_clear_log() -> CmdResult<()> {
+  super::robot::clear_log().map_err(err)
+}

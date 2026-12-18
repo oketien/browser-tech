@@ -718,7 +718,7 @@ export async function launch(p: LaunchParams) {
 }
 
 /** Adds cookies in batches; a batch the browser refuses is retried one by one. */
-async function addCookies(context: BrowserContext, engine: EngineId, list: transfer.Cookie[]) {
+export async function addCookies(context: BrowserContext, engine: EngineId, list: transfer.Cookie[]) {
   const shaped = list.map((c) => {
     // Chromium refuses SameSite=None without Secure.
     const sameSite = c.sameSite === "None" && !c.secure && engine === "camouwolf" ? ("Lax" as const) : c.sameSite;
@@ -765,6 +765,17 @@ async function openStartPages(context: BrowserContext, urls: string[]) {
       await page.goto(url, { waitUntil: "commit", timeout: 30_000 }).catch(() => undefined);
     }),
   );
+}
+
+/** A running profile's browser, or null when it is closed (or still starting). */
+export function liveSession(id: unknown): { engine: EngineId; context: BrowserContext } | null {
+  const s = typeof id === "string" ? sessions.get(id) : undefined;
+  return s?.context && s.state !== "closing" && s.state !== "closed" ? { engine: s.engine, context: s.context } : null;
+}
+
+/** Whether anything of the profile is up: its data folder is then in use. */
+export function inUse(id: unknown): boolean {
+  return typeof id === "string" && sessions.has(id);
 }
 
 function session(id: unknown): Session & { context: BrowserContext } {

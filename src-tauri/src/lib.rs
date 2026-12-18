@@ -93,6 +93,7 @@ pub fn run() {
       engine::init(app.handle());
       profiles::init(app.handle());
       profiles::launcher::init();
+      profiles::robot::init();
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
@@ -171,6 +172,23 @@ pub fn run() {
       profiles::commands::profiles_delete,
       profiles::commands::profiles_empty_trash,
       profiles::commands::profiles_unlock,
+      profiles::commands::cookies_list,
+      profiles::commands::cookies_write,
+      profiles::commands::cookies_copy,
+      profiles::commands::cookies_check,
+      profiles::commands::cookies_export_file,
+      profiles::commands::cookies_export_many,
+      profiles::commands::storage_origins,
+      profiles::commands::storage_local_get,
+      profiles::commands::storage_call,
+      profiles::commands::robot_list,
+      profiles::commands::robot_save,
+      profiles::commands::robot_delete,
+      profiles::commands::robot_set_enabled,
+      profiles::commands::robot_start,
+      profiles::commands::robot_stop,
+      profiles::commands::robot_log,
+      profiles::commands::robot_clear_log,
       profiles::commands::profiles_lock,
       profiles::commands::profiles_lock_all,
       profiles::commands::profiles_import_sources,

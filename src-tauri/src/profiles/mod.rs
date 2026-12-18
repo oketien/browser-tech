@@ -19,6 +19,8 @@ pub mod launcher;
 pub mod library;
 pub mod model;
 pub mod proxies;
+pub mod robot;
+pub mod sitedata;
 pub mod secure;
 pub mod zipdir;
 

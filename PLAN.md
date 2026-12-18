@@ -137,13 +137,20 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 62. Danh sách tên miền đi thẳng không qua proxy (xong)
 63. Lấy giờ, ngôn ngữ, vị trí theo IP proxy khi mở (xong từ nhóm D: camoucore geoip đi qua proxy hoặc relay)
 
-## G. Cookie và dữ liệu trang web
-64. Xem, sửa, xóa cookie từng profile
-65. Nhập cookie (JSON, Netscape, dán trực tiếp), xuất cookie
-66. Sao chép cookie từ profile này sang profile khác
-67. Kiểm tra cookie còn hạn hay đã hết hạn
-68. Bot nuôi cookie: tự lướt web theo lịch để profile có lịch sử tự nhiên
-69. Xem và sửa localStorage, IndexedDB của từng trang
+## G. Cookie và dữ liệu trang web (xong bản đầu 18/12/2026)
+64. Xem, sửa, xóa cookie từng profile (xong: trang Cookie, nhóm theo tên miền, lọc còn hạn, sắp hết hạn, hết hạn, phiên; engine/src/cookies.ts)
+   - Profile đang mở: đọc và ghi qua trình duyệt, có hiệu lực ngay. Profile đang đóng: ghi thẳng vào file cookie (Firefox moz_cookies, Chromium Cookies có mã hóa v10 như trình duyệt), cookie phiên vào hàng chờ camou-import.json và được thêm ở lần mở tới.
+   - Chromium xóa cookie theo has_cross_site_ancestor=1: hàng chèn vào lấy giá trị theo các hàng sẵn có (mặc định 1), nếu không xóa trong trình duyệt sẽ không ăn.
+   - Cookie tên miền trên địa chỉ IP (.127.0.0.1) được đổi thành cookie host (Chromium bỏ qua dạng kia); SameSite=None luôn kèm Secure.
+65. Nhập cookie (JSON, Netscape, dán trực tiếp), xuất cookie (xong: JSON của Cookie-Editor, EditThisCookie, Playwright, các antidetect khác, cookies.txt; nhập vào nhiều profile cùng lúc, tùy chọn xóa cookie cũ của các trang đó; xuất ra clipboard hoặc file, xuất hàng loạt mỗi profile một file)
+66. Sao chép cookie từ profile này sang profile khác (xong: chọn cookie hoặc cả profile, sang nhiều profile, khác nhân cũng được)
+67. Kiểm tra cookie còn hạn hay đã hết hạn (xong: tab Kiểm tra đăng nhập, đếm cookie hết hạn và sắp hết hạn, nhận ra đang đăng nhập Google, Facebook, Instagram, TikTok, X, LinkedIn, Amazon, GitHub, Reddit, Microsoft, Shopee; lọc profile chưa đăng nhập)
+68. Bot nuôi cookie: tự lướt web theo lịch để profile có lịch sử tự nhiên (xong: robots.json, engine/src/robot.ts; bấm tay, mỗi N phút/giờ hoặc hằng ngày theo giờ và thứ; đọc, cuộn, bấm link cùng trang, không bấm đăng xuất, giỏ hàng, cài đặt, tải file; profile đang mở thì lướt trong tab mới và để nguyên, profile đang đóng thì robot mở (có thể chạy ẩn) rồi đóng; nhật ký robot-log.jsonl)
+69. Xem và sửa localStorage, IndexedDB của từng trang (xong: engine/src/storage.ts)
+   - Profile đang đóng: đọc localStorage từ file (Firefox ls/data.sqlite có snappy, Chromium LevelDB đọc bằng leveldb.ts và snappy.ts tự viết) và tên các cơ sở dữ liệu IndexedDB.
+   - Profile đang mở: sửa localStorage, xem bản ghi IndexedDB theo trang, thêm, sửa, xóa, xóa kho, xóa cơ sở dữ liệu. Giá trị không phải JSON đi dưới dạng {"$date"}, {"$bytes"}, {"$map"}, {"$set"}...
+   - Chạy trong tab đang mở đúng trang đó nếu có, không thì mở tab nền (Camouwolf không giành focus). Mã gửi qua kênh điều khiển, không dùng eval trong trang, nên trang có CSP chặt vẫn đọc được.
+   - Firefox để lại cơ sở dữ liệu rỗng phiên bản 0 khi mở một tên không có rồi hủy: được xóa đi ngay và bỏ qua khi liệt kê.
 
 ## H. Extension
 70. Kho extension: Chrome Web Store và file .crx cho Camouwolf; addons.mozilla.org và file .xpi cho Camoucat

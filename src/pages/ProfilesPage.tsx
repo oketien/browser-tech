@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   Columns3,
+  Cookie,
   Copy,
   Dices,
   Download,
@@ -671,6 +672,12 @@ function rowMenu(ids: string[]): MenuItem[] {
               profilesApi.update(one.id, { name: name.trim() }),
             );
         },
+      },
+      {
+        label: t("cookies.menu"),
+        icon: <Cookie size={13} />,
+        disabled: one.sealed,
+        onSelect: () => useApp.getState().navigate("cookies", one.id),
       },
       {
         label: t("profiles.actions.clone"),

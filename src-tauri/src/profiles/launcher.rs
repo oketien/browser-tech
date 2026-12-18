@@ -318,6 +318,11 @@ fn screen_bounds(o: &Value) -> Option<Value> {
 /* ------------------------------------------------------------ API */
 
 pub async fn launch(id: &str) -> Result<Value> {
+  launch_with(id, false).await
+}
+
+/// Opens a profile; `headless` runs it without a window (the cookie robot).
+pub async fn launch_with(id: &str, headless: bool) -> Result<Value> {
   check_id(id)?;
   if SHUTTING_DOWN.load(Ordering::SeqCst) {
     return Err(coded("busy", "the app is closing"));
@@ -339,7 +344,7 @@ pub async fn launch(id: &str) -> Result<Value> {
     runs.insert(id.to_string(), RunInfo { state: "starting".into(), started_at: Utc::now().timestamp_millis(), finishing: false });
   }
   set_running(id, true);
-  match open(&p).await {
+  match open(&p, headless).await {
     Ok(v) => Ok(v),
     Err(e) => {
       RUNS.lock().remove(id);
@@ -351,7 +356,7 @@ pub async fn launch(id: &str) -> Result<Value> {
   }
 }
 
-async fn open(p: &Profile) -> Result<Value> {
+async fn open(p: &Profile, headless: bool) -> Result<Value> {
   let id = p.id.as_str();
   let o = &p.fingerprint_options;
   let passthrough = o.get("passthrough").and_then(Value::as_bool).unwrap_or(false);
@@ -455,6 +460,7 @@ async fn open(p: &Profile) -> Result<Value> {
     "adblock": o.get("adblock").and_then(Value::as_bool).unwrap_or(true),
     "doh": o.get("doh").and_then(Value::as_str).unwrap_or(""),
     "humanize": flag("humanize"),
+    "headless": headless,
     "bookmarks": bookmarks,
     "windowBounds": screen_bounds(o),
     "importFile": data_dir(id).join(super::IMPORT_FILE),
@@ -468,7 +474,7 @@ async fn open(p: &Profile) -> Result<Value> {
     p.open_count += 1;
     p.last_opened_at = Some(now);
   })?;
-  log_history(id, "opened", json!({ "build": build["id"], "geoip": geoip, "proxy": proxy.is_some() }));
+  log_history(id, "opened", json!({ "build": build["id"], "geoip": geoip, "proxy": proxy.is_some(), "headless": headless }));
   if let Some(imp) = result.get("imported").filter(|v| {
     v.get("cookies").and_then(Value::as_u64).unwrap_or(0) + v.get("bookmarks").and_then(Value::as_u64).unwrap_or(0) > 0
   }) {

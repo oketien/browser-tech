@@ -53,3 +53,9 @@
 - Nhật ký (có ẩn mật khẩu và token), xem trực tiếp, chẩn đoán hệ thống, xuất báo cáo lỗi.
 - Đặt làm trình duyệt mặc định để chọn profile khi mở link.
 - Tự cập nhật ứng dụng khi có máy chủ cập nhật.
+- Trang Cookie: xem, tìm, sửa, thêm, xóa cookie của từng profile, kể cả khi profile đang đóng (ghi thẳng vào dữ liệu trình duyệt, cookie phiên được thêm ở lần mở tới). Có mục "Cookie và dữ liệu trang…" ở menu chuột phải của profile.
+- Nhập cookie dạng JSON (Cookie-Editor, EditThisCookie, Playwright, các trình duyệt antidetect khác) hoặc cookies.txt, bằng cách dán hoặc từ file, vào một hoặc nhiều profile; xuất ra clipboard hoặc file, xuất hàng loạt mỗi profile một file.
+- Sao chép cookie sang profile khác, kể cả giữa Camouwolf và Camoucat.
+- Kiểm tra đăng nhập: số cookie, cookie hết hạn và sắp hết hạn của mọi profile, nhận ra profile đang đăng nhập Google, Facebook, Instagram, TikTok, X, LinkedIn, Amazon, GitHub, Reddit, Microsoft, Shopee.
+- Nuôi cookie: robot mở profile theo lịch (mỗi N phút hoặc giờ, hằng ngày theo giờ và thứ) và lướt các trang bạn chọn như người thật, có nhật ký từng lần chạy.
+- Dữ liệu trang: xem localStorage và IndexedDB của từng trang; sửa, thêm, xóa khi profile đang mở.

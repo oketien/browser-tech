@@ -11,6 +11,9 @@ import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
 import * as links from "./links.js";
 import * as profileData from "./profileData.js";
+import * as cookies from "./cookies.js";
+import * as storage from "./storage.js";
+import * as robot from "./robot.js";
 import * as proxycheck from "./proxycheck.js";
 import * as tools from "./tools.js";
 import * as transfer from "./transfer.js";
@@ -83,6 +86,19 @@ serve({
   "tools.ensure": async (p) => ({ path: await tools.ensure(tools.toolId((p as { tool?: unknown }).tool)) }),
   "tools.remove": (p) => tools.remove(p as { tool?: unknown }),
 
+  "cookies.list": (p) => cookies.list(p as cookies.ListParams),
+  "cookies.write": (p) => cookies.write(p as cookies.WriteParams),
+  "cookies.format": (p) => cookies.format(p as { cookies?: unknown; format?: unknown }),
+  "cookies.check": (p) => cookies.check(p as cookies.ListParams),
+  "cookies.sites": () => cookies.sites(),
+  "storage.origins": (p) => storage.origins(p as storage.Params),
+  "storage.localGet": (p) => storage.localGet(p as storage.Params),
+  "storage.localSet": (p) => storage.localSet(p as storage.Params),
+  "storage.idbList": (p) => storage.idbList(p as storage.Params),
+  "storage.idbRead": (p) => storage.idbRead(p as storage.Params),
+  "storage.idbWrite": (p) => storage.idbWrite(p as storage.Params),
+  "robot.browse": (p) => robot.browse(p as robot.BrowseParams),
+  "robot.cancel": (p) => robot.cancel(p as { jobId?: unknown }),
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),
   "transfer.readProfile": (p) => transfer.readProfile(p as { engine?: unknown; dir?: unknown }),

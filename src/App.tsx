@@ -15,6 +15,7 @@ import { comboFromEvent, resolveShortcuts, type ShortcutAction } from "@/lib/sho
 import { type PageId, useApp } from "@/lib/store";
 import { BrowsersPage } from "@/pages/BrowsersPage";
 import { LogsPage } from "@/pages/LogsPage";
+import { CookiesPage } from "@/pages/CookiesPage";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { ProxiesPage } from "@/pages/ProxiesPage";
 import { ProfilesPage } from "@/pages/ProfilesPage";
@@ -129,6 +130,8 @@ function Page({ page }: { page: PageId }) {
       return <ProfilesPage />;
     case "proxies":
       return <ProxiesPage />;
+    case "cookies":
+      return <CookiesPage />;
     default:
       return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
   }

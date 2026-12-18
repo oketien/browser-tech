@@ -449,6 +449,8 @@ pub fn allowed(method: &str) -> Option<Duration> {
     "tools.status" => Some(Duration::from_secs(60)),
     "tools.install" => Some(Duration::from_secs(900)),
     "tools.remove" => Some(Duration::from_secs(30)),
+    // Pure text work: parsing and writing cookie files, the sign-in sites.
+    "cookies.format" | "cookies.sites" | "transfer.parseCookies" => Some(Duration::from_secs(60)),
     _ => None,
   }
 }
