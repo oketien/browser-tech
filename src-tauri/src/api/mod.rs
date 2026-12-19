@@ -7,7 +7,8 @@
 //! (DNS rebinding) is refused before the token is even looked at. While it
 //! runs, `<data>/api.json` says where it is, for the SDKs to find.
 
-mod routes;
+mod mcp;
+pub(crate) mod routes;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -260,8 +261,8 @@ async fn guard(State(ctx): State<Arc<Ctx>>, req: Request, next: Next) -> Respons
 #[derive(Debug)]
 pub struct ApiError {
   status: StatusCode,
-  code: String,
-  message: String,
+  pub(crate) code: String,
+  pub(crate) message: String,
 }
 
 impl ApiError {

@@ -72,3 +72,7 @@
 - Lịch sử chạy với kết quả từng profile và ảnh chụp lúc lỗi.
 - Lịch chạy: lặp lại, hằng ngày, một lần, cron, khi mở ứng dụng; chạy bù khi lỡ giờ.
 - Chia sẻ kịch bản bằng file (giá trị biến bí mật được xóa); API và SDK chạy kịch bản, đọc bảng, chạy lịch.
+- Máy chủ MCP: Claude Code, Claude Desktop, Cursor, VS Code điều khiển được profile (mở, đọc trang, bấm, gõ, chụp màn hình, chạy kịch bản, lưu bảng). Đoạn cấu hình sẵn để dán trong Tự động hóa → API.
+- Trợ lý AI trong ứng dụng: giao việc bằng lời, xem từng bước, dừng bất cứ lúc nào, giới hạn profile được dùng. Dùng Claude (tự nhập khóa API) hoặc mô hình chạy trên máy qua Ollama, LM Studio, OpenRouter.
+- Lịch chạy giao việc cho trợ lý AI; lịch chạy báo kết quả về Slack, Discord, Telegram hoặc webhook.
+- Engine khởi động nhanh hơn; Camouwolf không còn hỏi khôi phục trang sau khi đóng bằng ứng dụng.

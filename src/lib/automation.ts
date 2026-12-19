@@ -89,6 +89,7 @@ export const ROUTES: { method: string; path: string; key: string }[] = [
   { method: "DELETE", path: "/api/v1/tables/{id}", key: "deleteTable" },
   { method: "GET", path: "/api/v1/tasks", key: "tasks" },
   { method: "POST", path: "/api/v1/tasks/{id}/run", key: "runTask" },
+  { method: "POST", path: "/mcp", key: "mcp" },
 ];
 
 export type SampleLang = "python" | "pythonSdk" | "node" | "nodeSdk" | "puppeteer" | "curl";

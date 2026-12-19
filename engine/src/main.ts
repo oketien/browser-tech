@@ -4,6 +4,8 @@
  * the GeoIP database, and (later) launching profiles.
  */
 import { createRequire } from "node:module";
+import * as agent from "./agent.js";
+import * as agentBrowser from "./agentBrowser.js";
 import * as browsers from "./browsers.js";
 import * as fingerprint from "./fingerprint.js";
 import { BROWSERS_DIR, DATA_DIR } from "./config.js";
@@ -68,6 +70,24 @@ serve({
   "fingerprint.presets": (p) => fingerprint.presets(p as { os?: unknown }),
   "fingerprint.properties": (p) => fingerprint.properties(p as { engine?: unknown; executable?: unknown }),
   "fingerprint.check": (p) => fingerprint.check(p as fingerprint.CheckParams),
+
+  "agent.run": (p) => agent.run(p),
+  "agent.cancel": (p) => agent.cancel(p),
+  "agent.check": (p) => agent.check(p),
+  "net.post": (p) => agent.post(p),
+
+  "browser.tabs": (p) => agentBrowser.tabs(p),
+  "browser.navigate": (p) => agentBrowser.navigate(p),
+  "browser.snapshot": (p) => agentBrowser.snapshot(p),
+  "browser.click": (p) => agentBrowser.click(p),
+  "browser.type": (p) => agentBrowser.type(p),
+  "browser.select": (p) => agentBrowser.select(p),
+  "browser.hover": (p) => agentBrowser.hover(p),
+  "browser.press": (p) => agentBrowser.press(p),
+  "browser.scroll": (p) => agentBrowser.scroll(p),
+  "browser.wait": (p) => agentBrowser.wait(p),
+  "browser.screenshot": (p) => agentBrowser.screenshot(p),
+  "browser.getText": (p) => agentBrowser.getText(p),
 
   "profile.launch": (p) => launch.launch(p),
   "profile.close": (p) => launch.close(p),

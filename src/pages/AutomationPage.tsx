@@ -1,9 +1,10 @@
 /**
  * Automation (group I): recipes and their runs, scheduled tasks, data
- * tables, and the local API with code samples.
+ * tables, the AI agent, and the local API (with MCP) and code samples.
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentView } from "@/components/automation/AgentView";
 import { ApiView } from "@/components/automation/ApiView";
 import { RecipesView } from "@/components/automation/RecipesView";
 import { RunsView } from "@/components/automation/RunsView";
@@ -12,7 +13,7 @@ import { TasksView } from "@/components/automation/TasksView";
 import { PageHeader, Segmented } from "@/components/ui";
 import type { RunRequest } from "@/lib/recipes";
 
-type Tab = "recipes" | "tasks" | "runs" | "tables" | "api";
+type Tab = "recipes" | "agent" | "tasks" | "runs" | "tables" | "api";
 let lastTab: Tab = "recipes";
 
 export function AutomationPage() {
@@ -32,7 +33,7 @@ export function AutomationPage() {
           <Segmented<Tab>
             value={tab}
             onChange={setTab}
-            options={(["recipes", "tasks", "runs", "tables", "api"] as Tab[]).map((value) => ({ value, label: t(`automation.tabs.${value}`) }))}
+            options={(["recipes", "agent", "tasks", "runs", "tables", "api"] as Tab[]).map((value) => ({ value, label: t(`automation.tabs.${value}`) }))}
           />
         }
       />
@@ -46,7 +47,8 @@ export function AutomationPage() {
             }}
           />
         )}
-        {tab === "tasks" && <TasksView prefill={prefill} onPrefillUsed={() => setPrefill(null)} onShowRuns={() => setTab("runs")} />}
+        {tab === "agent" && <AgentView />}
+        {tab === "tasks" && <TasksView prefill={prefill} onPrefillUsed={() => setPrefill(null)} onShowRuns={() => setTab("runs")} onShowChats={() => setTab("agent")} />}
         {tab === "runs" && (
           <RunsView
             onOpenTable={(name) => {

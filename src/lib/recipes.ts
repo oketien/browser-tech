@@ -4,6 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { TFunction } from "i18next";
+import { type AgentTask, NEW_AGENT_TASK, NO_NOTIFY, type Notify } from "./agent";
 
 /* ------------------------------------------------------------ recipes */
 
@@ -340,13 +341,16 @@ export interface Task {
   id: string;
   name: string;
   enabled: boolean;
-  kind: "recipe";
+  kind: "recipe" | "agent";
   run: RunRequest;
+  agent: AgentTask;
+  notify: Notify;
   schedule: TaskSchedule;
   catchUp: boolean;
   lastRunAt: string | null;
   nextRunAt: string | null;
-  last: { runId: string; state: string; ok: number; failed: number; rows: number; finishedAt: string | null } | null;
+  /** runId: a run, or for an agent task its chat. */
+  last: { runId: string; state: string; ok: number; failed: number; rows: number; finishedAt: string | null; text: string } | null;
   createdAt: string | null;
   runningRun?: string;
 }
@@ -357,6 +361,8 @@ export const NEW_TASK: Task = {
   enabled: true,
   kind: "recipe",
   run: NEW_RUN,
+  agent: NEW_AGENT_TASK,
+  notify: NO_NOTIFY,
   schedule: { kind: "daily", everyMinutes: 60, at: "09:00", days: [], onceAt: null, cron: "0 9 * * 1-5" },
   catchUp: false,
   lastRunAt: null,

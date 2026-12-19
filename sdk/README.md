@@ -87,6 +87,15 @@ Lỗi: `ApiError` có `status` (mã HTTP), `code` (`not_found`, `running`, `lock
 
 Thứ tự: biến môi trường `CAMOU_API_URL` và `CAMOU_API_TOKEN`; `api.json` trong `CAMOU_MANAGER_DATA` (bản portable: thư mục `data` cạnh file chạy); thư mục dữ liệu mặc định (`~/.local/share/dev.camoumanager.desktop` trên Linux, `%APPDATA%\dev.camoumanager.desktop` trên Windows, `~/Library/Application Support/dev.camoumanager.desktop` trên macOS).
 
+## MCP cho AI agent
+
+Không cần SDK: Claude Code, Claude Desktop, Cursor, VS Code và các agent khác nói chuyện thẳng với ứng dụng qua MCP (bật API trong Tự động hóa → API; thẻ "Máy chủ MCP" có đoạn cấu hình để dán).
+
+- HTTP: `POST http://127.0.0.1:<cổng>/mcp` với header `Authorization: Bearer <mã khóa>`. Ví dụ Claude Code: `claude mcp add --transport http camou-manager http://127.0.0.1:50325/mcp --header "Authorization: Bearer <mã khóa>"`.
+- stdio: chạy chính file của ứng dụng với `--mcp` (ứng dụng phải đang mở và bật API); cầu nối tự tìm địa chỉ và mã khóa giống SDK.
+
+Có 22 công cụ: liệt kê, tạo, mở, đóng profile; đọc trang (ảnh chụp cây trợ năng với ref cho từng phần tử), bấm, gõ, chọn, rê chuột, phím, cuộn, chờ, chụp màn hình, đọc chữ, quản lý tab; chạy kịch bản và xem kết quả; đọc và ghi bảng dữ liệu.
+
 ## Phiên bản Playwright
 
 Playwright chỉ cho nối khi hai bên cùng bản chính (major.minor). Engine của ứng dụng dùng **1.62**, nên script cũng phải dùng 1.62.x. SDK Python báo trước nếu lệch. Profile Camouwolf có thêm cách nối qua CDP (`chromium.connectOverCDP(automation.cdp.url)`, cần bật cổng CDP), dùng được Playwright mọi bản.

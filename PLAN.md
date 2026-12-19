@@ -164,7 +164,7 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 72. Tự cập nhật extension (xong: 2 phút sau khi mở ứng dụng rồi mỗi 6 giờ, hoặc bấm tay; tắt được từng extension; bản trước được giữ cho profile đang mở và dọn ở lần mở ứng dụng sau; bản mới xin thêm quyền nguy hiểm thì báo ngay; extension từ file cập nhật bằng "Thay bằng file mới…")
 73. Phát hiện extension VPN hoặc proxy có thể làm lộ IP (xong: đọc manifest: quyền proxy hoặc vpnProvider (cao), privacy tức đổi được WebRTC (vừa), nativeMessaging (vừa), tên hoặc mô tả giống VPN (vừa); hiện trên danh sách, khi gán, trong chi tiết, và trong "Kiểm tra" vân tay của profile có proxy. Đã thử với Browsec VPN)
 
-## I. Tự động hóa và API (I1 xong 18/12/2026: mục 74 đến 77; I2a xong 19/12/2026: mục 78, 79)
+## I. Tự động hóa và API (xong 19/12/2026: I1 mục 74 đến 77 ngày 18/12; I2a mục 78, 79 và I2b mục 80, 81 ngày 19/12)
 74. API cục bộ (REST): tạo, sửa, mở, đóng profile, lấy địa chỉ điều khiển (xong: src-tauri/src/api; 23 đường dẫn /api/v1, trang Tự động hóa → API)
    - Tắt sẵn; bật trong ứng dụng. Chỉ nghe 127.0.0.1, cần mã khóa (Bearer, X-Api-Key hoặc ?token=), so mã không lộ thời gian; từ chối yêu cầu từ trang web (có Origin) và Host lạ (chống DNS rebinding). Đổi cổng, tạo mã mới ngay trong ứng dụng.
    - Khi bật, ghi api.json (quyền 0600) cho SDK tự tìm; tắt hoặc thoát thì xóa.
@@ -186,8 +186,22 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Lịch sử 300 lượt chạy, kết quả từng profile, ảnh chụp. API: /recipes, /recipes/{id}/run (chờ xong được), /runs, /tables, /tasks; SDK có hàm tương ứng.
    - Đã thử: ghi và chạy lại cả hai nhân, chạy 2 profile cùng lúc ghi 8 dòng vào 2 bảng, thử lại khi hỏng, ghi qua giao diện thật.
 79. Lập lịch chạy kịch bản (xong: Tự động hóa → Lịch chạy: bấm tay, lặp lại mỗi N phút, hằng ngày theo giờ và thứ, một lần, cron 5 trường, khi mở ứng dụng; chạy bù khi lỡ giờ; lượt trước chưa xong thì bỏ qua lần hẹn; robot nuôi cookie dùng chung bộ tính lịch. Đã thử: cron mỗi phút tự chạy đúng giờ)
-80. Máy chủ MCP: cho AI agent (Claude và các agent khác) điều khiển profile
-81. AI agent tích hợp sẵn: chat ra lệnh, chạy tác vụ, lưu kết quả thành bảng, lập lịch, báo về Slack hoặc webhook
+80. Máy chủ MCP: cho AI agent (Claude và các agent khác) điều khiển profile (xong: src-tauri/src/api/mcp.rs, src-tauri/src/mcp_stdio.rs, src-tauri/src/automation/tools.rs, engine/src/agentBrowser.ts; Tự động hóa → API → Máy chủ MCP)
+   - Streamable HTTP tại POST /mcp trên API cục bộ, dùng chung cổng, mã khóa và các lớp chặn của API (chỉ 127.0.0.1, từ chối trang web và Host lạ). Trả JSON thường, không mở luồng (GET là 405). Hỗ trợ bản giao thức 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25; gộp nhiều lệnh một lần. Bật tắt riêng (mặc định bật cùng API).
+   - Cho ứng dụng chỉ chạy MCP qua stdio (Claude Desktop): chính file chạy của ứng dụng với --mcp làm cầu nối, tự đọc api.json mỗi lần nên đổi mã khóa không phải sửa cấu hình; không mở cửa sổ.
+   - 22 công cụ dùng chung với trợ lý của ứng dụng: list_profiles, create_profiles, start_profile, stop_profile; browser_tabs, browser_navigate, browser_snapshot, browser_click, browser_type, browser_select_option, browser_hover, browser_press_key, browser_scroll, browser_wait, browser_screenshot, browser_get_text; list_recipes, run_recipe, get_run; list_tables, read_table, save_rows.
+   - Đọc trang bằng ảnh chụp cây trợ năng của Playwright (ariaSnapshot chế độ ai): mỗi phần tử có ref, các công cụ bấm và gõ theo ref; ref cũ báo lỗi rõ để agent chụp lại. Chạy được trên cả hai nhân, không dùng bộ ghi nên không để dấu vết trên trang.
+   - Đầu vào được kiểm theo schema (kiểu, enum, trường bắt buộc, trường lạ) trước khi chạy; lỗi trả về cho agent đọc chứ không làm hỏng phiên. {{totp}} trong browser_type được ứng dụng điền mã 2FA, agent không thấy secret. list_profiles không lộ mật khẩu proxy.
+   - Đã thử với ứng dụng thật: bắt tay, mã khóa sai (401), mọi công cụ trình duyệt trên Camouwolf và Camoucat (đăng nhập trang thử, chọn, chụp toàn trang), lưu và đọc bảng, cầu nối stdio, tắt MCP thì bị từ chối.
+81. AI agent tích hợp sẵn: chat ra lệnh, chạy tác vụ, lưu kết quả thành bảng, lập lịch, báo về Slack hoặc webhook (xong: engine/src/agent.ts, src-tauri/src/automation/agent.rs, Tự động hóa → Trợ lý AI)
+   - Claude qua SDK chính thức của Anthropic (mặc định Claude Opus 5.5; suy nghĩ thích ứng có tóm tắt, chọn mức nỗ lực; bộ nhớ đệm prompt; với Opus 5.5, Sonnet 5.5, Fable 5.x bật chuyển sang mô hình dự phòng khi bị từ chối) hoặc bất kỳ máy chủ tương thích OpenAI (Ollama, LM Studio, OpenRouter...). Người dùng tự nhập khóa API.
+   - Khóa lưu trong agent/settings.json chỉ chủ máy đọc được, không gửi nguyên khóa ra giao diện (chỉ 4 ký tự cuối), không nằm trong bản sao lưu, bị che trong log (sk-..., webhook Slack, Discord, Telegram).
+   - Vòng lặp chạy trong engine, gọi công cụ qua ứng dụng (engine hỏi ngược lại ứng dụng); chữ và suy nghĩ hiện dần; mỗi lệnh gọi công cụ hiện tên, tham số, kết quả, thời gian, ảnh chụp. Lịch sử trò chuyện chỉ thêm vào, không sửa, để mô hình đọc lại được suy nghĩ cũ. Nút Dừng trả lời đủ mọi lệnh đang dở.
+   - Giới hạn profile cho từng cuộc trò chuyện; giới hạn số bước mỗi lượt; lời dặn hệ thống: không mua, đăng, xóa nếu không được yêu cầu, bỏ qua lệnh viết trong trang web.
+   - Lịch chạy loại "Trợ lý AI": lời giao việc, profile được dùng, bảng lưu kết quả; mỗi lần chạy là một cuộc trò chuyện xem lại được.
+   - Báo khi lịch chạy xong (cả kịch bản và trợ lý): Slack, Discord, Telegram, webhook JSON; mỗi lần hoặc chỉ khi lỗi; nút gửi thử.
+   - Đã thử không tốn tiền, bằng máy chủ giả: bài kiểm thử engine cho cả Claude và OpenAI; trong ứng dụng thật chạy đủ một việc 7 bước, dừng giữa chừng, giới hạn profile, lịch chạy trợ lý tự chạy đúng giờ và gửi webhook. Chưa gọi Claude thật.
+   - Sửa kèm: SDK Anthropic nạp mất tới 26 giây trên ổ chậm nên chỉ nạp khi dùng Claude (engine khởi động lại còn 1,5 giây); Camouwolf không còn hỏi "khôi phục trang" sau khi đóng bằng ứng dụng.
 
 ## J. Đồng bộ và làm việc nhóm (S)
 82. Máy chủ đồng bộ tự dựng: đồng bộ profile, proxy, nhóm, cài đặt giữa nhiều máy
@@ -213,6 +227,7 @@ Ghi chú từ nhóm E:
 93. Đóng gói Linux: AppImage, .deb, .rpm
 94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ)
 95. Đóng gói macOS: .dmg, ký số và notarize (cần tài khoản Apple Developer, cần máy Mac để test)
+- Ghi chú từ nhóm I: nên gộp engine thành một file (esbuild) khi đóng gói; lần đầu dùng Claude hiện phải nạp SDK Anthropic từ nhiều file, chậm trên ổ cứng chậm.
 96. CI build tự động cả 3 hệ điều hành (GitHub Actions)
 97. Tài liệu hướng dẫn sử dụng
 

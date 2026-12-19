@@ -40,6 +40,34 @@ export function log(level: "error" | "warn" | "info" | "debug", message: string)
   send({ method: "log", params: { level, message } });
 }
 
+/* Calls the other way: the engine asks the app (an agent's tool call). */
+let nextCall = 1;
+const hostWaiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+
+/** Asks the app to do something and waits for its answer. */
+export function hostCall(name: string, params: Record<string, unknown>, timeoutMs = 15 * 60_000): Promise<unknown> {
+  if (!serving) return Promise.reject(new RpcError("no app to ask", "no_host"));
+  const call = nextCall++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      hostWaiting.delete(call);
+      reject(new RpcError(`the app did not answer ${name}`, "timeout"));
+    }, timeoutMs);
+    hostWaiting.set(call, { resolve, reject, timer });
+    send({ method: "host", params: { call, name, params } });
+  });
+}
+
+function hostReply(p: Record<string, unknown>) {
+  const w = hostWaiting.get(Number(p.call));
+  if (!w) return;
+  hostWaiting.delete(Number(p.call));
+  clearTimeout(w.timer);
+  const err = p.error as { message?: string; code?: string } | undefined;
+  if (err) w.reject(new RpcError(err.message ?? "the app could not do it", err.code ?? "error"));
+  else w.resolve(p.result);
+}
+
 export function serve(handlers: Record<string, Handler>): void {
   serving = true;
   claimStdout();
@@ -54,6 +82,10 @@ export function serve(handlers: Record<string, Handler>): void {
       return;
     }
     const { id, method, params } = request;
+    if (method === "host.reply") {
+      hostReply(params ?? {});
+      return;
+    }
     const handler = method ? handlers[method] : undefined;
     if (!handler) {
       if (id !== undefined) send({ id, error: { message: `unknown method ${method}`, code: "unknown_method" } });

@@ -58,7 +58,7 @@ impl AppPaths {
 
 /// Portable when the executable's folder says so. On macOS the executable sits
 /// inside the .app bundle, so the folder that holds the bundle is checked too.
-fn portable_root() -> Option<PathBuf> {
+pub(crate) fn portable_root() -> Option<PathBuf> {
   if std::env::var("CAMOU_MANAGER_PORTABLE").is_ok_and(|v| v == "1" || v == "true") {
     let exe_dir = exe_dir()?;
     return Some(exe_dir.join("data"));

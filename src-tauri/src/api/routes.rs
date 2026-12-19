@@ -92,6 +92,7 @@ pub fn router(ctx: Arc<Ctx>) -> Router {
     .route("/api/v1/tables/{id}", axum::routing::delete(delete_table))
     .route("/api/v1/tasks", get(list_tasks))
     .route("/api/v1/tasks/{id}/run", post(run_task))
+    .route("/mcp", post(super::mcp::handle).get(super::mcp::no_stream).delete(super::mcp::no_stream))
     .fallback(not_found)
     .with_state(ctx)
 }
@@ -190,7 +191,11 @@ fn shorthand(s: &mut Value) -> Result<(), ApiError> {
 }
 
 async fn create_profiles(b: Bytes) -> ApiResult {
-  let mut b = body(&b)?;
+  Ok(Json(create_profiles_value(body(&b)?).await?))
+}
+
+/// Makes profiles from the API's body shape; the MCP and agent tools use it too.
+pub(crate) async fn create_profiles_value(mut b: Value) -> Result<Value, ApiError> {
   // Either the window's shape {settings, count, namePattern} or the settings alone.
   let mut input = if b.get("settings").is_some() {
     b
@@ -218,7 +223,7 @@ async fn create_profiles(b: Bytes) -> ApiResult {
     return Err(r.error.map(ApiError::from).unwrap_or_else(|| ApiError::bad("no profile was made")));
   }
   let items: Vec<Value> = r.ids.iter().filter_map(|id| profiles::get(id).ok()).map(|p| profiles::view(&p)).collect();
-  Ok(Json(json!({ "items": items, "failed": r.failed, "error": r.error })))
+  Ok(json!({ "items": items, "failed": r.failed, "error": r.error }))
 }
 
 async fn get_profile(Path(id): Path<String>) -> ApiResult {

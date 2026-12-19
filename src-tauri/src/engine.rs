@@ -23,6 +23,15 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use crate::{paths, settings};
 
+/// Answers the engine's own questions (an agent's tool calls). Boxed: the
+/// answer may call the engine again, which a plain async fn cannot name.
+pub type HostFn = fn(String, Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send>>;
+static HOST: OnceCell<HostFn> = OnceCell::new();
+
+pub fn set_host(f: HostFn) {
+  let _ = HOST.set(f);
+}
+
 pub const EVENT: &str = "engine://event";
 pub const STATUS_EVENT: &str = "engine://status";
 const MIN_NODE: (u32, u32) = (22, 15);
@@ -289,6 +298,22 @@ impl Engine {
         }
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         match msg.get("method").and_then(Value::as_str) {
+          Some("host") => {
+            // The engine asks the app (an agent's tool call); answered when done.
+            tokio::spawn(async move {
+              let call = params["call"].clone();
+              let name = params["name"].as_str().unwrap_or("").to_string();
+              let Some(host) = HOST.get() else { return };
+              let reply = match host(name, params["params"].clone()).await {
+                Ok(result) => json!({ "call": call, "result": result }),
+                Err(e) => {
+                  let (code, message) = crate::api::split_code(&format!("{e:#}"));
+                  json!({ "call": call, "error": { "code": code, "message": message } })
+                }
+              };
+              get().send("host.reply", reply).await;
+            });
+          }
           Some("event") => {
             let _ = app.emit(EVENT, &params);
             for f in listeners.lock().iter() {
@@ -372,6 +397,19 @@ impl Engine {
         s.error = Some(format!("the engine stopped (exit code {})", code.map_or("none".into(), |c| c.to_string())));
       }
     });
+  }
+
+  /// Send a message that gets no reply (the answer to a host call).
+  pub async fn send(&self, method: &str, params: Value) {
+    let stdin = match self.running.lock().await.as_ref() {
+      Some(r) => r.stdin.clone(),
+      None => return,
+    };
+    let line = format!("{}\n", json!({ "method": method, "params": params }));
+    let mut stdin = stdin.lock().await;
+    if let Err(e) = stdin.write_all(line.as_bytes()).await.and(stdin.flush().await) {
+      tracing::warn!("could not answer the engine: {e}");
+    }
   }
 
   /// Call an engine method and wait for its reply.

@@ -1,16 +1,20 @@
 /**
- * Scheduled tasks (79): a recipe run that starts by itself — every so often,
- * at set times, once, on a cron line, or when the app opens.
+ * Scheduled tasks (79, 81): a recipe run or an AI agent that starts by
+ * itself — every so often, at set times, once, on a cron line, or when the
+ * app opens — and can say how it went on Slack, Discord, Telegram or a webhook.
  */
-import { CalendarClock, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import { Bell, Bot, CalendarClock, Loader2, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askConfirm } from "@/components/Prompt";
-import { Badge, Button, Card, Checkbox, cx, Dialog, EmptyState, IconButton, Input, Segmented, Select, Switch } from "@/components/ui";
+import { ProfileMultiPicker } from "@/components/cookies/ProfilePickers";
+import { Badge, Button, Card, Checkbox, cx, Dialog, EmptyState, IconButton, Input, Segmented, Select, Switch, Textarea } from "@/components/ui";
+import { type AgentTask, agentApi, type Notify } from "@/lib/agent";
 import { on } from "@/lib/ipc";
-import { errorText, formatDateTime } from "@/lib/profiles";
-import { NEW_TASK, type Recipe, recipesApi, type RunRequest, type Task, type TaskSchedule, tasksApi } from "@/lib/recipes";
+import { errorText, formatDateTime, useProfiles } from "@/lib/profiles";
+import { NEW_TASK, type Recipe, recipesApi, type RunRequest, type TableInfo, tablesApi, type Task, type TaskSchedule, tasksApi } from "@/lib/recipes";
 import { useApp } from "@/lib/store";
+import { focusChat } from "./AgentView";
 import { RunOptions } from "./RunOptions";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -21,7 +25,7 @@ const toLocalInput = (iso: string | null) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: RunRequest | null; onPrefillUsed: () => void; onShowRuns: () => void }) {
+export function TasksView({ prefill, onPrefillUsed, onShowRuns, onShowChats }: { prefill: RunRequest | null; onPrefillUsed: () => void; onShowRuns: () => void; onShowChats: () => void }) {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -88,9 +92,9 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: Run
         <EmptyState
           icon={<CalendarClock size={26} />}
           title={t("automation.tasks.emptyTitle")}
-          body={recipes.length ? t("automation.tasks.emptyBody") : t("automation.tasks.needRecipe")}
+          body={t("automation.tasks.emptyBody")}
           action={
-            <Button variant="primary" disabled={!recipes.length} onClick={fresh}>
+            <Button variant="primary" onClick={fresh}>
               <Plus size={14} />
               {t("automation.tasks.new")}
             </Button>
@@ -104,15 +108,17 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: Run
     <div className="min-w-0 flex-1 overflow-y-auto">
       <div className="flex items-center gap-2 px-6 pt-4">
         <p className="mr-auto max-w-2xl text-xs text-muted">{t("automation.tasks.explain")}</p>
-        <Button size="sm" variant="primary" disabled={!recipes.length} onClick={fresh}>
+        <Button size="sm" variant="primary" onClick={fresh}>
           <Plus size={14} />
           {t("automation.tasks.new")}
         </Button>
       </div>
       <div className="grid gap-3 p-6 pt-3 xl:grid-cols-2">
         {tasks?.map((task) => {
+          const isAgent = task.kind === "agent";
           const recipe = recipes.find((r) => r.id === task.run.recipeId);
           const last = task.last;
+          const lastBad = !!last && (last.failed > 0 || last.state.startsWith("error") || (isAgent && last.state !== "done"));
           return (
             <Card key={task.id} className="p-4">
               <div className="flex items-start gap-3">
@@ -120,9 +126,24 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: Run
                   <div className="flex items-center gap-2">
                     <span className="truncate font-semibold">{task.name}</span>
                     {task.runningRun && <Badge color="#6d5efc">{t("automation.tasks.running")}</Badge>}
+                    {task.notify.kind && (
+                      <span title={t("automation.notify.on", { kind: t(`automation.notify.kind_${task.notify.kind}`) })}>
+                        <Bell size={12} className="text-muted" />
+                      </span>
+                    )}
                   </div>
-                  <div className="mt-0.5 text-xs text-muted">
-                    {recipe ? recipe.name : <span className="text-danger">{t("automation.tasks.recipeMissing")}</span>} · {schedText(task.schedule)}
+                  <div className="mt-0.5 truncate text-xs text-muted">
+                    {isAgent ? (
+                      <span>
+                        <Bot size={11} className="mr-1 inline" />
+                        {task.agent.prompt.split("\n")[0]}
+                      </span>
+                    ) : recipe ? (
+                      recipe.name
+                    ) : (
+                      <span className="text-danger">{t("automation.tasks.recipeMissing")}</span>
+                    )}{" "}
+                    · {schedText(task.schedule)}
                   </div>
                 </div>
                 <Switch checked={task.enabled} label={t("cookies.robot.enabled")} onChange={(v) => void act(() => tasksApi.setEnabled(task.id, v))} />
@@ -134,11 +155,13 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: Run
                 </div>
                 <div>
                   <div className="text-muted">{t("cookies.robot.last")}</div>
-                  <div className={cx(last && (last.failed > 0 || last.state.startsWith("error")) && "text-danger")}>
+                  <div className={cx(lastBad && "text-danger")} title={isAgent ? last?.text : undefined}>
                     {last?.finishedAt
                       ? last.state.startsWith("error")
                         ? errorText(last.state.slice(7))
-                        : `${formatDateTime(last.finishedAt)} · ${t("automation.tasks.lastResult", { ok: last.ok, failed: last.failed, rows: last.rows })}`
+                        : isAgent
+                          ? `${formatDateTime(last.finishedAt)} · ${t(`automation.tasks.agentState_${last.state}`, { defaultValue: last.state })}`
+                          : `${formatDateTime(last.finishedAt)} · ${t("automation.tasks.lastResult", { ok: last.ok, failed: last.failed, rows: last.rows })}`
                       : "—"}
                   </div>
                 </div>
@@ -153,11 +176,14 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns }: { prefill: Run
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={!recipe}
+                    disabled={!isAgent && !recipe}
                     onClick={() =>
                       void act(async () => {
-                        await tasksApi.run(task.id);
-                        onShowRuns();
+                        const id = await tasksApi.run(task.id);
+                        if (isAgent) {
+                          focusChat(id);
+                          onShowChats();
+                        } else onShowRuns();
                       })
                     }
                   >
@@ -219,7 +245,13 @@ function TaskDialog({ task, recipes, onClose, onSaved }: { task: Task; recipes: 
     }
   };
 
-  const ready = d.name.trim() && recipe && d.run.profileIds.length + d.run.groupIds.length + d.run.tags.length > 0 && (d.schedule.kind !== "cron" || cron?.ok);
+  const isAgent = d.kind === "agent";
+  const notifyReady = !d.notify.kind || (d.notify.kind === "telegram" ? d.notify.token.trim() && d.notify.chatId.trim() : /^https?:\/\//.test(d.notify.url.trim()));
+  const ready =
+    d.name.trim() &&
+    (isAgent ? d.agent.prompt.trim() : recipe && d.run.profileIds.length + d.run.groupIds.length + d.run.tags.length > 0) &&
+    (d.schedule.kind !== "cron" || cron?.ok) &&
+    notifyReady;
   return (
     <Dialog
       open
@@ -240,11 +272,20 @@ function TaskDialog({ task, recipes, onClose, onSaved }: { task: Task; recipes: 
       }
     >
       <div className="space-y-5">
+        <Segmented<Task["kind"]>
+          value={d.kind}
+          onChange={(kind) => setD({ ...d, kind })}
+          options={[
+            { value: "recipe", label: t("automation.tasks.kindRecipe") },
+            { value: "agent", label: t("automation.tasks.kindAgent") },
+          ]}
+        />
         <div className="grid gap-4 md:grid-cols-2">
           <label className="block space-y-1">
             <span className="text-xs text-muted">{t("cookies.robot.name")}</span>
             <Input className="w-full" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
           </label>
+          {!isAgent && (
           <label className="block space-y-1">
             <span className="text-xs text-muted">{t("automation.tasks.recipe")}</span>
             <Select
@@ -254,6 +295,7 @@ function TaskDialog({ task, recipes, onClose, onSaved }: { task: Task; recipes: 
               options={[{ value: "", label: t("automation.tasks.pickRecipe") }, ...recipes.map((r) => ({ value: r.id, label: r.name }))]}
             />
           </label>
+          )}
         </div>
         <div className="space-y-1.5">
           <span className="block text-xs text-muted">{t("cookies.robot.schedule")}</span>
@@ -332,8 +374,127 @@ function TaskDialog({ task, recipes, onClose, onSaved }: { task: Task; recipes: 
           )}
           <div className="text-xs text-muted">{t("automation.tasks.scheduleHint")}</div>
         </div>
-        <RunOptions value={d.run} onChange={(run) => setD({ ...d, run })} recipe={recipe} />
+        {isAgent ? <AgentOptions value={d.agent} onChange={(agent) => setD({ ...d, agent })} /> : <RunOptions value={d.run} onChange={(run) => setD({ ...d, run })} recipe={recipe} />}
+        <NotifyOptions value={d.notify} onChange={(notify) => setD({ ...d, notify })} />
       </div>
     </Dialog>
+  );
+}
+
+/** What an agent task does and which profiles it may use. */
+function AgentOptions({ value, onChange }: { value: AgentTask; onChange: (a: AgentTask) => void }) {
+  const { t } = useTranslation();
+  const tags = useProfiles((s) => s.library.tags);
+  const [tables, setTables] = useState<TableInfo[]>([]);
+  useEffect(() => {
+    void tablesApi.list().then(setTables, () => undefined);
+  }, []);
+  const patch = (p: Partial<AgentTask>) => onChange({ ...value, ...p });
+  return (
+    <div className="space-y-4">
+      <label className="block space-y-1">
+        <span className="text-xs text-muted">{t("automation.tasks.prompt")}</span>
+        <Textarea className="min-h-28 w-full" value={value.prompt} placeholder={t("automation.tasks.promptPlaceholder")} onChange={(e) => patch({ prompt: e.target.value })} />
+        <span className="block text-xs text-muted">{t("automation.tasks.promptHint")}</span>
+      </label>
+      <div className="grid gap-5 md:grid-cols-2">
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <span className="text-xs text-muted">{t("automation.tasks.agentProfiles")}</span>
+            <ProfileMultiPicker value={value.profileIds} onChange={(ids) => patch({ profileIds: ids })} groupIds={value.groupIds} onGroups={(ids) => patch({ groupIds: ids })} />
+          </div>
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {tags.map((tag) => {
+                const on = value.tags.includes(tag.name);
+                return (
+                  <button
+                    key={tag.name}
+                    type="button"
+                    onClick={() => patch({ tags: on ? value.tags.filter((x) => x !== tag.name) : [...value.tags, tag.name] })}
+                    className={on ? "h-7 rounded-md border border-accent bg-accent/10 px-2 text-xs" : "h-7 rounded-md border border-line px-2 text-xs text-muted"}
+                  >
+                    <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: tag.color }} />
+                    {tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-xs text-muted">{t("automation.tasks.agentProfilesHint")}</p>
+        </div>
+        <label className="block space-y-1">
+          <span className="text-xs text-muted">{t("automation.tasks.outputTable")}</span>
+          <Input className="w-full" list="agent-task-tables" value={value.outputTable} placeholder={t("automation.tasks.outputTableNone")} onChange={(e) => patch({ outputTable: e.target.value })} />
+          <datalist id="agent-task-tables">
+            {tables.map((x) => (
+              <option key={x.id} value={x.name} />
+            ))}
+          </datalist>
+          <span className="block text-xs text-muted">{t("automation.tasks.outputTableHint")}</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** Where a task says that it ended. */
+function NotifyOptions({ value, onChange }: { value: Notify; onChange: (n: Notify) => void }) {
+  const { t } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const [testing, setTesting] = useState(false);
+  const patch = (p: Partial<Notify>) => onChange({ ...value, ...p });
+  const test = async () => {
+    setTesting(true);
+    try {
+      await agentApi.testNotice(value);
+      toast("success", t("automation.notify.testOk"));
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-lg border border-line p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Bell size={14} className="text-muted" />
+        <span className="text-sm font-medium">{t("automation.notify.title")}</span>
+        <div className="flex-1" />
+        <Segmented<Notify["kind"]>
+          value={value.kind}
+          onChange={(kind) => patch({ kind })}
+          options={(["", "slack", "discord", "telegram", "webhook"] as Notify["kind"][]).map((k) => ({ value: k, label: t(`automation.notify.kind_${k || "none"}`) }))}
+        />
+      </div>
+      {value.kind && (
+        <div className="space-y-2">
+          {value.kind === "telegram" ? (
+            <div className="grid gap-2 md:grid-cols-2">
+              <Input type="password" autoComplete="off" className="font-mono" value={value.token} placeholder={t("automation.notify.botToken")} onChange={(e) => patch({ token: e.target.value })} />
+              <Input className="font-mono" value={value.chatId} placeholder={t("automation.notify.chatId")} onChange={(e) => patch({ chatId: e.target.value })} />
+            </div>
+          ) : (
+            <Input className="w-full font-mono" value={value.url} placeholder={t(`automation.notify.url_${value.kind}`)} onChange={(e) => patch({ url: e.target.value })} />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented<Notify["when"]>
+              value={value.when}
+              onChange={(when) => patch({ when })}
+              options={[
+                { value: "always", label: t("automation.notify.always") },
+                { value: "failure", label: t("automation.notify.failure") },
+              ]}
+            />
+            <div className="flex-1" />
+            <Button size="sm" disabled={testing} onClick={() => void test()}>
+              {testing ? <Loader2 size={13} className="animate-spin" /> : <Bell size={13} />}
+              {t("automation.notify.test")}
+            </Button>
+          </div>
+          <p className="text-xs text-muted">{t(`automation.notify.help_${value.kind}`)}</p>
+        </div>
+      )}
+    </div>
   );
 }

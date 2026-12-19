@@ -216,3 +216,70 @@ pub fn cron_preview(line: String) -> Value {
     Err(e) => json!({ "ok": false, "error": e }),
   }
 }
+
+/* ------------------------------------------------------------ AI agent and MCP */
+
+use super::agent::{self, ChatInfo, Notify};
+
+#[tauri::command]
+pub fn agent_settings_get() -> Value {
+  agent::settings_view()
+}
+
+#[tauri::command]
+pub fn agent_settings_save(input: Value) -> CmdResult<Value> {
+  agent::save_settings(input).map_err(err)
+}
+
+#[tauri::command]
+pub async fn agent_check(input: Value) -> CmdResult<Value> {
+  agent::check(input).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn agent_chats() -> Vec<ChatInfo> {
+  agent::list()
+}
+
+#[tauri::command]
+pub fn agent_chat_get(id: String) -> CmdResult<Value> {
+  agent::get(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn agent_chat_new(title: Option<String>, profiles: Option<Vec<String>>) -> CmdResult<Value> {
+  agent::create(title.as_deref().unwrap_or(""), profiles).map_err(err)
+}
+
+#[tauri::command]
+pub fn agent_chat_update(id: String, input: Value) -> CmdResult<Value> {
+  agent::update(&id, input).map_err(err)
+}
+
+#[tauri::command]
+pub fn agent_chat_delete(id: String) -> CmdResult<()> {
+  agent::delete(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn agent_send(id: String, text: String) -> CmdResult<()> {
+  agent::send(&id, &text).map_err(err)
+}
+
+#[tauri::command]
+pub async fn agent_stop(id: String) -> CmdResult<()> {
+  agent::stop(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn task_test_notice(notify: Notify) -> CmdResult<()> {
+  agent::test_notice(notify).await.map_err(err)
+}
+
+/// What an AI client needs to start the MCP bridge: this program's path.
+#[tauri::command]
+pub fn mcp_command() -> Value {
+  // An AppImage runs from a temporary mount; the file the user keeps is $APPIMAGE.
+  let exe = std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+  json!({ "command": exe.map(|p| p.to_string_lossy().into_owned()), "args": ["--mcp"] })
+}

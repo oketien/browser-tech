@@ -1,6 +1,7 @@
 /**
  * The local API (group I, items 74 to 77): turn it on, its address and token,
- * code that drives a profile, the SDKs and the list of routes.
+ * the MCP server for AI clients (80), code that drives a profile, the SDKs and
+ * the list of routes.
  */
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, Eye, EyeOff, RefreshCw } from "lucide-react";
@@ -9,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { CodeSamples } from "@/components/automation/CodeSamples";
 import { askConfirm } from "@/components/Prompt";
 import { Badge, Button, Card, cx, Field, IconButton, Input, Select, Switch } from "@/components/ui";
+import { agentApi } from "@/lib/agent";
 import { automationApi, ROUTES, useApiStatus, wireApiStatus } from "@/lib/automation";
 import { errorMessage } from "@/lib/ipc";
 import { useProfiles } from "@/lib/profiles";
@@ -144,6 +146,8 @@ export function ApiView() {
           </Field>
         </Card>
 
+        <McpCard url={url} token={token} apiOn={enabled && !!status?.running} />
+
         <Card className="p-5">
           <div className="mb-1 flex items-center gap-3">
             <h2 className="text-sm font-semibold">{t("automation.samples.title")}</h2>
@@ -202,5 +206,82 @@ export function ApiView() {
         </Card>
       </div>
     </div>
+  );
+}
+
+type McpClient = "claudeCode" | "claudeDesktop" | "cursor" | "vscode";
+
+/** The MCP server (80): how AI clients reach it, ready to paste. */
+function McpCard({ url, token, apiOn }: { url: string; token: string; apiOn: boolean }) {
+  const { t } = useTranslation();
+  const settings = useApp((s) => s.settings);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const [client, setClient] = useState<McpClient>("claudeCode");
+  const [reveal, setReveal] = useState(false);
+  const [command, setCommand] = useState<string | null>(null);
+  const { copied, copy } = useCopy();
+  useEffect(() => {
+    void agentApi.mcpCommand().then((c) => setCommand(c.command), () => undefined);
+  }, []);
+  if (!settings) return null;
+  const on = settings.mcpEnabled;
+  const endpoint = `${url}/mcp`;
+  const snippet = (tok: string) => {
+    switch (client) {
+      case "claudeCode":
+        return `claude mcp add --transport http camou-manager ${endpoint} \\\n  --header "Authorization: Bearer ${tok}"`;
+      case "claudeDesktop":
+        return JSON.stringify({ mcpServers: { "camou-manager": { command: command ?? "camou-manager", args: ["--mcp"] } } }, null, 2);
+      case "cursor":
+        return JSON.stringify({ mcpServers: { "camou-manager": { url: endpoint, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2);
+      case "vscode":
+        return JSON.stringify({ servers: { "camou-manager": { type: "http", url: endpoint, headers: { Authorization: `Bearer ${tok}` } } } }, null, 2);
+    }
+  };
+  const shown = snippet(reveal ? token : "•".repeat(12));
+  return (
+    <Card className="p-5">
+      <div className="mb-1 flex items-center gap-3">
+        <h2 className="text-sm font-semibold">{t("automation.mcp.title")}</h2>
+        {on && apiOn ? <Badge color="#10b981">{t("automation.api.running")}</Badge> : <Badge>{t("automation.api.off")}</Badge>}
+        <div className="flex-1" />
+        <Switch checked={on} onChange={(v) => void updateSettings({ mcpEnabled: v })} label={t("automation.mcp.enable")} />
+      </div>
+      <p className="mb-3 text-xs text-muted">{t("automation.mcp.hint")}</p>
+      {!apiOn && <p className="mb-3 text-xs text-warning">{t("automation.mcp.needApi")}</p>}
+      <div className="mb-3 flex items-center gap-2">
+        <code className="rounded bg-panel-2 px-2 py-1 font-mono text-xs select-text">{endpoint}</code>
+        <IconButton label={t("automation.samples.copy")} onClick={() => void copy("mcp-url", endpoint)}>
+          {copied === "mcp-url" ? <Check size={15} /> : <Copy size={15} />}
+        </IconButton>
+      </div>
+      <div className="mb-2 flex flex-wrap gap-1">
+        {(["claudeCode", "claudeDesktop", "cursor", "vscode"] as McpClient[]).map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => setClient(c)}
+            className={cx("h-7 rounded-md border px-2.5 text-xs", c === client ? "border-accent bg-accent/10" : "border-line text-muted")}
+          >
+            {t(`automation.mcp.client_${c}`)}
+          </button>
+        ))}
+      </div>
+      <div className="relative">
+        <pre className="overflow-x-auto rounded-lg bg-panel-2 p-3 pr-20 font-mono text-xs select-text">{shown}</pre>
+        <div className="absolute top-2 right-2 flex gap-1">
+          {client !== "claudeDesktop" && (
+            <IconButton label={reveal ? t("automation.api.hideToken") : t("automation.api.showToken")} onClick={() => setReveal((x) => !x)}>
+              {reveal ? <EyeOff size={14} /> : <Eye size={14} />}
+            </IconButton>
+          )}
+          <IconButton label={t("automation.samples.copy")} onClick={() => void copy("mcp-snippet", snippet(token))}>
+            {copied === "mcp-snippet" ? <Check size={14} /> : <Copy size={14} />}
+          </IconButton>
+        </div>
+      </div>
+      <p className="mt-2 text-xs text-muted">{t(`automation.mcp.where_${client}`)}</p>
+      <p className="mt-1 text-xs text-muted">{client === "claudeDesktop" ? t("automation.mcp.stdioNote") : t("automation.mcp.tokenNote")}</p>
+    </Card>
   );
 }

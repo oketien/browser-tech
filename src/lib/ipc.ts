@@ -44,6 +44,7 @@ export interface Settings {
   apiEnabled: boolean;
   apiPort: number;
   apiToken: string;
+  mcpEnabled: boolean;
   /** Columns and sort of the profile list. */
   profileTable?: { columns?: string[]; sort?: string; desc?: boolean };
 }

@@ -55,6 +55,11 @@ static REDACTIONS: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
     (Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}").unwrap(), "${1} ***"),
     // GitHub tokens anywhere
     (Regex::new(r"\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}").unwrap(), "${1}***"),
+    // AI provider keys (Anthropic, OpenAI and look-alikes)
+    (Regex::new(r"\b(sk-ant-[a-z0-9]+-|sk-proj-|sk-)[A-Za-z0-9_-]{16,}").unwrap(), "${1}***"),
+    // Webhook addresses carry their secret in the path
+    (Regex::new(r"(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[^\s\x22']+").unwrap(), "${1}***"),
+    (Regex::new(r"(api\.telegram\.org/bot|\bbot)\d{5,}:[A-Za-z0-9_-]{20,}").unwrap(), "${1}***"),
   ]
 });
 
@@ -285,6 +290,15 @@ mod tests {
   fn redacts_proxy_list_format() {
     assert_eq!(redact("proxy 1.2.3.4:8080:bob:hunter2 ok"), "proxy 1.2.3.4:8080:bob:*** ok");
     assert_eq!(redact("gate.example.com:7000:user-1:pa55"), "gate.example.com:7000:user-1:***");
+  }
+
+  #[test]
+  fn redacts_ai_keys_and_webhooks() {
+    assert_eq!(redact("key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"), "key sk-ant-api03-***");
+    assert_eq!(redact("x sk-proj-AbCdEfGhIjKlMnOpQrStUv y"), "x sk-proj-*** y");
+    assert_eq!(redact("https://hooks.slack.com/services/T000/B000/XXXX failed"), "https://hooks.slack.com/services/*** failed");
+    assert_eq!(redact("https://discord.com/api/webhooks/123/abc"), "https://discord.com/api/webhooks/***");
+    assert_eq!(redact("https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage"), "https://api.telegram.org/bot***/sendMessage");
   }
 
   #[test]

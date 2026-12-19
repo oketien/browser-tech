@@ -1,6 +1,7 @@
-//! Scheduled tasks (79): a recipe run, with its profiles and values, started
-//! by the clock (every so often, daily, once, a cron line) or each time the
-//! app starts.
+//! Scheduled tasks (79, 81): a recipe run with its profiles and values, or an
+//! AI agent with its instructions, started by the clock (every so often,
+//! daily, once, a cron line) or each time the app starts. A task can post a
+//! notice when it ends (Slack, Discord, Telegram, a webhook).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::Emitter;
 
+use super::agent::{self, AgentTask, Chat, Notify, Report};
 use super::runs::{self, Run, RunRequest};
 use super::schedule::{next_run, Cron, Schedule};
 use crate::paths;
@@ -33,6 +35,8 @@ pub struct Summary {
   pub failed: u32,
   pub rows: u32,
   pub finished_at: Option<DateTime<Utc>>,
+  /// An agent task: what the agent said at the end.
+  pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,9 +45,12 @@ pub struct Task {
   pub id: String,
   pub name: String,
   pub enabled: bool,
-  /// What it does: "recipe" for now.
+  /// What it does: "recipe" (run) or "agent" (agent).
   pub kind: String,
   pub run: RunRequest,
+  pub agent: AgentTask,
+  /// Where to say that it ended.
+  pub notify: Notify,
   pub schedule: Schedule,
   /// A time missed while the app was closed runs once when it opens.
   pub catch_up: bool,
@@ -61,6 +68,8 @@ impl Default for Task {
       enabled: true,
       kind: "recipe".into(),
       run: RunRequest::default(),
+      agent: AgentTask::default(),
+      notify: Notify::default(),
       schedule: Schedule::default(),
       catch_up: false,
       last_run_at: None,
@@ -101,9 +110,10 @@ fn clean(mut t: Task) -> Result<Task> {
   if t.name.is_empty() {
     return Err(coded("bad_request", "give the task a name"));
   }
-  if t.kind != "recipe" {
+  if t.kind != "recipe" && t.kind != "agent" {
     return Err(coded("bad_request", format!("unknown task kind \"{}\"", t.kind)));
   }
+  t.notify.clean()?;
   t.schedule.clean(KINDS);
   if t.schedule.kind == "cron" {
     Cron::parse(&t.schedule.cron).map_err(|e| coded("bad_request", format!("the cron line is not valid: {e}")))?;
@@ -111,6 +121,15 @@ fn clean(mut t: Task) -> Result<Task> {
   if t.schedule.kind == "once" && t.schedule.once_at.is_none() {
     return Err(coded("bad_request", "pick when the task runs"));
   }
+  if t.kind == "agent" {
+    t.agent.prompt = t.agent.prompt.trim().to_string();
+    if t.agent.prompt.is_empty() {
+      return Err(coded("bad_request", "write what the agent should do"));
+    }
+    t.run = RunRequest::default();
+    return Ok(t);
+  }
+  t.agent = AgentTask::default();
   super::recipes::find(&t.run.recipe_id)?;
   if t.run.profile_ids.is_empty() && t.run.group_ids.is_empty() && t.run.tags.is_empty() {
     return Err(coded("bad_request", "pick at least one profile, group or tag"));
@@ -271,7 +290,7 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<()> {
 
 /// Tasks that use a recipe, so deleting it can say what stops working.
 pub fn using_recipe(recipe_id: &str) -> Vec<String> {
-  TASKS.lock().tasks.iter().filter(|t| t.run.recipe_id == recipe_id).map(|t| t.name.clone()).collect()
+  TASKS.lock().tasks.iter().filter(|t| t.kind == "recipe" && t.run.recipe_id == recipe_id).map(|t| t.name.clone()).collect()
 }
 
 /// Turns off the tasks of a deleted recipe: left on, each would fail at
@@ -280,7 +299,7 @@ pub fn recipe_deleted(recipe_id: &str) -> Vec<String> {
   let mut names = Vec::new();
   {
     let mut all = TASKS.lock();
-    for t in all.tasks.iter_mut().filter(|t| t.run.recipe_id == recipe_id && t.enabled) {
+    for t in all.tasks.iter_mut().filter(|t| t.kind == "recipe" && t.run.recipe_id == recipe_id && t.enabled) {
       t.enabled = false;
       t.next_run_at = None;
       names.push(t.name.clone());
@@ -296,17 +315,21 @@ pub fn recipe_deleted(recipe_id: &str) -> Vec<String> {
   names
 }
 
-/// Runs a task now; returns the run's id.
+/// Runs a task now; returns the run's id (an agent task: its chat's id).
 pub fn start(id: &str, source: &str) -> Result<String> {
   if let Some(run) = RUNNING.lock().get(id) {
     return Err(coded("busy", format!("the task is already running (run {run})")));
   }
   let task = TASKS.lock().tasks.iter().find(|t| t.id == id).cloned().ok_or_else(|| coded("not_found", "no such task"))?;
-  let mut req = task.run.clone();
-  req.source = source.to_string();
-  req.task_id = Some(task.id.clone());
-  req.task_name = task.name.clone();
-  let run_id = runs::start(req)?;
+  let run_id = if task.kind == "agent" {
+    agent::run_task(&task.id, &task.name, &task.agent)?
+  } else {
+    let mut req = task.run.clone();
+    req.source = source.to_string();
+    req.task_id = Some(task.id.clone());
+    req.task_name = task.name.clone();
+    runs::start(req)?
+  };
   RUNNING.lock().insert(task.id.clone(), run_id.clone());
   {
     let mut all = TASKS.lock();
@@ -327,12 +350,64 @@ pub fn start(id: &str, source: &str) -> Result<String> {
 
 pub fn stop(id: &str) -> Result<()> {
   let run = RUNNING.lock().get(id).cloned().ok_or_else(|| coded("not_found", "the task is not running"))?;
+  let is_agent = TASKS.lock().tasks.iter().any(|t| t.id == id && t.kind == "agent");
+  if is_agent {
+    tauri::async_runtime::spawn(async move {
+      if let Err(e) = agent::stop(&run).await {
+        tracing::warn!("could not stop the agent: {e:#}");
+      }
+    });
+    return Ok(());
+  }
   runs::cancel(&run)
 }
 
-/// A task's run ended: note how it went.
+/// Notices are written in the app's language.
+fn english() -> bool {
+  crate::settings::get().language == "en"
+}
+
+fn notice_of(task_id: &str) -> Option<(String, Notify)> {
+  TASKS.lock().tasks.iter().find(|t| t.id == task_id).map(|t| (t.name.clone(), t.notify.clone()))
+}
+
+/// A task's run ended: note how it went, and say so where the task wants.
 pub fn finished(run: &Run) {
   let Some(task_id) = run.task_id.as_deref() else { return };
   RUNNING.lock().remove(task_id);
-  set_last(task_id, Summary { run_id: run.id.clone(), state: run.state.clone(), ok: run.ok, failed: run.failed, rows: run.rows, finished_at: run.finished_at });
+  set_last(task_id, Summary { run_id: run.id.clone(), state: run.state.clone(), ok: run.ok, failed: run.failed, rows: run.rows, finished_at: run.finished_at, text: String::new() });
+  if let Some((name, n)) = notice_of(task_id) {
+    let ok = run.failed == 0 && run.state == "done";
+    let summary = if english() {
+      format!("{} · {} ok, {} failed, {} rows of data", run.state, run.ok, run.failed, run.rows)
+    } else {
+      format!("{} · {} thành công, {} lỗi, {} dòng dữ liệu", run.state, run.ok, run.failed, run.rows)
+    };
+    let errors: Vec<String> = run.profiles.iter().filter_map(|p| p.error.as_ref().map(|e| format!("{}: {e}", p.profile_name))).take(5).collect();
+    agent::notify(&n, Report { task: name, kind: "recipe".into(), ok, state: run.state.clone(), summary, text: errors.join("\n"), run_id: run.id.clone() });
+  }
+}
+
+/// An agent task's chat ended.
+pub fn agent_finished(task_id: &str, chat: &Chat, stop: &str) {
+  RUNNING.lock().remove(task_id);
+  let state = if stop == "done" { "done".to_string() } else { stop.to_string() };
+  set_last(task_id, Summary { run_id: chat.id.clone(), state: state.clone(), finished_at: Some(Utc::now()), text: chat.result.chars().take(2000).collect(), ..Default::default() });
+  if let Some((name, n)) = notice_of(task_id) {
+    let ok = stop == "done";
+    let en = english();
+    let summary = match (stop, en) {
+      ("done", false) => "trợ lý AI đã xong".to_string(),
+      ("done", true) => "the AI agent is done".to_string(),
+      ("cancelled", false) => "đã dừng".to_string(),
+      ("cancelled", true) => "stopped".to_string(),
+      ("max_steps", false) => "dừng vì chạm giới hạn số bước".to_string(),
+      ("max_steps", true) => "stopped at the step limit".to_string(),
+      ("refusal", false) => "mô hình từ chối yêu cầu".to_string(),
+      ("refusal", true) => "the model declined".to_string(),
+      (_, false) => format!("lỗi: {}", chat.error.clone().unwrap_or_default()),
+      (_, true) => format!("error: {}", chat.error.clone().unwrap_or_default()),
+    };
+    agent::notify(&n, Report { task: name, kind: "agent".into(), ok, state, summary, text: chat.result.clone(), run_id: chat.id.clone() });
+  }
 }

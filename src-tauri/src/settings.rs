@@ -94,6 +94,8 @@ pub struct Settings {
   pub api_port: u16,
   /// What a script sends to use the API; made when the API is first turned on.
   pub api_token: String,
+  /// The MCP server at /mcp on the API, for AI agents (on with the API).
+  pub mcp_enabled: bool,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -141,6 +143,7 @@ impl Default for Settings {
       api_enabled: false,
       api_port: DEFAULT_API_PORT,
       api_token: String::new(),
+      mcp_enabled: true,
       extra: BTreeMap::new(),
     }
   }

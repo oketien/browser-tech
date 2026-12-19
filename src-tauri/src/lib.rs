@@ -6,6 +6,7 @@ mod default_browser;
 mod diagnostics;
 mod engine;
 mod logging;
+mod mcp_stdio;
 mod paths;
 mod profiles;
 mod settings;
@@ -199,6 +200,18 @@ pub fn run() {
       profiles::commands::robot_stop,
       profiles::commands::robot_log,
       profiles::commands::robot_clear_log,
+      automation::commands::agent_settings_get,
+      automation::commands::agent_settings_save,
+      automation::commands::agent_check,
+      automation::commands::agent_chats,
+      automation::commands::agent_chat_get,
+      automation::commands::agent_chat_new,
+      automation::commands::agent_chat_update,
+      automation::commands::agent_chat_delete,
+      automation::commands::agent_send,
+      automation::commands::agent_stop,
+      automation::commands::task_test_notice,
+      automation::commands::mcp_command,
       automation::commands::recipes_list,
       automation::commands::recipe_save,
       automation::commands::recipe_delete,
@@ -323,4 +336,9 @@ pub fn run() {
     _ => {}
     }
   });
+}
+
+/// `camou-manager --mcp`: the MCP bridge on stdio, without the window.
+pub fn mcp_stdio() {
+  mcp_stdio::run()
 }

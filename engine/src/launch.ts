@@ -363,6 +363,22 @@ function writeChromiumLocalState(userDataDir: string, doh: string | null) {
   fs.writeFileSync(file, JSON.stringify(state));
 }
 
+/** A browser closed from here (Playwright) still leaves "Crashed" in its
+ * profile, and Chromium then offers to restore the pages on the next start.
+ * The last run ended as the app saw it (a real crash is caught when it
+ * happens), so the profile starts as if it had closed cleanly. */
+export function markCleanExit(userDataDir: string) {
+  const file = path.join(userDataDir, "Default", "Preferences");
+  try {
+    const prefs = JSON.parse(fs.readFileSync(file, "utf8")) as { profile?: Record<string, unknown> };
+    if (prefs.profile?.exit_type === "Normal" && prefs.profile?.exited_cleanly === true) return;
+    prefs.profile = { ...(prefs.profile ?? {}), exit_type: "Normal", exited_cleanly: true };
+    fs.writeFileSync(file, JSON.stringify(prefs));
+  } catch {
+    /* a new profile has no Preferences yet */
+  }
+}
+
 function managedOf(v: unknown): bookmarks.Managed | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
@@ -675,6 +691,7 @@ export async function launch(p: LaunchParams) {
     }
     if (engine === "camouwolf") {
       writeChromiumLocalState(userDataDir, doh);
+      markCleanExit(userDataDir);
       if (p.adblock !== false) await ensureWolfAddons();
       const sandbox = wolfSandbox !== false;
       try {
