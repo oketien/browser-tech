@@ -127,22 +127,38 @@ fn file() -> PathBuf {
   paths::get().root.join("proxies.json")
 }
 
+/// Kept sealed in the file (see vault.rs).
+const SECRET_FIELDS: &[&str] = &["*.username", "*.password", "*.config", "*.rotateUrl"];
+
 pub fn load() {
+  let mut reseal = false;
   let list: Vec<ProxyEntry> = match std::fs::read(file()) {
-    Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-      let backup = file().with_extension(format!("broken-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
-      let _ = std::fs::copy(file(), &backup);
-      tracing::warn!("proxies.json unreadable ({e}); kept a copy at {}", backup.display());
-      Vec::new()
-    }),
+    Ok(bytes) => match crate::vault::from_slice_sealed::<Vec<ProxyEntry>>(&bytes, SECRET_FIELDS) {
+      Ok((list, found)) => {
+        reseal = found.plain > 0 && crate::vault::ready();
+        list
+      }
+      Err(e) => {
+        let backup = file().with_extension(format!("broken-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
+        let _ = std::fs::copy(file(), &backup);
+        tracing::warn!("proxies.json unreadable ({e}); kept a copy at {}", backup.display());
+        Vec::new()
+      }
+    },
     Err(_) => Vec::new(),
   };
+  if reseal {
+    // Passwords from before the vault: sealed now.
+    if let Err(e) = save(&list) {
+      tracing::warn!("could not seal the proxy library: {e:#}");
+    }
+  }
   *PROXIES.write() = list;
 }
 
 fn save(list: &[ProxyEntry]) -> Result<()> {
-  // Passwords inside: only this user may read it.
-  paths::write_atomic(&file(), &serde_json::to_vec_pretty(list)?)?;
+  // Passwords sealed, and the file readable by this user only.
+  paths::write_atomic(&file(), &crate::vault::to_vec_sealed(&list, SECRET_FIELDS)?)?;
   Ok(())
 }
 

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CommandPalette } from "@/components/CommandPalette";
 import { PromptHost } from "@/components/Prompt";
 import { BugReportDialog, ErrorBoundary, Onboarding, OpenLinkDialog, TipBanner, Toasts, WhatsNew } from "@/components/Overlays";
+import { checkVault } from "@/components/security/SecuritySettings";
 import { LiveViewers } from "@/components/live/LiveViewers";
 import { MirrorBar, MirrorDialog } from "@/components/live/Mirror";
 import { ShareDialog } from "@/components/live/ShareDialog";
@@ -159,6 +160,7 @@ export default function App() {
   useBackendEvents();
   useStartup();
   useEffect(() => wireLive(), []);
+  useEffect(() => void checkVault(), []);
 
   return (
     <div className="flex h-full flex-col">

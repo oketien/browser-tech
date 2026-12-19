@@ -60,16 +60,103 @@ static REDACTIONS: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
     // Webhook addresses carry their secret in the path
     (Regex::new(r"(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[^\s\x22']+").unwrap(), "${1}***"),
     (Regex::new(r"(api\.telegram\.org/bot|\bbot)\d{5,}:[A-Za-z0-9_-]{20,}").unwrap(), "${1}***"),
+    // Tunnel links: the part before @ is the password (VLESS, Trojan, SS...),
+    // and a VMess link is all secret.
+    (Regex::new(r"(?i)\b(vless|trojan|ss|hysteria2?|hy2|tuic)://[^@\s/]+@").unwrap(), "${1}://***@"),
+    (Regex::new(r"(?i)\bvmess://[A-Za-z0-9+/=_-]{8,}").unwrap(), "vmess://***"),
+    // A share link's key, after # (J3)
+    (Regex::new(r"([#&]k=)[A-Za-z0-9_-]{16,}").unwrap(), "${1}***"),
+    // A browser's control socket (Playwright, CDP) works for whoever has it.
+    (Regex::new(r"(wss?://(?:127\.0\.0\.1|localhost|\[::1\]):\d+/(?:devtools/browser/)?)[0-9A-Fa-f-]{20,}").unwrap(), "${1}***"),
   ]
 });
 
+/// Secrets the app knows by value (proxy passwords, tokens, keys), hidden
+/// wherever they turn up, whatever the line around them looks like.
+static KNOWN: Lazy<parking_lot::RwLock<std::collections::BTreeSet<String>>> = Lazy::new(Default::default);
+/// A matcher for all of KNOWN, made again after it grows.
+static MATCHER: Lazy<parking_lot::RwLock<Option<aho_corasick::AhoCorasick>>> = Lazy::new(Default::default);
+/// Most values remembered: a library of tens of thousands of proxies keeps
+/// the first ones rather than slowing every line down.
+const KNOWN_MAX: usize = 20_000;
+
+/// Hide `secret` from the log from now on. Short values (and short numbers)
+/// are left out: they would hide ordinary words, ports and counts.
+pub fn hide(secret: &str) {
+  let s = secret.trim();
+  let digits = s.chars().all(|c| c.is_ascii_digit());
+  if s.chars().count() < 6 || (digits && s.len() < 10) || s.len() > 4096 || s.contains('\n') {
+    return;
+  }
+  if KNOWN.read().contains(s) {
+    return;
+  }
+  let mut known = KNOWN.write();
+  if known.len() < KNOWN_MAX && known.insert(s.to_string()) {
+    *MATCHER.write() = None;
+  }
+}
+
+fn hide_known(text: &str) -> String {
+  if KNOWN.read().is_empty() {
+    return text.to_string();
+  }
+  if MATCHER.read().is_none() {
+    let known = KNOWN.read();
+    // Leftmost-longest: a secret that holds another one goes whole.
+    let built = aho_corasick::AhoCorasick::builder().match_kind(aho_corasick::MatchKind::LeftmostLongest).build(known.iter());
+    *MATCHER.write() = built.ok();
+  }
+  match MATCHER.read().as_ref() {
+    Some(m) => {
+      let mut out = String::with_capacity(text.len());
+      m.replace_all_with(text, &mut out, |_, _, dst| {
+        dst.push_str("***");
+        true
+      });
+      out
+    }
+    None => text.to_string(),
+  }
+}
+
 /// Hide secrets in a line of text.
 pub fn redact(input: &str) -> String {
-  let mut out = input.to_string();
+  let mut out = hide_known(input);
   for (re, replacement) in REDACTIONS.iter() {
     out = re.replace_all(&out, *replacement).into_owned();
   }
   out
+}
+
+/// Log files from before a secret was known (or before a rule existed) are
+/// read again once and rewritten without it. Today's file is left: the
+/// logger is writing to it.
+pub fn scrub_old_files() {
+  let dir = paths::get().logs_dir.clone();
+  let marker = dir.join(".scrubbed-v1");
+  if marker.exists() {
+    return;
+  }
+  let today = format!("{FILE_PREFIX}.{}", chrono::Local::now().format("%Y-%m-%d"));
+  let mut changed = 0;
+  if let Ok(entries) = std::fs::read_dir(&dir) {
+    for entry in entries.flatten() {
+      let name = entry.file_name().to_string_lossy().into_owned();
+      if !name.starts_with(FILE_PREFIX) || name == today {
+        continue;
+      }
+      let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+      let clean: String = text.split_inclusive('\n').map(redact).collect();
+      if clean != text && paths::write_atomic(&entry.path(), clean.as_bytes()).is_ok() {
+        changed += 1;
+      }
+    }
+  }
+  let _ = paths::write_atomic(&marker, b"");
+  if changed > 0 {
+    tracing::info!(files = changed, "removed secrets from older log files");
+  }
 }
 
 struct MessageVisitor {
@@ -163,7 +250,7 @@ pub fn init(level: &str) {
     .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
     .with_writer(move || RedactingWriter(non_blocking.clone()));
 
-  let stderr_layer = cfg!(debug_assertions).then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+  let stderr_layer = cfg!(debug_assertions).then(|| tracing_subscriber::fmt::layer().with_writer(|| RedactingWriter(std::io::stderr())));
 
   let _ = tracing_subscriber::registry()
     .with(filter)
@@ -306,6 +393,18 @@ mod tests {
     assert_eq!(redact(r#"{"password": "abc", "x": 1}"#), r#"{"password": "***", "x": 1}"#);
     assert_eq!(redact("token=abcdef&x=1"), "token=***&x=1");
     assert_eq!(redact("Authorization: Bearer abcdefghijk"), "Authorization: ***");
+  }
+
+  #[test]
+  fn redacts_known_values_tunnels_and_share_keys() {
+    super::hide("p4ss word!");
+    super::hide("1234");
+    assert_eq!(redact("login failed for bob p4ss word! at 10:00"), "login failed for bob *** at 10:00");
+    assert_eq!(redact("port 1234 open"), "port 1234 open");
+    assert_eq!(redact("vless://5f1c2d3e-aaaa@host:443?x=1"), "vless://***@host:443?x=1");
+    assert_eq!(redact("vmess://eyJhZGQiOiJ4In0= next"), "vmess://*** next");
+    assert_eq!(redact("https://s.example/s/ab#k=QGJcomUNyGmqHp3dfI2zXtctkDAV"), "https://s.example/s/ab#k=***");
+    assert_eq!(redact("ws://127.0.0.1:41851/2bb1564982401558d5a42e028f5c16c9"), "ws://127.0.0.1:41851/***");
   }
 
   #[test]

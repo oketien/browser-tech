@@ -119,15 +119,23 @@ pub fn init(app: &AppHandle) {
 }
 
 fn load() -> Result<()> {
+  let mut reseal_library = false;
   let mut library: Library = match std::fs::read(library_file()) {
-    Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-      let backup = library_file().with_extension(format!("broken-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
-      let _ = std::fs::copy(library_file(), &backup);
-      tracing::warn!("library.json unreadable ({e}); kept a copy at {}", backup.display());
-      Library::default()
-    }),
+    Ok(bytes) => match crate::vault::from_slice_sealed::<Library>(&bytes, LIBRARY_SECRETS) {
+      Ok((lib, found)) => {
+        reseal_library = found.plain > 0;
+        lib
+      }
+      Err(e) => {
+        let backup = library_file().with_extension(format!("broken-{}.json", Utc::now().format("%Y%m%d-%H%M%S")));
+        let _ = std::fs::copy(library_file(), &backup);
+        tracing::warn!("library.json unreadable ({e}); kept a copy at {}", backup.display());
+        Library::default()
+      }
+    },
     Err(_) => Library::default(),
   };
+  let mut reseal = Vec::new();
   let seeded = library.seeded;
   library.seed(settings::get().language == "vi");
   library.sanitize();
@@ -147,7 +155,10 @@ fn load() -> Result<()> {
       continue;
     }
     match read_profile(&path) {
-      Ok(mut p) => {
+      Ok((mut p, plain)) => {
+        if plain {
+          reseal.push(name.clone());
+        }
         p.id = name.clone();
         sanitize_profile(&mut p);
         if p.group_id.as_deref().is_some_and(|g| !library.has_group(g)) {
@@ -166,26 +177,44 @@ fn load() -> Result<()> {
   let mut store = STORE.write();
   store.profiles = profiles;
   store.library = library;
-  if !seeded {
+  if !seeded || (reseal_library && crate::vault::ready()) {
     save_library(&store.library)?;
+  }
+  if crate::vault::ready() && !reseal.is_empty() {
+    // Secrets from before the vault: sealed now.
+    for id in &reseal {
+      if let Some(p) = store.profiles.get(id) {
+        if let Err(e) = write_profile(p) {
+          tracing::warn!(profile = %id, "could not seal the profile's secrets: {e:#}");
+        }
+      }
+    }
+    tracing::info!(count = reseal.len(), "sealed profile secrets in the vault");
   }
   Ok(())
 }
 
-fn read_profile(dir: &Path) -> Result<Profile> {
+/// What a profile file keeps sealed with the vault (see vault.rs); a locked
+/// profile keeps them in secrets.enc instead.
+const PROFILE_SECRETS: &[&str] = &["proxy.username", "proxy.password", "proxy.config", "notes", "totp.*.secret"];
+/// Templates carry a proxy too.
+const LIBRARY_SECRETS: &[&str] = &["templates.*.settings.proxy.username", "templates.*.settings.proxy.password", "templates.*.settings.proxy.config"];
+
+/// A profile from its folder, and whether it held secrets in plain.
+fn read_profile(dir: &Path) -> Result<(Profile, bool)> {
   let bytes = std::fs::read(dir.join("profile.json"))?;
-  let mut p: Profile = serde_json::from_slice(&bytes)?;
+  let (mut p, found): (Profile, _) = crate::vault::from_slice_sealed(&bytes, PROFILE_SECRETS)?;
   if p.lock.is_some() {
     // Whatever a hand edit left in the file, a locked profile shows nothing.
     p.take_secrets();
   }
-  Ok(p)
+  Ok((p, found.plain > 0))
 }
 
 /* ------------------------------------------------------------ saving */
 
 fn save_library(lib: &Library) -> Result<()> {
-  paths::write_atomic(&library_file(), &serde_json::to_vec_pretty(lib)?)?;
+  paths::write_atomic(&library_file(), &crate::vault::to_vec_sealed(lib, LIBRARY_SECRETS)?)?;
   Ok(())
 }
 
@@ -202,7 +231,7 @@ pub(crate) fn write_profile(p: &Profile) -> Result<()> {
       paths::write_atomic(&dir.join("secrets.enc"), &secure::seal(key, &bytes))?;
     }
   }
-  paths::write_atomic(&dir.join("profile.json"), &serde_json::to_vec_pretty(&disk)?)?;
+  paths::write_atomic(&dir.join("profile.json"), &crate::vault::to_vec_sealed(&disk, PROFILE_SECRETS)?)?;
   Ok(())
 }
 
@@ -1746,7 +1775,7 @@ pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String], team: Optio
         }
         d
       };
-      paths::write_atomic(&dir.join("profile.json"), &serde_json::to_vec_pretty(&disk)?)?;
+      paths::write_atomic(&dir.join("profile.json"), &crate::vault::to_vec_sealed(&disk, PROFILE_SECRETS)?)?;
       store.profiles.insert(id.clone(), p);
     }
     changed.push(id);

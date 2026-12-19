@@ -89,3 +89,6 @@
 - Đồng bộ thao tác: thao tác trên một profile, các profile khác làm theo (bấm, gõ, chọn, cuộn, tab, link), có trễ ngẫu nhiên; theo dõi số thao tác đã làm và bỏ lỡ của từng profile.
 - Chia sẻ phiên đang mở bằng link: người nhận xem hoặc điều khiển (nếu cho phép) qua trình duyệt hoặc ứng dụng; mã hóa đầu-cuối, máy chủ không xem được. Đặt hạn, đổi quyền điều khiển, dừng bất cứ lúc nào; gửi thẳng cho người cùng team.
 - Máy chủ Camou Sync tắt hẳn sau vài giây khi được yêu cầu dừng; ứng dụng kết nối lại trong vài giây khi máy chủ khởi động lại.
+- Két mã hóa: mật khẩu proxy, mã 2FA, ghi chú, token, khóa AI và khóa đồng bộ được mã hóa trước khi ghi ra đĩa, khóa giữ trong két của hệ điều hành. Dữ liệu cũ được mã hóa ở lần mở đầu. Cài đặt → Bảo mật cho biết khóa ở đâu và xử lý khi két khóa hoặc mất.
+- Nhật ký ẩn mọi mật khẩu, token và khóa đã lưu, link proxy và link chia sẻ; log cũ được quét lại.
+- Thư mục dữ liệu và file mới (cả của trình duyệt) chỉ tài khoản của bạn đọc được.

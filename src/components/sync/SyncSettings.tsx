@@ -1004,7 +1004,15 @@ export function SyncSettings() {
   return (
     <section id="settings-sync" className="scroll-mt-4 space-y-4">
       <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">{t("settings.sections.sync")}</h2>
-      {!account ? (
+      {!account && status?.vaultLocked ? (
+        <Card className="px-5 py-4 text-sm">
+          <div className="font-medium">{t("sync.vaultLocked")}</div>
+          <p className="mt-1 text-xs text-muted">{t("sync.vaultLockedHint")}</p>
+          <Button size="sm" className="mt-3" onClick={() => useApp.getState().navigate("settings", "security")}>
+            {t("security.open")}
+          </Button>
+        </Card>
+      ) : !account ? (
         <>
           {status?.state === "signed_out" && status.error && (
             <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">{t("sync.signedOutRemotely")}</p>

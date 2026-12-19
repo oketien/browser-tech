@@ -54,6 +54,8 @@ export interface SyncStatus {
   config: SyncConfig;
   waitingDeviceLogin: boolean;
   teams: TeamInfo[];
+  /** Signed in, but the vault that holds the account's key is shut. */
+  vaultLocked?: boolean;
 }
 
 export type TeamRole = "owner" | "admin" | "member" | "viewer";

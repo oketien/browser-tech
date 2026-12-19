@@ -290,12 +290,33 @@ function emit(s: Session, state: RunState, extra: Record<string, unknown> = {}) 
 function ephemeralRoot(): string {
   if (process.platform === "linux" && fs.existsSync("/dev/shm")) {
     const dir = path.join("/dev/shm", `camou-manager-${os.userInfo().uid}`);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    return dir;
+    if (privateDir(dir)) return dir;
+    log("warn", `${dir} is not this user's own; using the data folder for throwaway profiles`);
   }
   const dir = path.join(TMP_DIR, "ephemeral");
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
+}
+
+/**
+ * Makes `dir` (in a folder every user can write to) or checks the one there:
+ * a real folder, not a link, owned by this user, closed to others. Someone
+ * else could have made it first to read or swap what goes in it.
+ */
+export function privateDir(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") return false;
+  }
+  try {
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.()) return false;
+    if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function removeQuietly(dir: string | null) {

@@ -241,10 +241,27 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Người xem không cần cài app: mở link bằng trình duyệt (trang xem riêng, chặt CSP, cần https hoặc localhost). Trong app: Team → Phiên chia sẻ → Mở link. Gửi thẳng cho người cùng team (ghi chú bọc bằng khóa công khai của họ), hiện trong "Được gửi cho bạn" kèm thông báo.
    - Đã thử trên máy chủ thật: chia sẻ Camouwolf, xem và điều khiển bằng trang web trong Camoucat và bằng app cùng lúc (2 người xem), chỉ xem chặn được thao tác, dừng từ hộp thoại, đóng profile, người vào muộn bị từ chối. Mời người trong team có trong kiểm thử máy chủ (chưa thử bằng 2 bản app).
 
-## K. Bảo mật
-89. Lưu mật khẩu và khóa bí mật vào két mã hóa
-90. Ẩn mật khẩu và token trong log
-91. Quyền truy cập file an toàn
+## K. Bảo mật (89–91 xong 19/12/2026)
+89. Lưu mật khẩu và khóa bí mật vào két mã hóa (xong: src-tauri/src/vault.rs, Cài đặt → Bảo mật)
+   - Khóa ngẫu nhiên 32 byte giữ trong két của hệ điều hành (Secret Service trên Linux, Keychain trên macOS, Credential Manager trên Windows). Bản portable, máy không có két, hoặc CAMOU_VAULT_STORE=file thì giữ trong vault.key (0600) cạnh dữ liệu; lần sau két dùng được thì khóa tự chuyển vào két.
+   - Mã hóa XChaCha20-Poly1305 từng trường trước khi ghi ra đĩa: tài khoản và mật khẩu proxy, cấu hình proxy (link VLESS, VMess, WireGuard…), link đổi IP, ghi chú, mã 2FA, tài khoản proxy trong mẫu, token API và GitHub, khóa Anthropic và OpenAI, token và khóa riêng của tài khoản đồng bộ, bản gốc đồng bộ (cả file). Dữ liệu cũ dạng chữ thường được mã hóa ở lần mở đầu tiên.
+   - Két chưa mở được (két hệ thống đang khóa hoặc không trả lời sau 20 giây): giữ nguyên giá trị đã mã hóa, không ghi đè, đồng bộ tạm dừng, Cài đặt → Đồng bộ báo chờ két thay vì đòi đăng nhập lại. Két trả lời muộn (người dùng mở khóa sau) thì app đề nghị khởi động lại.
+   - Mất khóa (két hệ thống bị xóa, dữ liệu chép từ máy khác): báo rõ, Thử lại hoặc Tạo két mới (bỏ các giá trị cũ, profile và cookie vẫn còn).
+   - Không mã hóa: api.json (SDK cần đọc token), công thức tự động hóa và lịch sử trò chuyện với AI.
+   - Đã thử: dữ liệu thật của các nhóm trước (9 proxy, 4 profile có mật khẩu, tài khoản đồng bộ, 26 bản gốc) được mã hóa hết; không có két thì dùng vault.key; có gnome-keyring riêng thì khóa chuyển vào két; két khóa thì app báo, không ghi đè file nào, mở khóa xong đề nghị khởi động lại và mở được; profile chạy qua proxy HTTP có đăng nhập vẫn vào web được.
+90. Ẩn mật khẩu và token trong log (xong: src-tauri/src/logging.rs)
+   - Ngoài các mẫu cũ (mật khẩu, token, Bearer, khóa trong URL…), mọi giá trị bí mật app đọc từ két đều được thay bằng *** ở bất cứ đâu trong log (Aho-Corasick, tối đa 20.000 giá trị). Thêm mẫu cho link proxy VLESS/Trojan/SS/Hysteria/TUIC/VMess, khóa trong link chia sẻ (#k=) và đường điều khiển nội bộ của trình duyệt.
+   - Log in ra terminal cũng được ẩn. Các file log cũ được quét và ẩn một lần.
+91. Quyền truy cập file an toàn (xong: src-tauri/src/paths.rs, engine/src/config.ts, engine/src/launch.ts)
+   - umask 077 cho app, engine và trình duyệt: file mới chỉ chủ đọc được. Thư mục dữ liệu 0700 mỗi lần mở; dữ liệu cũ được thu quyền một lần (không theo symlink, chỉ file của người dùng hiện tại).
+   - Thư mục tạm trong /dev/shm được kiểm tra chủ sở hữu, không phải symlink, quyền 0700; không đạt thì dùng thư mục tạm riêng của app.
+   - Windows: dữ liệu trong AppData của người dùng; bản portable được giới hạn cho người dùng, SYSTEM và Administrators bằng icacls (chưa thử trên Windows).
+   - Hạn chế còn lại của nhóm K (xem lại ở nhóm L và khi thử trên Windows, macOS):
+     - Chưa thử két trên Windows (Credential Manager, icacls cho bản portable) và macOS (Keychain).
+     - Khi khóa nằm trong vault.key (bản portable, máy không có két) thì kém an toàn hơn: khóa nằm cạnh dữ liệu, chỉ được bảo vệ bằng quyền file.
+     - api.json vẫn để chữ thường có chủ đích (SDK cần đọc token); chỉ chủ đọc được.
+     - Công thức tự động hóa và lịch sử trò chuyện với AI chưa mã hóa.
+     - Khi máy tải nặng, engine có thể mất 50–90 giây mới sẵn sàng (chờ đọc module từ đĩa, không do nhóm K); nên xem lại thời gian chờ engine khi đóng gói.
 
 ## L. Đóng gói, kiểm thử, phát hành
 

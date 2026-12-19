@@ -71,8 +71,23 @@ fn settings_file() -> PathBuf {
   dir().join("settings.json")
 }
 
+/// Kept sealed in the file (see vault.rs).
+const SECRET_FIELDS: &[&str] = &["anthropicKey", "openaiKey"];
+
 pub fn settings() -> AgentSettings {
-  std::fs::read(settings_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+  let Some((s, found)) = std::fs::read(settings_file()).ok().and_then(|b| crate::vault::from_slice_sealed::<AgentSettings>(&b, SECRET_FIELDS).ok()) else {
+    return AgentSettings::default();
+  };
+  if found.plain > 0 && crate::vault::ready() {
+    // Keys from before the vault: sealed now.
+    let _ = write_settings(&s);
+  }
+  s
+}
+
+fn write_settings(s: &AgentSettings) -> Result<()> {
+  paths::write_atomic(&settings_file(), &crate::vault::to_vec_sealed(s, SECRET_FIELDS)?)?;
+  Ok(())
 }
 
 fn hint(key: &str) -> Value {
@@ -139,7 +154,7 @@ pub fn save_settings(input: Value) -> Result<Value> {
   if let Some(n) = input["maxSteps"].as_u64() {
     s.max_steps = n.clamp(1, 500) as u32;
   }
-  paths::write_atomic(&settings_file(), &serde_json::to_vec_pretty(&s)?)?;
+  write_settings(&s)?;
   Ok(settings_view())
 }
 

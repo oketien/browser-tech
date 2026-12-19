@@ -7,6 +7,7 @@ import { ProfileSettingsFields } from "@/components/profiles/BackupSettings";
 import { checkForUpdates } from "@/lib/actions";
 import { api, type DefaultBrowserStatus, type Diagnostics, errorMessage, events, on, type Settings, type Theme, type UpdateProgress } from "@/lib/ipc";
 import { SyncSettings } from "@/components/sync/SyncSettings";
+import { SecuritySettings } from "@/components/security/SecuritySettings";
 import { useApp } from "@/lib/store";
 
 const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
@@ -412,6 +413,8 @@ export function SettingsPage() {
           </Section>
 
           <SyncSettings />
+
+          <SecuritySettings />
 
           <Section id="logs" title={t("settings.sections.logs")}>
             <Field label={t("settings.logLevel")}>

@@ -579,7 +579,8 @@
       "sync_rekey_needed": "The team changed while this was sent; try again.",
       "sync_too_many_shares": "You share 20 sessions at once; stop one first.",
       "share_link": "This is not a share link (it looks like https://…/s/…#k=…).",
-      "share_key": "The link has no key (the part after #). Copy the whole link."
+      "share_key": "The link has no key (the part after #). Copy the whole link.",
+      "vault_locked": "The vault is not open, so sync waits. See Settings → Security."
     },
     "run": {
       "open": "Open",
@@ -765,7 +766,8 @@
       "about": "About",
       "browsers": "Browsers and GeoIP",
       "backup": "Profiles, backup and restore",
-      "sync": "Sync"
+      "sync": "Sync",
+      "security": "Security"
     },
     "language": "Language",
     "languageHint": "Language of the interface and the tray menu.",
@@ -2455,7 +2457,9 @@
       "enable": "Enable",
       "deleteConfirm": "Delete the account {{email}}?",
       "deleteBody": "The account and all its synced data are deleted for good."
-    }
+    },
+    "vaultLocked": "Sync waits for the vault",
+    "vaultLockedHint": "This device is signed in, but the account's key is in a vault that is not open. Do not sign in again: open the vault (see Security) and sync carries on."
   },
   "teams": {
     "refused": "The team did not take the change to \"{{name}}\" (your role does not allow it); the team's copy is back.",
@@ -2701,5 +2705,39 @@
       "elsewhere": "From another device",
       "manage": "Manage"
     }
+  },
+  "security": {
+    "open": "Open Security",
+    "vaultTitle": "Encrypted vault",
+    "vaultHint": "Proxy passwords and configs, 2FA secrets, notes, API tokens, AI keys and the sync key are encrypted before they are written to disk. Data files copied to another computer on their own cannot be read there.",
+    "sealed": "Encrypting",
+    "notSealed": "Not open",
+    "whereTitle": "Where the key is",
+    "store": {
+      "keyring": "The system's key store: {{name}}.",
+      "portable": "vault.key in the data folder (portable: the key travels with the folder). Keep the folder where only you can open it.",
+      "file": "vault.key in the data folder, readable only by your account on this computer."
+    },
+    "fallbackHint": "The system's key store did not work when the key was made. Next time it does, the key moves there.",
+    "vault": {
+      "unavailable": "The system's key store is not open: passwords and tokens stay locked",
+      "unavailableHint": "It may be locked (you are not signed in to the session) or not running. Proxies with passwords do not work yet and sync waits. Nothing is lost: unlock it and choose Try again.",
+      "lost": "The vault's key is gone: saved passwords and tokens cannot be read",
+      "lostHint": "The system's key store was cleared or reset, or the data folder came from another computer. If you can bring the old key store back, choose Try again. If not, start a new vault and enter proxy passwords, 2FA secrets, tokens and AI keys again (profiles and cookies stay)."
+    },
+    "retry": "Try again",
+    "reset": "Start a new vault",
+    "resetConfirm": "Every proxy password, 2FA secret, note, token and AI key encrypted with the old key is dropped. Profiles, cookies and browser data stay. The app restarts.",
+    "resetConfirmButton": "Drop them and start anew",
+    "lostTitle": "Values that could not be read",
+    "lostHint_one": "{{count}} value encrypted with the old key was dropped: enter it again.",
+    "lostHint_other": "{{count}} values encrypted with the old key were dropped: enter them again.",
+    "logsTitle": "Secrets hidden in logs",
+    "logsHint": "Passwords, tokens, keys and share links become *** before they reach the log or a bug report.",
+    "filesTitle": "File access",
+    "filesHint": "The data folder and everything in it (the browsers' files too) can be read only by your account on this computer.",
+    "filesHintWindows": "Data lives in your account's AppData. A portable folder is limited to you, the system and administrators.",
+    "openedLate": "The system's key store just opened. Restart the app to use passwords and tokens.",
+    "restart": "Restart"
   }
 }

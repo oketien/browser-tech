@@ -575,7 +575,8 @@
       "sync_rekey_needed": "Team vừa thay đổi trong lúc gửi; hãy thử lại.",
       "sync_too_many_shares": "Bạn đang chia sẻ 20 phiên cùng lúc; hãy dừng bớt một phiên.",
       "share_link": "Đây không phải link chia sẻ (link có dạng https://…/s/…#k=…).",
-      "share_key": "Link thiếu khóa (phần sau dấu #). Hãy chép nguyên cả link."
+      "share_key": "Link thiếu khóa (phần sau dấu #). Hãy chép nguyên cả link.",
+      "vault_locked": "Két mã hóa chưa mở nên đồng bộ tạm dừng. Xem Cài đặt → Bảo mật."
     },
     "run": {
       "open": "Mở",
@@ -761,7 +762,8 @@
       "about": "Giới thiệu",
       "browsers": "Trình duyệt và GeoIP",
       "backup": "Profile, sao lưu và khôi phục",
-      "sync": "Đồng bộ"
+      "sync": "Đồng bộ",
+      "security": "Bảo mật"
     },
     "language": "Ngôn ngữ",
     "languageHint": "Ngôn ngữ của giao diện và menu khay hệ thống.",
@@ -2435,7 +2437,9 @@
       "enable": "Mở khóa",
       "deleteConfirm": "Xóa tài khoản {{email}}?",
       "deleteBody": "Tài khoản và mọi dữ liệu đồng bộ của người đó bị xóa vĩnh viễn."
-    }
+    },
+    "vaultLocked": "Đồng bộ đang chờ két mã hóa",
+    "vaultLockedHint": "Thiết bị này đã đăng nhập, nhưng khóa của tài khoản nằm trong két chưa mở. Đừng đăng nhập lại: mở két (xem Bảo mật) rồi đồng bộ sẽ tự chạy tiếp."
   },
   "teams": {
     "refused": "Team không nhận thay đổi ở \"{{name}}\" (vai trò của bạn không cho phép); đã trả lại bản của team.",
@@ -2663,5 +2667,38 @@
       "elsewhere": "Từ thiết bị khác",
       "manage": "Quản lý"
     }
+  },
+  "security": {
+    "open": "Mở Bảo mật",
+    "vaultTitle": "Két mã hóa",
+    "vaultHint": "Mật khẩu và cấu hình proxy, mã 2FA, ghi chú, token API, khóa AI và khóa đồng bộ được mã hóa trước khi ghi ra đĩa. Sao chép riêng file dữ liệu sang máy khác thì không đọc được chúng.",
+    "sealed": "Đang mã hóa",
+    "notSealed": "Chưa mở được",
+    "whereTitle": "Nơi giữ khóa",
+    "store": {
+      "keyring": "Két của hệ điều hành: {{name}}.",
+      "portable": "File vault.key trong thư mục dữ liệu (bản portable: khóa đi cùng thư mục). Giữ thư mục ở nơi chỉ bạn mở được.",
+      "file": "File vault.key trong thư mục dữ liệu, chỉ tài khoản máy này của bạn đọc được."
+    },
+    "fallbackHint": "Két của hệ điều hành chưa dùng được lúc tạo khóa. Lần mở sau, nếu nó dùng được, khóa tự chuyển vào đó.",
+    "vault": {
+      "unavailable": "Két của hệ điều hành chưa mở: mật khẩu và token vẫn đang bị khóa",
+      "unavailableHint": "Có thể két đang khóa (chưa đăng nhập vào phiên) hoặc chưa chạy. Proxy có mật khẩu chưa dùng được và đồng bộ tạm dừng. Không mất gì: mở khóa két rồi bấm Thử lại.",
+      "lost": "Không tìm thấy khóa của két: mật khẩu và token đã lưu không đọc được",
+      "lostHint": "Két của hệ điều hành đã bị xóa hoặc đặt lại, hoặc thư mục dữ liệu được chép từ máy khác. Nếu khôi phục được két cũ, bấm Thử lại. Nếu không, tạo két mới rồi nhập lại mật khẩu proxy, mã 2FA, token và khóa AI (profile và cookie vẫn còn)."
+    },
+    "retry": "Thử lại",
+    "reset": "Tạo két mới",
+    "resetConfirm": "Mọi mật khẩu proxy, mã 2FA, ghi chú, token và khóa AI đã mã hóa bằng khóa cũ sẽ bị bỏ. Profile, cookie và dữ liệu trình duyệt vẫn còn. Ứng dụng sẽ khởi động lại.",
+    "resetConfirmButton": "Bỏ và tạo két mới",
+    "lostTitle": "Giá trị không đọc được",
+    "lostHint": "{{count}} giá trị mã hóa bằng khóa cũ đã bị bỏ: hãy nhập lại chúng.",
+    "logsTitle": "Ẩn bí mật trong nhật ký",
+    "logsHint": "Mật khẩu, token, khóa và link chia sẻ được thay bằng *** trước khi ghi nhật ký hoặc báo cáo lỗi.",
+    "filesTitle": "Quyền truy cập file",
+    "filesHint": "Thư mục dữ liệu và mọi file trong đó (kể cả của trình duyệt) chỉ tài khoản máy này của bạn đọc được.",
+    "filesHintWindows": "Dữ liệu nằm trong AppData của tài khoản bạn. Bản portable được giới hạn chỉ bạn, hệ thống và quản trị viên mở được.",
+    "openedLate": "Két của hệ điều hành vừa mở. Khởi động lại ứng dụng để dùng mật khẩu và token.",
+    "restart": "Khởi động lại"
   }
 }

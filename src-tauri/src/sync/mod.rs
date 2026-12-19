@@ -143,7 +143,14 @@ pub fn status() -> Value {
   v["account"] = account().map(|a| a.view()).unwrap_or(Value::Null);
   v["config"] = serde_json::to_value(config()).unwrap_or_default();
   v["waitingDeviceLogin"] = json!(account::device_waiting());
+  v["vaultLocked"] = json!(vault_locked());
   v
+}
+
+/// Signed in on this device, but the account's key is sealed in a vault
+/// that did not open: the window says so instead of asking to sign in.
+fn vault_locked() -> bool {
+  !crate::vault::ready() && account().is_none() && account::stored()
 }
 
 fn emit_status() {
@@ -332,6 +339,10 @@ pub fn init(_app: &AppHandle) {
     *CONFIG.write() = c;
   }
   *ACCOUNT.write() = account::load();
+  let sealed = state::seal_old_bases();
+  if sealed > 0 {
+    tracing::info!(count = sealed, "sealed older sync bases in the vault");
+  }
   // Every profile's data is checked once after start.
   for id in crate::profiles::store_read().profiles.keys() {
     mark_dirty(id);
@@ -393,6 +404,12 @@ pub async fn sync_now(full: bool) -> anyhow::Result<()> {
 
 async fn one_pass(manual: bool) -> anyhow::Result<()> {
   let Some(a) = account() else { return Ok(()) };
+  if !crate::vault::ready() {
+    // Secrets still sealed in memory would go out as they are and spoil
+    // every other device's copy: nothing moves until the vault opens.
+    set_state("error", Some("[vault_locked] the vault is shut; sync waits until it opens".into()));
+    return Ok(());
+  }
   if config().paused && !manual {
     set_state("paused", None);
     return Ok(());

@@ -47,14 +47,33 @@ fn file() -> std::path::PathBuf {
   super::dir().join("account.json")
 }
 
+/// Kept sealed in the file (see vault.rs): the private key opens everything
+/// the account syncs.
+const SECRET_FIELDS: &[&str] = &["token", "privateKey"];
+
+/// The account this device is signed in to. None also while the vault is
+/// shut: a sealed key is no key.
 pub fn load() -> Option<Account> {
-  std::fs::read(file()).ok().and_then(|b| serde_json::from_slice::<Account>(&b).ok()).filter(|a| !a.token.is_empty() && !a.private_key.is_empty())
+  let (a, found) = std::fs::read(file()).ok().and_then(|b| crate::vault::from_slice_sealed::<Account>(&b, SECRET_FIELDS).ok())?;
+  let sealed = a.token.starts_with(crate::vault::PREFIX) || a.private_key.starts_with(crate::vault::PREFIX);
+  if sealed || a.token.is_empty() || a.private_key.is_empty() {
+    return None;
+  }
+  if found.plain > 0 && crate::vault::ready() {
+    let _ = store(&a);
+  }
+  Some(a)
 }
 
 pub fn store(a: &Account) -> Result<()> {
   std::fs::create_dir_all(super::dir())?;
-  paths::write_atomic(&file(), &serde_json::to_vec_pretty(a)?)?;
+  paths::write_atomic(&file(), &crate::vault::to_vec_sealed(a, SECRET_FIELDS)?)?;
   Ok(())
+}
+
+/// Is there an account file (readable or not)?
+pub fn stored() -> bool {
+  file().exists()
 }
 
 pub fn forget() {

@@ -71,7 +71,8 @@ fn base_path(space: &str, key: &str) -> PathBuf {
 }
 
 pub fn read_base(space: &str, key: &str) -> Option<Value> {
-  std::fs::read(base_path(space, key)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+  // Whole bodies, proxy passwords and all: sealed like the files they mirror.
+  std::fs::read(base_path(space, key)).ok().and_then(|b| crate::vault::open_file(&b)).and_then(|b| serde_json::from_slice(&b).ok())
 }
 
 pub fn write_base(space: &str, key: &str, body: &Value) {
@@ -79,9 +80,43 @@ pub fn write_base(space: &str, key: &str, body: &Value) {
   if let Some(d) = p.parent() {
     let _ = std::fs::create_dir_all(d);
   }
-  if let Err(e) = paths::write_atomic(&p, body.to_string().as_bytes()) {
+  if let Err(e) = paths::write_atomic(&p, &crate::vault::seal_file(body.to_string().as_bytes())) {
     tracing::warn!("could not keep the sync base of {key}: {e}");
   }
+}
+
+/// Bases written before the vault: sealed once, before sync starts (so no
+/// pass writes one meanwhile). Returns how many.
+pub fn seal_old_bases() -> usize {
+  fn walk(dir: &std::path::Path, n: &mut usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+      let p = e.path();
+      match e.file_type() {
+        Ok(t) if t.is_dir() => walk(&p, n),
+        Ok(t) if t.is_file() && p.extension().is_some_and(|x| x == "json") => {
+          let Ok(bytes) = std::fs::read(&p) else { continue };
+          let sealed = crate::vault::seal_file(&bytes);
+          if sealed != bytes && !bytes.starts_with(b"CAMOUVLT") && paths::write_atomic(&p, &sealed).is_ok() {
+            *n += 1;
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  let mut n = 0;
+  if !crate::vault::ready() {
+    return 0;
+  }
+  let Ok(spaces) = std::fs::read_dir(super::dir().join("spaces")) else { return 0 };
+  for space in spaces.flatten() {
+    let base = space.path().join("base");
+    if base.is_dir() {
+      walk(&base, &mut n);
+    }
+  }
+  n
 }
 
 pub fn remove_base(space: &str, key: &str) {

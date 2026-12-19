@@ -13,6 +13,7 @@ mod settings;
 mod sync;
 mod tray;
 mod updater;
+mod vault;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -52,6 +53,7 @@ fn deliver_links<R: Runtime>(app: &AppHandle<R>, links: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  paths::private_umask();
   let app = tauri::Builder::default()
     // First, so a second launch hands its links to this one and exits.
     .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -75,10 +77,14 @@ pub fn run() {
     )
     .setup(|app| {
       paths::init(app.path().app_data_dir()?)?;
+      // Before anything reads a file with secrets in it.
+      vault::init();
       let s = settings::load();
       logging::init(&s.log_level);
       logging::attach_app(app.handle().clone());
       logging::prune(s.log_retention_days);
+      vault::log_start();
+      paths::lock_down();
       tracing::info!(
         version = %app.package_info().version,
         portable = paths::get().portable,
@@ -104,6 +110,8 @@ pub fn run() {
       sync::init(app.handle());
       api::apply();
       browser_updates::start(app.handle().clone());
+      // The secrets every file above held are known now.
+      std::thread::spawn(logging::scrub_old_files);
       // The OS entry follows the setting, also when it was changed elsewhere.
       if app.autolaunch().is_enabled().unwrap_or(false) != s.launch_at_login {
         commands::sync_autostart(app.handle(), s.launch_at_login);
@@ -133,6 +141,8 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       commands::app_info,
       commands::api_status,
+      commands::vault_status,
+      commands::vault_reset,
       commands::api_regenerate_token,
       commands::api_save_sdk,
       commands::profile_automation,

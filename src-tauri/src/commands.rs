@@ -65,6 +65,18 @@ pub fn api_status() -> crate::api::Status {
   crate::api::status()
 }
 
+/// Where secrets are kept and whether they can be read (Settings → Security).
+#[tauri::command]
+pub fn vault_status() -> serde_json::Value {
+  crate::vault::status()
+}
+
+/// A new vault key when the old one is gone; the window restarts the app.
+#[tauri::command]
+pub fn vault_reset() -> CmdResult<serde_json::Value> {
+  crate::vault::reset().map_err(err)
+}
+
 #[tauri::command]
 pub fn api_regenerate_token() -> CmdResult<settings::Settings> {
   crate::api::regenerate_token().map_err(err)

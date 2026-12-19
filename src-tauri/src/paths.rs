@@ -97,7 +97,7 @@ pub fn init(default_root: PathBuf) -> std::io::Result<&'static AppPaths> {
       let paths = AppPaths::from_root(root, true);
       paths.ensure_dirs()?;
       // Mark the folder so it stays portable even if the `portable` file is removed.
-      let _ = std::fs::write(paths.root.join(".camou-manager-portable"), b"");
+      let _ = write_atomic(&paths.root.join(".camou-manager-portable"), b"");
       paths
     }
     None => {
@@ -107,6 +107,109 @@ pub fn init(default_root: PathBuf) -> std::io::Result<&'static AppPaths> {
     }
   };
   Ok(PATHS.get_or_init(|| paths))
+}
+
+/// Files and folders the app creates, and those of the engine and browsers
+/// it starts (they inherit it), are its user's alone. Runs first thing.
+pub fn private_umask() {
+  #[cfg(unix)]
+  // SAFETY: umask only sets the process's file creation mask.
+  unsafe {
+    libc::umask(0o077);
+  }
+}
+
+/// Only this user may enter the data folder: profiles hold cookies and
+/// logins, the vault key may sit there. The top folders are set at every
+/// start; once, everything already in them loses the group's and others'
+/// access (files from before this version).
+pub fn lock_down() {
+  let p = get();
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    for dir in [&p.root, &p.logs_dir, &p.profiles_dir, &p.browsers_dir, &p.cache_dir, &p.temp_dir] {
+      match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.uid() != me => tracing::warn!(dir = %dir.display(), "a data folder belongs to another user; its access is left as it is"),
+        Ok(m) if m.is_dir() && m.mode() & 0o077 != 0 => {
+          let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        _ => {}
+      }
+    }
+    let marker = p.root.join(".private-v1");
+    if !marker.exists() {
+      let root = p.root.clone();
+      std::thread::spawn(move || {
+        let changed = tighten(&root, me);
+        let _ = write_atomic(&marker, b"");
+        if changed > 0 {
+          tracing::info!(count = changed, "made older data files private to this user");
+        }
+      });
+    }
+  }
+  #[cfg(windows)]
+  if p.portable {
+    // An installed copy lives in the user's own AppData. A portable folder
+    // takes the access of wherever it was put (a shared drive): keep only
+    // this user, the system and administrators, for it and what it holds.
+    let marker = p.root.join(".private-v1");
+    if !marker.exists() {
+      let root = p.root.clone();
+      std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+          (Ok(d), Ok(u)) => format!("{d}\\{u}"),
+          (_, Ok(u)) => u,
+          _ => return,
+        };
+        let status = std::process::Command::new("icacls")
+          .arg(&root)
+          .args(["/inheritance:r", "/grant:r"])
+          .arg(format!("{user}:(OI)(CI)F"))
+          .args(["/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/q"])
+          .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+          .status();
+        match status {
+          Ok(s) if s.success() => {
+            let _ = write_atomic(&marker, b"");
+            tracing::info!("made the portable data folder private to this user");
+          }
+          Ok(s) => tracing::warn!(code = ?s.code(), "could not make the portable data folder private"),
+          Err(e) => tracing::warn!("could not run icacls: {e}"),
+        }
+      });
+    }
+  }
+}
+
+/// Take the group's and others' access away from everything under `dir`
+/// that this user owns. Links are not followed. Returns how many changed.
+#[cfg(unix)]
+fn tighten(dir: &Path, me: u32) -> usize {
+  use std::os::unix::fs::{MetadataExt, PermissionsExt};
+  let mut changed = 0;
+  let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+  for entry in entries.flatten() {
+    let path = entry.path();
+    let Ok(m) = std::fs::symlink_metadata(&path) else { continue };
+    if m.file_type().is_symlink() || m.uid() != me {
+      continue;
+    }
+    if m.mode() & 0o077 != 0 {
+      let mode = if m.is_dir() { 0o700 } else { m.mode() & 0o700 };
+      if std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).is_ok() {
+        changed += 1;
+      }
+    }
+    if m.is_dir() {
+      changed += tighten(&path, me);
+    }
+  }
+  changed
 }
 
 pub fn get() -> &'static AppPaths {

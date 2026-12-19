@@ -6,6 +6,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+// What the engine and the browsers it starts create is this user's alone
+// (the app sets the same; this covers the engine run on its own). First,
+// before any folder below is made.
+process.umask(0o077);
+
 function dir(name: string, fallback: string): string {
   const value = process.env[name];
   const resolved = value && path.isAbsolute(value) ? value : fallback;

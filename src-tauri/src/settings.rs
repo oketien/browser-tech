@@ -181,9 +181,13 @@ fn is_hex_color(s: &str) -> bool {
 
 pub fn load() -> Settings {
   let path = &paths::get().settings_file;
+  let mut reseal = false;
   let settings = match std::fs::read(path) {
-    Ok(bytes) => match serde_json::from_slice::<Settings>(&bytes) {
-      Ok(s) => s,
+    Ok(bytes) => match crate::vault::from_slice_sealed::<Settings>(&bytes, SECRET_FIELDS) {
+      Ok((s, found)) => {
+        reseal = found.plain > 0 && crate::vault::ready();
+        s
+      }
       Err(err) => {
         // Keep the unreadable file for inspection rather than overwrite it.
         let backup = path.with_extension(format!(
@@ -199,6 +203,10 @@ pub fn load() -> Settings {
   };
   let settings = settings.sanitized();
   SETTINGS.get_or_init(|| RwLock::new(settings.clone()));
+  if reseal {
+    // Tokens from before the vault: sealed now.
+    let _ = save(&settings);
+  }
   settings
 }
 
@@ -206,8 +214,11 @@ pub fn get() -> Settings {
   SETTINGS.get().expect("settings::load runs at startup").read().clone()
 }
 
+/// Kept sealed in the file (see vault.rs).
+const SECRET_FIELDS: &[&str] = &["githubToken", "apiToken"];
+
 fn save(settings: &Settings) -> anyhow::Result<()> {
-  let bytes = serde_json::to_vec_pretty(settings)?;
+  let bytes = crate::vault::to_vec_sealed(settings, SECRET_FIELDS)?;
   paths::write_atomic(&paths::get().settings_file, &bytes)?;
   Ok(())
 }
