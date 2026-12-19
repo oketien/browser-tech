@@ -23,6 +23,7 @@ import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { ProxiesPage } from "@/pages/ProxiesPage";
 import { ProfilesPage } from "@/pages/ProfilesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { TeamsPage } from "@/pages/TeamsPage";
 import { recordingShortcut, ShortcutsPage } from "@/pages/ShortcutsPage";
 
 function useTheme() {
@@ -139,6 +140,8 @@ function Page({ page }: { page: PageId }) {
       return <ExtensionsPage />;
     case "cookies":
       return <CookiesPage />;
+    case "teams":
+      return <TeamsPage />;
     default:
       return <PlaceholderPage page={page} icon={PAGE_ICONS[page]} />;
   }

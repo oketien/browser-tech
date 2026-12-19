@@ -189,6 +189,8 @@ export interface Profile extends Omit<ProfileSettings, "os"> {
   busy: boolean;
   dataSealed: boolean;
   screenshotAt: string | null;
+  /** The sync team it is shared in (J2); absent: this account's own. */
+  team?: string | null;
 }
 
 export interface Bookmark {
@@ -206,6 +208,8 @@ export interface Group {
   bookmarks: Bookmark[];
   extensions: string[];
   createdAt: string;
+  /** A team's folder (J2); absent: this account's own group. */
+  team?: string | null;
 }
 
 export interface Status {
@@ -477,7 +481,7 @@ export const profilesApi = {
     invoke<{ ids: string[]; failed: string[] }>("profiles_import", { input }),
   restoreBackup: (input: { path: string; password?: string | null; replace: boolean; restoreSettings: boolean }) =>
     invoke<{ ids: string[]; failed: string[]; skipped: string[]; movedAside: string | null; settingsRestored: boolean }>("profiles_restore_backup", { input }),
-  saveGroup: (input: { id?: string | null; name: string; color?: string }) => invoke<Group>("groups_save", { input }),
+  saveGroup: (input: { id?: string | null; name: string; color?: string; team?: string | null }) => invoke<Group>("groups_save", { input }),
   deleteGroup: (id: string, moveTo: string | null, trashProfiles: boolean) => invoke<void>("groups_delete", { id, moveTo, trashProfiles }),
   reorderGroups: (ids: string[]) => invoke<void>("groups_reorder", { ids }),
   setBookmarks: (id: string, bookmarks: Bookmark[]) => invoke<Group>("groups_set_bookmarks", { id, bookmarks }),
@@ -495,7 +499,14 @@ export const profilesApi = {
 /* ------------------------------------------------------------ view */
 
 /** Where the list is looking: everything, no group, a group, or the trash. */
-export type Scope = { kind: "all" } | { kind: "ungrouped" } | { kind: "group"; id: string } | { kind: "trash" } | { kind: "pinned" };
+export type Scope =
+  | { kind: "all" }
+  | { kind: "ungrouped" }
+  | { kind: "group"; id: string }
+  | { kind: "trash" }
+  | { kind: "pinned" }
+  /** A sync team's profiles (J2). */
+  | { kind: "team"; id: string };
 
 export type SortKey = "manual" | "name" | "createdAt" | "lastOpenedAt" | "updatedAt" | "openCount" | "engine" | "status" | "group";
 
@@ -673,8 +684,9 @@ function notesText(html: string): string {
 export function inScope(p: Profile, scope: Scope): boolean {
   if (scope.kind === "trash") return p.deletedAt !== null;
   if (p.deletedAt !== null) return false;
-  if (scope.kind === "ungrouped") return !p.groupId;
+  if (scope.kind === "ungrouped") return !p.groupId && !p.team;
   if (scope.kind === "group") return p.groupId === scope.id;
+  if (scope.kind === "team") return p.team === scope.id;
   if (scope.kind === "pinned") return p.pinned;
   return true;
 }

@@ -26,6 +26,7 @@ import {
   useProfiles,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
+import { teamCanFile, useSync } from "@/lib/sync";
 
 type Tab = "general" | "proxy" | "location" | "startup" | "fingerprint" | "privacy" | "extensions" | "security" | "notes";
 
@@ -136,6 +137,21 @@ export function ProfileForm({
   const appSettings = useApp((s) => s.settings);
   const toast = useApp((s) => s.toast);
   const library = useProfiles((s) => s.library);
+  const syncTeams = useSync((x) => x.status?.teams);
+  // A profile stays in its space (its own or a team's): moving between them
+  // is the profile menu's job. A new one may go into a team folder the
+  // account may add to.
+  const groupOptions = useMemo(() => {
+    const own = profile?.team ?? null;
+    const teamName = (id: string) => syncTeams?.find((x) => x.id === id)?.name ?? "";
+    const opts = [{ value: "", label: t("profiles.scope.ungrouped") }];
+    for (const g of library.groups) {
+      const gt = g.team ?? null;
+      if (profile ? gt === own : !gt || teamCanFile(syncTeams?.find((x) => x.id === gt) ?? null, g.id))
+        opts.push({ value: g.id, label: gt ? `${teamName(gt)} › ${g.name}` : g.name });
+    }
+    return opts;
+  }, [library.groups, profile, syncTeams, t]);
   const scope = useProfiles((s) => s.scope);
   const installed = useBrowsers((s) => s.installed);
   const browsersLoaded = useBrowsers((s) => s.loaded);
@@ -395,7 +411,7 @@ export function ProfileForm({
                   className="w-full"
                   value={s.groupId ?? ""}
                   onChange={(v) => patch({ groupId: v || null })}
-                  options={[{ value: "", label: t("profiles.scope.ungrouped") }, ...library.groups.map((g) => ({ value: g.id, label: g.name }))]}
+                  options={groupOptions}
                 />
               </Row>
               <Row label={t("profiles.form.status")}>

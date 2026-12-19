@@ -82,3 +82,7 @@
 - Mỗi lúc chỉ một máy mở được một profile đã đồng bộ; biết profile đang mở ở máy nào, lấy quyền mở khi máy kia đã tắt.
 - Xung đột được gộp theo từng trường; lịch sử phiên bản từng profile, điểm khôi phục toàn bộ, nhật ký hoạt động, trạng thái đồng bộ ở thanh bên.
 - Quản trị máy chủ ngay trong ứng dụng: chế độ đăng ký, mã mời, tài khoản, thiết bị.
+- Team: chia sẻ profile với đồng đội qua máy chủ đồng bộ, vẫn mã hóa đầu cuối. Vai trò chủ team, quản trị, thành viên, chỉ xem; giới hạn thư mục cho từng người; mỗi profile một người mở một lúc.
+- Nhật ký hoạt động và thống kê sử dụng của team: ai mở profile nào, bao lâu, sửa gì.
+- Máy mới chỉ nhận profile qua đồng bộ giờ mở được Camouwolf ngay (trước báo thiếu mô hình vân tay).
+- Máy chủ Camou Sync tắt hẳn sau vài giây khi được yêu cầu dừng; ứng dụng kết nối lại trong vài giây khi máy chủ khởi động lại.

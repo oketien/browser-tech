@@ -157,7 +157,7 @@ pub struct FileImport {
 /// A group by name, made when there is none.
 fn group_named(name: &str) -> Result<String> {
   mutate_library(|lib, _| {
-    if let Some(g) = lib.groups.iter().find(|g| g.name.eq_ignore_ascii_case(name)) {
+    if let Some(g) = lib.groups.iter().find(|g| g.team.is_none() && g.name.eq_ignore_ascii_case(name)) {
       return Ok((g.id.clone(), Vec::new()));
     }
     let g = Group {

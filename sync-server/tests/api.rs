@@ -293,3 +293,121 @@ async fn objects_files_versions_and_locks() {
   let (s, _) = t.call(Method::GET, &format!("{base}/changes"), other["token"].as_str(), None).await;
   assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn teams_roles_folders_and_keys() {
+  let t = T::new();
+  let (_, boss) = t.register("boss@example.com", "").await;
+  t.state.db.now(|c| Ok(camou_sync::db::meta_set(c, "signup", "open")?)).unwrap();
+  let (_, ann) = t.register("ann@example.com", "").await;
+  let (_, bob) = t.register("bob@example.com", "").await;
+  let (_, cat) = t.register("cat@example.com", "").await;
+  let tok = |v: &Value| v["token"].as_str().unwrap().to_string();
+  let uid = |v: &Value| v["user"]["id"].as_str().unwrap().to_string();
+  let (boss_t, ann_t, bob_t, cat_t) = (tok(&boss), tok(&ann), tok(&bob), tok(&cat));
+
+  // Create a team; it shows in the creator's spaces with their key.
+  let (s, team) = t.call(Method::POST, "/teams", Some(&boss_t), Some(json!({ "name": "Shop", "wrapped": b(80, 9) }))).await;
+  assert_eq!(s, StatusCode::OK, "{team}");
+  let id = team["id"].as_str().unwrap().to_string();
+  let (_, sp) = t.call(Method::GET, "/spaces", Some(&boss_t), None).await;
+  let mine = sp["spaces"].as_array().unwrap().iter().find(|x| x["id"] == json!(id)).cloned().unwrap();
+  assert_eq!((mine["kind"].as_str(), mine["role"].as_str(), mine["keys"][0]["wrapped"].as_str()), (Some("team"), Some("owner"), Some(b(80, 9).as_str())));
+
+  // Find people by email; add them with roles and folders.
+  let (s, found) = t.call(Method::GET, "/users/lookup?email=ANN@example.com", Some(&boss_t), None).await;
+  assert_eq!((s, found["id"].as_str()), (StatusCode::OK, Some(uid(&ann).as_str())));
+  let (s, e) = t.call(Method::GET, "/users/lookup?email=nobody@example.com", Some(&boss_t), None).await;
+  assert_eq!((s, e["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("no_account")));
+  let members = format!("/teams/{id}/members");
+  let add = |user: String, role: &str, folders: Value| json!({ "userId": user, "role": role, "folders": folders, "keys": [{ "version": 1, "wrapped": b(80, 10) }] });
+  let (s, e) = t.call(Method::POST, &members, Some(&boss_t), Some(json!({ "userId": uid(&ann), "role": "admin", "keys": [] }))).await;
+  assert_eq!(s, StatusCode::BAD_REQUEST, "the key is needed: {e}");
+  assert_eq!(t.call(Method::POST, &members, Some(&boss_t), Some(add(uid(&ann), "admin", json!([])))).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::POST, &members, Some(&ann_t), Some(add(uid(&bob), "member", json!(["f1"])))).await.0, StatusCode::OK);
+  let (s, e) = t.call(Method::POST, &members, Some(&ann_t), Some(add(uid(&cat), "admin", json!([])))).await;
+  assert_eq!((s, e["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("forbidden")), "admins do not make admins");
+  assert_eq!(t.call(Method::POST, &members, Some(&ann_t), Some(add(uid(&cat), "viewer", json!(["f1"])))).await.0, StatusCode::OK);
+  let (s, e) = t.call(Method::POST, &members, Some(&ann_t), Some(add(uid(&cat), "viewer", json!([])))).await;
+  assert_eq!((s, e["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("already_member")));
+  let (_, list) = t.call(Method::GET, &members, Some(&cat_t), None).await;
+  let roles: Vec<&str> = list["members"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+  assert_eq!(roles, vec!["owner", "admin", "member", "viewer"]);
+  assert_eq!(list["team"]["role"], "viewer");
+
+  // What each role may write: folders limit members and viewers.
+  let base = format!("/spaces/{id}");
+  let put = |folder: &str, v: i64| json!({ "baseVersion": v, "body": b(40, 1), "folder": folder });
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/group/f1"), Some(&ann_t), Some(put("f1", 0))).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/group/f2"), Some(&bob_t), Some(put("f2", 0))).await.0, StatusCode::FORBIDDEN, "members do not make folders");
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/profile/p1"), Some(&bob_t), Some(put("f1", 0))).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/profile/p2"), Some(&bob_t), Some(put("", 0))).await.0, StatusCode::FORBIDDEN, "unfiled is outside f1");
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/profile/p3"), Some(&ann_t), Some(put("f2", 0))).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/profile/p1"), Some(&cat_t), Some(put("f1", 1))).await.0, StatusCode::FORBIDDEN, "viewers do not edit");
+  assert_eq!(t.call(Method::PUT, &format!("{base}/objects/data/p1"), Some(&cat_t), Some(put("f1", 0))).await.0, StatusCode::OK, "viewers use");
+  let (_, ch) = t.call(Method::GET, &format!("{base}/changes?since=0"), Some(&bob_t), None).await;
+  let seen: Vec<(String, bool)> = ch["items"].as_array().unwrap().iter().map(|x| (format!("{}/{}", x["kind"].as_str().unwrap(), x["id"].as_str().unwrap()), x["hidden"].as_bool().unwrap_or(false))).collect();
+  assert!(seen.contains(&("profile/p1".into(), false)) && seen.contains(&("profile/p3".into(), true)), "{seen:?}");
+  // A lock takes the folder the server has, not what the app says.
+  let (s, _) = t.call(Method::POST, &format!("{base}/locks/p3"), Some(&bob_t), Some(json!({ "folder": "f1" }))).await;
+  assert_eq!(s, StatusCode::FORBIDDEN);
+
+  // Numbers: Bob opens p1 for a while; an open whose browser never started
+  // does not count.
+  assert_eq!(t.call(Method::POST, &format!("{base}/locks/p1"), Some(&bob_t), Some(json!({}))).await.0, StatusCode::OK);
+  t.state.db.now(|c| Ok(c.execute("UPDATE usage SET started_at = started_at - 600", [])?)).unwrap();
+  t.call(Method::DELETE, &format!("{base}/locks/p1"), Some(&bob_t), None).await;
+  assert_eq!(t.call(Method::POST, &format!("{base}/locks/p1"), Some(&bob_t), Some(json!({}))).await.0, StatusCode::OK);
+  let (_, r) = t.call(Method::DELETE, &format!("{base}/locks/p1?failed=true"), Some(&bob_t), None).await;
+  assert_eq!(r["released"], true);
+  let (s, st) = t.call(Method::GET, &format!("/teams/{id}/stats?days=7"), Some(&ann_t), None).await;
+  assert_eq!(s, StatusCode::OK, "{st}");
+  assert_eq!((st["totals"]["opens"].as_i64(), st["everyone"].as_bool()), (Some(1), Some(true)));
+  assert!(st["totals"]["seconds"].as_i64().unwrap() >= 600);
+  assert_eq!(st["profiles"][0]["objectId"], "p1");
+  assert_eq!(st["profiles"][0]["lastUserId"], json!(uid(&bob)));
+  assert_eq!(st["byDay"].as_array().unwrap().len(), 7);
+  let bob_row = st["members"].as_array().unwrap().iter().find(|m| m["userId"] == json!(uid(&bob))).cloned().unwrap();
+  assert_eq!((bob_row["opens"].as_i64(), bob_row["edits"].as_i64()), (Some(1), Some(1)));
+  let (_, own) = t.call(Method::GET, &format!("/teams/{id}/stats"), Some(&cat_t), None).await;
+  assert_eq!((own["everyone"].as_bool(), own["members"].as_array().unwrap().len()), (Some(false), 1), "others see their own");
+  assert_eq!(own["members"][0]["edits"], 0, "saving browser data is not an edit");
+
+  // Roles change; folders follow.
+  let bob_path = format!("{members}/{}", uid(&bob));
+  assert_eq!(t.call(Method::PATCH, &bob_path, Some(&ann_t), Some(json!({ "folders": ["f1", "f2"] }))).await.0, StatusCode::OK);
+  let (_, ch) = t.call(Method::GET, &format!("{base}/changes?since=0"), Some(&bob_t), None).await;
+  assert!(ch["items"].as_array().unwrap().iter().all(|x| x["hidden"] != json!(true)), "now sees f2");
+  assert_eq!(t.call(Method::PATCH, &format!("{members}/{}", uid(&ann)), Some(&ann_t), Some(json!({ "role": "member" }))).await.0, StatusCode::FORBIDDEN);
+  assert_eq!(t.call(Method::PATCH, &format!("{members}/{}", uid(&boss)), Some(&boss_t), Some(json!({ "role": "member" }))).await.0, StatusCode::FORBIDDEN);
+
+  // Removing someone needs a new key for everyone who stays.
+  let remove = format!("{bob_path}/remove");
+  let (s, e) = t.call(Method::POST, &remove, Some(&ann_t), Some(json!({}))).await;
+  assert_eq!((s, e["error"]["code"].as_str(), e["error"]["keyVersion"].as_i64()), (StatusCode::CONFLICT, Some("rekey_needed"), Some(2)));
+  let stay = json!({ "keyVersion": 2, "keys": { uid(&boss): b(80, 20), uid(&ann): b(80, 21), uid(&cat): b(80, 22) } });
+  assert_eq!(t.call(Method::POST, &remove, Some(&ann_t), Some(stay)).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::GET, &format!("{base}/changes"), Some(&bob_t), None).await.0, StatusCode::NOT_FOUND, "Bob is out");
+  let (_, sp) = t.call(Method::GET, "/spaces", Some(&cat_t), None).await;
+  let team_sp = sp["spaces"].as_array().unwrap().iter().find(|x| x["id"] == json!(id)).cloned().unwrap();
+  assert_eq!((team_sp["keyVersion"].as_i64(), team_sp["keys"].as_array().unwrap().len()), (Some(2), 2), "Cat has both keys");
+
+  // Leaving: also with a new key. The owner hands over first.
+  let (s, _) = t.call(Method::POST, &format!("{members}/{}/remove", uid(&cat)), Some(&cat_t), Some(json!({ "keyVersion": 3, "keys": { uid(&boss): b(80, 30), uid(&ann): b(80, 31) } }))).await;
+  assert_eq!(s, StatusCode::OK);
+  assert_eq!(t.call(Method::POST, &format!("{members}/{}/remove", uid(&boss)), Some(&boss_t), Some(json!({}))).await.0, StatusCode::FORBIDDEN);
+  assert_eq!(t.call(Method::POST, &format!("/teams/{id}/owner"), Some(&boss_t), Some(json!({ "userId": uid(&ann) }))).await.0, StatusCode::OK);
+  let (_, list) = t.call(Method::GET, &members, Some(&boss_t), None).await;
+  assert_eq!(list["team"]["ownerId"], json!(uid(&ann)));
+  assert_eq!(list["team"]["role"], "admin");
+  let (_, a) = t.call(Method::GET, &format!("{base}/activity"), Some(&ann_t), None).await;
+  let actions: Vec<&str> = a["items"].as_array().unwrap().iter().map(|x| x["action"].as_str().unwrap()).take(4).collect();
+  assert_eq!(actions, vec!["team-transfer", "member-leave", "member-remove", "member-update"]);
+
+  // The owner deletes it; an owner of teams cannot delete their account.
+  let (s, e) = t.call(Method::DELETE, "/account", Some(&ann_t), Some(json!({ "authKey": b(32, 1) }))).await;
+  assert_eq!((s, e["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("owns_teams")));
+  assert_eq!(t.call(Method::DELETE, &format!("/teams/{id}"), Some(&boss_t), None).await.0, StatusCode::FORBIDDEN);
+  assert_eq!(t.call(Method::DELETE, &format!("/teams/{id}"), Some(&ann_t), None).await.0, StatusCode::OK);
+  assert_eq!(t.call(Method::GET, &members, Some(&ann_t), None).await.0, StatusCode::NOT_FOUND);
+}

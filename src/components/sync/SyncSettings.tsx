@@ -611,7 +611,7 @@ function Conflicts() {
   const restore = async (c: SyncConflict) => {
     if (!(await askConfirm(t("sync.conflicts.useOtherConfirm", { name: c.name || c.objectId }), t("sync.conflicts.useOtherBody")))) return;
     try {
-      await syncApi.restoreVersion(c.kind, c.objectId, c.otherVersion);
+      await syncApi.restoreVersion(c.kind, c.objectId, c.otherVersion, c.team);
       await syncApi.clearConflicts(c.id);
       await load();
     } catch (e) {
@@ -626,6 +626,7 @@ function Conflicts() {
           <div className="min-w-0 text-sm">
             <div className="truncate">
               <span className="font-medium">{c.name || c.objectId}</span> <span className="text-xs text-muted">· {t(`sync.objectKinds.${c.kind}`, { defaultValue: c.kind })}</span>
+              {c.teamName && <span className="text-xs text-accent"> · {c.teamName}</span>}
             </div>
             <div className="mt-0.5 text-xs text-muted">
               {c.fields.filter(Boolean).length > 0

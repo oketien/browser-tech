@@ -9,6 +9,7 @@
     "cookies": "Cookies",
     "automation": "Automation",
     "browsers": "Browsers",
+    "teams": "Teams",
     "logs": "Logs",
     "settings": "Settings",
     "shortcuts": "Shortcuts",
@@ -565,7 +566,15 @@
       "sync_signed_out": "Sign in to sync first.",
       "sync_weak_password": "The password is too short.",
       "sync_owns_teams": "Hand over or delete the teams you own first.",
-      "sync_internal": "The sync server failed: {{message}}"
+      "sync_internal": "The sync server failed: {{message}}",
+      "team_forbidden": "Your role in the team does not allow this.",
+      "team_gone": "You are no longer in that team.",
+      "rekey_needed": "The team changed while this was sent; try again.",
+      "sync_no_account": "There is no sync account with this email on the server.",
+      "sync_already_member": "This person is already in the team.",
+      "sync_team_full": "The team is full.",
+      "sync_too_many_teams": "An account can own at most 50 teams.",
+      "sync_rekey_needed": "The team changed while this was sent; try again."
     },
     "run": {
       "open": "Open",
@@ -2349,7 +2358,8 @@
         "close": "Closed",
         "snapshot": "Created",
         "force-close": "Took over",
-        "restore": "Restored"
+        "restore": "Restored",
+        "open-failed": "Could not open"
       }
     },
     "objectKinds": {
@@ -2440,6 +2450,134 @@
       "enable": "Enable",
       "deleteConfirm": "Delete the account {{email}}?",
       "deleteBody": "The account and all its synced data are deleted for good."
+    }
+  },
+  "teams": {
+    "refused": "The team did not take the change to \"{{name}}\" (your role does not allow it); the team's copy is back.",
+    "signInTitle": "Sign in to sync to use teams",
+    "signInBody": "A team shares profiles with other people on the same sync server. Sign in under Settings → Sync first.",
+    "goSync": "Open sync settings",
+    "noneTitle": "No teams yet",
+    "noneBody": "Create a team to share profiles with teammates, or ask a team's admin to add your email.",
+    "create": "Create team",
+    "createBody": "You will own it. Everything in a team is end-to-end encrypted with the team's own key.",
+    "namePlaceholder": "Team name",
+    "rename": "Rename team",
+    "leave": "Leave team",
+    "leaveConfirm": "Leave \"{{name}}\"?",
+    "leaveBody": "The team's profiles are removed from this and your other devices. The team gets a new key, so you cannot read what is written later.",
+    "delete": "Delete team",
+    "deleteConfirm": "Delete \"{{name}}\" for everyone?",
+    "deleteBody": "All the team's profiles and browser data are deleted from the server and from every member's devices. This cannot be undone. Type the team's name to confirm.",
+    "deleteMismatch": "The name does not match; the team was not deleted.",
+    "noKey": "This device cannot open the team's key yet. Sync again in a moment.",
+    "peopleCount_one": "{{count}} member",
+    "peopleCount_other": "{{count}} members",
+    "profilesCount_one": "{{count}} profile",
+    "profilesCount_other": "{{count}} profiles",
+    "readOnly": "View only: you can only open this profile",
+    "tabs": {
+      "members": "Members",
+      "folders": "Folders",
+      "activity": "Activity",
+      "stats": "Usage"
+    },
+    "roles": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "member": "Member",
+      "viewer": "Viewer"
+    },
+    "roleHints": {
+      "admin": "Admin: adds and removes people, sets roles and folders, edits every team profile.",
+      "member": "Member: opens, edits, adds and deletes profiles in the folders given.",
+      "viewer": "Viewer: only opens profiles in the folders given; cannot change their settings."
+    },
+    "members": {
+      "explain": "Each person sees and uses profiles by their role and folders. One person at a time can have a profile open.",
+      "add": "Add member",
+      "addConfirm": "Add to team",
+      "emailPlaceholder": "Their sync account's email",
+      "find": "Find",
+      "keyCheck": "Key code",
+      "keyCheckHint": "Ask them, another way, for the key code in their Settings → Sync. If it matches, the server did not swap the key.",
+      "role": "Role",
+      "folders": "Folders",
+      "foldersOf": "Folders of {{name}}",
+      "you": "you",
+      "disabled": "Disabled",
+      "reach": "sees: {{folders}}",
+      "lastSeen": "active {{at}}",
+      "makeOwner": "Make owner",
+      "makeOwnerConfirm": "Hand the team to {{name}}?",
+      "makeOwnerBody": "They become the owner; you stay as an admin.",
+      "remove": "Remove from team",
+      "removeConfirm": "Remove {{name}} from the team?",
+      "removeBody": "The team's profiles are removed from their devices. The team gets a new key, so they cannot read what is written later."
+    },
+    "folders": {
+      "explain": "Team folders split the profiles into parts to give to different people. The owner and admins make folders.",
+      "create": "New folder",
+      "namePlaceholder": "Folder name",
+      "all": "All folders",
+      "none": "No folder",
+      "noneYet": "The team has no folders yet."
+    },
+    "actions": {
+      "team-create": "created the team",
+      "team-rename": "renamed the team",
+      "team-transfer": "handed the team to",
+      "member-add": "added",
+      "member-update": "changed the access of",
+      "member-remove": "removed",
+      "member-leave": "left the team",
+      "create": "created",
+      "update": "changed",
+      "delete": "deleted",
+      "restore": "restored",
+      "snapshot": "made a restore point",
+      "open": "opened",
+      "close": "closed",
+      "force-close": "took over",
+      "open-failed": "could not open"
+    },
+    "activity": {
+      "more": "Show more"
+    },
+    "stats": {
+      "everyone": "Numbers for every member.",
+      "onlyYou": "You see only your own numbers; the owner and admins see everyone's.",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "opens": "Opens",
+      "opensCount_one": "{{count}} open",
+      "opensCount_other": "{{count}} opens",
+      "time": "Time used",
+      "people": "People",
+      "openNow": "Open now",
+      "byDay": "By day",
+      "byPerson": "By person",
+      "byProfile": "By profile",
+      "person": "Person",
+      "profile": "Profile",
+      "profiles": "Profiles opened",
+      "edits": "Edits",
+      "last": "Last",
+      "lastBy": "Last by",
+      "nothing": "No use in this period.",
+      "hm": "{{h}} h {{m}} min",
+      "m": "{{m}} min"
+    },
+    "move": {
+      "own": "Mine",
+      "inConfirm_one": "Move {{count}} profile into \"{{team}}\"?",
+      "inConfirm_other": "Move {{count}} profiles into \"{{team}}\"?",
+      "inBody": "Everyone in the team with access to that folder will see and use these profiles, cookies and sign-ins included.",
+      "outConfirm_one": "Take {{count}} profile out of the team?",
+      "outConfirm_other": "Take {{count}} profiles out of the team?",
+      "outBody": "They become yours alone and are deleted from the team: others in it no longer see them.",
+      "skipped_one": "{{count}} profile was not moved (open, or your role does not allow it).",
+      "skipped_other": "{{count}} profiles were not moved (open, or your role does not allow it)."
     }
   }
 }

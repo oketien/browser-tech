@@ -158,6 +158,18 @@ CREATE TABLE IF NOT EXISTS activity (
   detail TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_space ON activity(space_id, seq);
+CREATE TABLE IF NOT EXISTS usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  object_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  device_name TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  ended INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS usage_space ON usage(space_id, started_at);
 "#;
 
 impl Db {

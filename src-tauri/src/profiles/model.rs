@@ -207,6 +207,9 @@ pub struct Profile {
   /// The OS the fingerprint claims.
   pub os: String,
   pub group_id: Option<String>,
+  /// The sync team it belongs to (J2); none: this account's own.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub team: Option<String>,
   pub tags: Vec<String>,
   pub status_id: Option<String>,
   pub notes: String,
@@ -255,6 +258,7 @@ impl Default for Profile {
       browser_version: None,
       os: "windows".into(),
       group_id: None,
+      team: None,
       tags: Vec::new(),
       status_id: None,
       notes: String::new(),
@@ -303,6 +307,7 @@ pub const PROTECTED_KEYS: &[&str] = &[
   "trafficBytes",
   "deletedAt",
   "previousEngine",
+  "team",
 ];
 
 /// Fields a locked profile hides until it is unlocked.

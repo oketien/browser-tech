@@ -5,6 +5,7 @@
  */
 import {
   ArrowDownUp,
+  Building2,
   Check,
   ChevronDown,
   Cloud,
@@ -102,9 +103,10 @@ import {
   killProfile,
   arrangeWindows,
 } from "@/lib/profiles";
-import { syncApi, useSync } from "@/lib/sync";
+import { syncApi, teamCanEdit, teamCanFile, type TeamInfo, useSync } from "@/lib/sync";
 import { useApp } from "@/lib/store";
 
+const EMPTY_TEAMS: TeamInfo[] = [];
 const ROW_H = 44;
 const HEADER_H = 34;
 const DRAG_TYPE = "application/x-camou-profiles";
@@ -144,6 +146,44 @@ const OS_LABEL: Record<string, string> = {
 
 function toast(kind: "success" | "error" | "info", message: string) {
   useApp.getState().toast(kind, message);
+}
+
+/** Put profiles in a group of a place: this account's own (team null) or a
+ *  team. Those already in that place only change group; the others move
+ *  between spaces, which the sync checks against the team role. */
+async function placeProfiles(ids: string[], team: string | null, groupId: string | null) {
+  const t = (k: string, o: Record<string, unknown> = {}) => i18n.t(k, o) as string;
+  const all = useProfiles.getState().profiles;
+  const list = ids.map((id) => all[id]).filter(Boolean);
+  const same = list.filter((p) => (p.team ?? null) === team).map((p) => p.id);
+  const moving = list.filter((p) => (p.team ?? null) !== team);
+  try {
+    if (moving.length) {
+      const teamName = useSync.getState().status?.teams.find((x) => x.id === team)?.name ?? "";
+      const ok = team
+        ? await askConfirm(t("teams.move.inConfirm", { count: moving.length, team: teamName }), t("teams.move.inBody"))
+        : await askConfirm(t("teams.move.outConfirm", { count: moving.length }), t("teams.move.outBody"), { danger: true });
+      if (!ok) return;
+      const r = await syncApi.moveProfiles(moving.map((p) => p.id), team, groupId);
+      if (r.skipped.length) toast("error", t("teams.move.skipped", { count: r.skipped.length }));
+      if (r.moved.length) toast("success", t("profiles.toast.moved", { count: r.moved.length }));
+    }
+    if (same.length) {
+      const r = await profilesApi.bulkUpdate(same, { set: { groupId } });
+      toast("success", t("profiles.toast.moved", { count: r.updated.length }));
+    }
+  } catch (e) {
+    toast("error", errorText(e));
+  }
+}
+
+/** Where a team member may put profiles: (folder id or "" for none, label). */
+function teamPlaces(team: TeamInfo, groups: { id: string; name: string; team?: string | null }[]): { id: string; name: string }[] {
+  const t = (k: string) => i18n.t(k) as string;
+  const out: { id: string; name: string }[] = [];
+  if (teamCanFile(team, "")) out.push({ id: "", name: t("teams.folders.none") });
+  for (const g of groups) if (g.team === team.id && teamCanFile(team, g.id)) out.push({ id: g.id, name: g.name });
+  return out;
 }
 
 function relative(iso: string | null, lang: string): string {
@@ -254,6 +294,7 @@ function GroupsPanel() {
       trash: 0,
       pinned: 0,
       groups: {} as Record<string, number>,
+      teams: {} as Record<string, number>,
     };
     for (const p of Object.values(profiles)) {
       if (p.deletedAt) {
@@ -262,20 +303,16 @@ function GroupsPanel() {
       }
       c.all++;
       if (p.pinned) c.pinned++;
+      if (p.team) c.teams[p.team] = (c.teams[p.team] ?? 0) + 1;
       if (p.groupId) c.groups[p.groupId] = (c.groups[p.groupId] ?? 0) + 1;
-      else c.ungrouped++;
+      else if (!p.team) c.ungrouped++;
     }
     return c;
   }, [profiles]);
+  const teams = useSync((s) => s.status?.teams ?? EMPTY_TEAMS);
+  const ownGroups = library.groups.filter((g) => !g.team);
 
-  const moveTo = async (ids: string[], groupId: string | null) => {
-    try {
-      const r = await profilesApi.bulkUpdate(ids, { set: { groupId } });
-      toast("success", t("profiles.toast.moved", { count: r.updated.length }));
-    } catch (e) {
-      toast("error", String(e));
-    }
-  };
+  const moveTo = (ids: string[], groupId: string | null, team: string | null = null) => void placeProfiles(ids, team, groupId);
 
   const is = (s: Scope) => JSON.stringify(s) === JSON.stringify(scope);
   const group = menu ? library.groups.find((g) => g.id === menu.id) : null;
@@ -324,12 +361,12 @@ function GroupsPanel() {
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {library.groups.length === 0 && (
+        {ownGroups.length === 0 && (
           <p className="px-2.5 py-1 text-xs text-muted">
             {t("profiles.groups.none")}
           </p>
         )}
-        {library.groups.map((g) => (
+        {ownGroups.map((g) => (
           <ScopeButton
             key={g.id}
             active={is({ kind: "group", id: g.id })}
@@ -353,6 +390,43 @@ function GroupsPanel() {
             }}
           />
         ))}
+        {teams.length > 0 && (
+          <div className="px-2 pt-3 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+            {t("nav.teams")}
+          </div>
+        )}
+        {teams.map((tm) => (
+          <div key={tm.id}>
+            <ScopeButton
+              active={is({ kind: "team", id: tm.id })}
+              icon={<Building2 size={14} />}
+              label={tm.name}
+              count={counts.teams[tm.id] ?? 0}
+              onClick={() => setScope({ kind: "team", id: tm.id })}
+              onDrop={teamCanFile(tm, "") ? (ids) => moveTo(ids, null, tm.id) : undefined}
+            />
+            <div className="ml-3 border-l border-line pl-1">
+              {library.groups
+                .filter((g) => g.team === tm.id)
+                .map((g) => (
+                  <ScopeButton
+                    key={g.id}
+                    active={is({ kind: "group", id: g.id })}
+                    icon={null}
+                    color={g.color}
+                    label={g.name}
+                    count={counts.groups[g.id] ?? 0}
+                    onClick={() => setScope({ kind: "group", id: g.id })}
+                    onDrop={teamCanFile(tm, g.id) ? (ids) => moveTo(ids, g.id, tm.id) : undefined}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setMenu({ at: { x: e.clientX, y: e.clientY }, id: g.id });
+                    }}
+                  />
+                ))}
+            </div>
+          </div>
+        ))}
       </div>
       <div className="border-t border-line p-2">
         <ScopeButton
@@ -375,7 +449,9 @@ function GroupsPanel() {
         <ContextMenu
           at={menu.at}
           onClose={() => setMenu(null)}
-          items={[
+          items={(group.team && !teams.find((x) => x.id === group.team && (x.role === "owner" || x.role === "admin"))
+            ? []
+            : [
             {
               label: t("profiles.actions.rename"),
               icon: <Pencil size={13} />,
@@ -409,7 +485,7 @@ function GroupsPanel() {
               danger: true,
               onSelect: () => openDialog({ kind: "deleteGroup", id: group.id }),
             },
-          ]}
+          ]).filter((it) => !group.team || !("label" in it) || it.label !== t("extensions.groupMenu"))}
         />
       )}
     </div>
@@ -630,6 +706,17 @@ function syncMenu(ids: string[]): MenuItem[] {
   return items;
 }
 
+/** Shown on a row of a team's profile. */
+function TeamBadge({ team }: { team?: string | null }) {
+  const name = useSync((s) => (team ? (s.status?.teams.find((x) => x.id === team)?.name ?? "") : null));
+  if (name === null) return null;
+  return (
+    <span className="inline-flex min-w-0 max-w-28 items-center gap-1 rounded-md bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent" title={name || "Team"}>
+      <Building2 size={10} className="shrink-0" /> <span className="truncate">{name || "Team"}</span>
+    </span>
+  );
+}
+
 /** Shown on a row when the profile is open on another device. */
 function RemoteLockBadge({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -637,10 +724,10 @@ function RemoteLockBadge({ id }: { id: string }) {
   if (!lock) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+      className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-md bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
       title={t("sync.profile.openOn", { device: lock.deviceName, user: lock.userName, at: formatDateTime(lock.since) })}
     >
-      <Laptop size={10} /> {lock.deviceName}
+      <Laptop size={10} className="shrink-0" /> <span className="truncate">{lock.deviceName}</span>
     </span>
   );
 }
@@ -670,10 +757,11 @@ function rowMenu(ids: string[]): MenuItem[] {
       },
     ];
   }
-  const setGroup = async (groupId: string | null) => {
-    const r = await profilesApi.bulkUpdate(ids, { set: { groupId } });
-    toast("success", t("profiles.toast.moved", { count: r.updated.length }));
-  };
+  const setGroup = (groupId: string | null) => placeProfiles(ids, null, groupId);
+  const syncStatus = useSync.getState().status;
+  const teams = syncStatus?.teams ?? [];
+  // A viewer (or a member outside their folders) only opens a team's profiles.
+  const readOnly = list.some((p) => !teamCanEdit(syncStatus, p.team, p.groupId));
   const items: MenuItem[] = [];
   const closed = list.filter((p) => !p.run);
   const running = list.filter((p) => p.run);
@@ -782,11 +870,12 @@ function rowMenu(ids: string[]): MenuItem[] {
       label: t("profiles.actions.moveTo"),
       icon: <FolderInput size={13} />,
       items: [
+        ...(teams.length ? [{ label: t("teams.move.own"), disabled: true }] : []),
         {
           label: t("profiles.scope.ungrouped"),
           onSelect: () => setGroup(null),
         },
-        ...st.library.groups.map((g) => ({
+        ...st.library.groups.filter((g) => !g.team).map((g) => ({
           label: g.name,
           icon: (
             <span
@@ -805,6 +894,20 @@ function rowMenu(ids: string[]): MenuItem[] {
             if (id) await setGroup(id);
           },
         },
+        ...teams.flatMap((tm): MenuItem[] => {
+          const places = teamPlaces(tm, st.library.groups);
+          if (!places.length) return [];
+          const color = (id: string) => st.library.groups.find((g) => g.id === id)?.color;
+          return [
+            { separator: true },
+            { label: tm.name, icon: <Building2 size={13} />, disabled: true },
+            ...places.map((pl) => ({
+              label: pl.name,
+              icon: pl.id ? <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color(pl.id) }} /> : undefined,
+              onSelect: () => void placeProfiles(ids, tm.id, pl.id || null),
+            })),
+          ];
+        }),
       ],
     },
     {
@@ -946,6 +1049,22 @@ function rowMenu(ids: string[]): MenuItem[] {
       onSelect: () => trashProfiles(ids),
     },
   );
+  if (readOnly) {
+    const allowed = new Set([
+      t("profiles.run.open"),
+      t("profiles.run.openCount", { count: closed.length }),
+      t("profiles.run.close"),
+      t("profiles.run.closeCount", { count: running.length }),
+      t("profiles.run.openUrl"),
+      t("profiles.run.kill"),
+      t("profiles.actions.export"),
+      t("profiles.actions.copyId"),
+      t("sync.profile.takeOver"),
+    ]);
+    const kept = items.filter((i) => i.separator || (typeof i.label === "string" && allowed.has(i.label)));
+    kept.push({ separator: true }, { label: t("teams.readOnly"), disabled: true });
+    return kept.filter((i, n) => !(i.separator && (n === 0 || kept[n - 1]?.separator)));
+  }
   return items;
 }
 
@@ -1015,7 +1134,8 @@ function Cell({ col, p }: { col: ColumnId; p: Profile }) {
               <LockOpen size={12} className="shrink-0 text-success" />
             ))}
           {p.run && <RunDot state={p.run.state} />}
-          <span className="truncate font-medium">{p.name}</span>
+          <span className="min-w-16 truncate font-medium">{p.name}</span>
+          <TeamBadge team={p.team} />
           <RemoteLockBadge id={p.id} />
           {p.ephemeral && <Badge color="#8b5cf6">RAM</Badge>}
           {p.notes && !p.sealed && (
@@ -1238,6 +1358,17 @@ function Table({
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         onKeyDown={(e) => {
           const mod = e.ctrlKey || e.metaKey;
+          // Edits by key are off for team profiles this person may only open.
+          const status = useSync.getState().status;
+          const all = useProfiles.getState().profiles;
+          const readOnly = selected.some((id) => {
+            const p = all[id];
+            return !!p && !teamCanEdit(status, p.team, p.groupId);
+          });
+          if (readOnly && (e.key === "Delete" || e.key === "F2" || (e.key === "Enter" && !mod))) {
+            e.preventDefault();
+            return;
+          }
           if (mod && e.key.toLowerCase() === "a") {
             e.preventDefault();
             setSelected(rows.map((r) => r.id));
@@ -1534,6 +1665,12 @@ function SelectionBar({ ids, inTrash }: { ids: string[]; inTrash: boolean }) {
   const open = useProfiles((s) => s.openDialog);
   const setSelected = useProfiles((s) => s.setSelected);
   const profiles = useProfiles((s) => s.profiles);
+  const syncStatus = useSync((s) => s.status);
+  // A viewer's team profiles only open: the edits would be refused anyway.
+  const readOnly = ids.some((id) => {
+    const p = profiles[id];
+    return !!p && !teamCanEdit(syncStatus, p.team, p.groupId);
+  });
   return (
     // Floats over the table so choosing a row never shifts the rows under the pointer.
     <div className="absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-xl border border-line bg-panel px-3 py-2 text-sm shadow-lg">
@@ -1568,18 +1705,24 @@ function SelectionBar({ ids, inTrash }: { ids: string[]; inTrash: boolean }) {
               <LayoutGrid size={13} /> {t("profiles.run.arrange")}
             </Button>
           )}
-          <Button size="sm" onClick={() => open({ kind: "assignProxies", ids })}>
-            <Network size={13} /> {t("proxies.assignShort")}
-          </Button>
-          <Button size="sm" onClick={() => open({ kind: "bulkEdit", ids })}>
-            <Pencil size={13} /> {t("profiles.actions.bulkEditShort")}
-          </Button>
+          {!readOnly && (
+            <>
+              <Button size="sm" onClick={() => open({ kind: "assignProxies", ids })}>
+                <Network size={13} /> {t("proxies.assignShort")}
+              </Button>
+              <Button size="sm" onClick={() => open({ kind: "bulkEdit", ids })}>
+                <Pencil size={13} /> {t("profiles.actions.bulkEditShort")}
+              </Button>
+            </>
+          )}
           <Button size="sm" onClick={() => open({ kind: "export", ids })}>
             <Download size={13} /> {t("profiles.actions.export")}
           </Button>
-          <Button size="sm" variant="danger" onClick={() => trashProfiles(ids)}>
-            <Trash2 size={13} /> {t("profiles.actions.trash")}
-          </Button>
+          {!readOnly && (
+            <Button size="sm" variant="danger" onClick={() => trashProfiles(ids)}>
+              <Trash2 size={13} /> {t("profiles.actions.trash")}
+            </Button>
+          )}
         </>
       )}
       <IconButton
@@ -1636,7 +1779,9 @@ export function ProfilesPage() {
   const scopeTitle =
     scope.kind === "group"
       ? (library.groups.find((g) => g.id === scope.id)?.name ?? "")
-      : t(`profiles.scope.${scope.kind}`);
+      : scope.kind === "team"
+        ? (useSync.getState().status?.teams.find((x) => x.id === scope.id)?.name ?? "")
+        : t(`profiles.scope.${scope.kind}`);
   const anyFilter =
     search.trim() !== "" ||
     JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS);

@@ -14,6 +14,7 @@ pub mod error;
 pub mod events;
 pub mod gc;
 pub mod objects;
+pub mod teams;
 pub mod util;
 
 use std::net::SocketAddr;
@@ -98,6 +99,14 @@ pub fn router(state: AppState) -> Router {
     .route("/spaces/{space}/locks", get(objects::locks))
     .route("/spaces/{space}/locks/{object}", post(objects::lock).delete(objects::unlock))
     .route("/spaces/{space}/activity", get(objects::activity))
+    .route("/users/lookup", get(teams::lookup))
+    .route("/teams", post(teams::create))
+    .route("/teams/{space}", axum::routing::patch(teams::rename).delete(teams::delete))
+    .route("/teams/{space}/members", get(teams::members).post(teams::add_member))
+    .route("/teams/{space}/members/{user}", axum::routing::patch(teams::update_member))
+    .route("/teams/{space}/members/{user}/remove", post(teams::remove_member))
+    .route("/teams/{space}/owner", post(teams::transfer))
+    .route("/teams/{space}/stats", get(teams::stats))
     .route("/admin/users", get(admin::users))
     .route("/admin/users/{id}", axum::routing::patch(admin::update_user).delete(admin::delete_user))
     .route("/admin/invites", get(admin::invites).post(admin::create_invite))
@@ -116,18 +125,36 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
   tracing::info!(%addr, data = %state.cfg.data_dir.display(), "Camou Sync listening");
   gc::start(state.clone());
   let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
-  axum::serve(listener, app)
-    .with_graceful_shutdown(async {
-      let ctrl_c = tokio::signal::ctrl_c();
-      #[cfg(unix)]
-      {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
-        tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
-      }
-      #[cfg(not(unix))]
-      let _ = ctrl_c.await;
-      tracing::info!("stopping");
-    })
-    .await?;
+  let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+  tokio::spawn(async move {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+      let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+      tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
+    }
+    #[cfg(not(unix))]
+    let _ = ctrl_c.await;
+    tracing::info!("stopping");
+    let _ = stop_tx.send(true);
+  });
+  let mut on_stop = stop_rx.clone();
+  let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let _ = on_stop.wait_for(|v| *v).await;
+  });
+  // The apps' live event streams never end by themselves: give the requests
+  // under way a moment, then close everything so the apps reconnect to
+  // whatever runs next.
+  let mut on_stop = stop_rx;
+  let grace = async move {
+    let _ = on_stop.wait_for(|v| *v).await;
+    tokio::time::sleep(SHUTDOWN_GRACE).await;
+  };
+  tokio::select! {
+    r = server => r?,
+    _ = grace => tracing::info!("closed the connections still open"),
+  }
   Ok(())
 }
+
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);

@@ -10,6 +10,7 @@ export type PageId =
   | "cookies"
   | "automation"
   | "browsers"
+  | "teams"
   | "logs"
   | "settings"
   | "shortcuts";

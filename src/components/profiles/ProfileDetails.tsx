@@ -45,7 +45,7 @@ import {
   withUnlock,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
-import { profileSynced, syncApi, type SyncVersion, useSync } from "@/lib/sync";
+import { profileSynced, syncApi, type SyncVersion, teamCanEdit, useSync } from "@/lib/sync";
 import { ExtIcon, RiskBadge } from "@/components/extensions/ExtIcon";
 import { useExtensions, wireExtensions } from "@/lib/extensions";
 
@@ -88,7 +88,7 @@ function dateTime(iso: string | null | undefined, lang: string): string {
   return new Date(iso).toLocaleString(lang === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function Totp({ p }: { p: Profile }) {
+function Totp({ p, readOnly }: { p: Profile; readOnly: boolean }) {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
   const [codes, setCodes] = useState<TotpCode[]>([]);
@@ -156,13 +156,17 @@ function Totp({ p }: { p: Profile }) {
             >
               <Copy size={14} />
             </IconButton>
-            <IconButton label={t("common.delete")} className="opacity-0 group-hover:opacity-100" onClick={() => profilesApi.totpRemove(p.id, c.id).catch((e) => toast("error", errorText(e)))}>
-              <Trash2 size={13} />
-            </IconButton>
+            {!readOnly && (
+              <IconButton label={t("common.delete")} className="opacity-0 group-hover:opacity-100" onClick={() => profilesApi.totpRemove(p.id, c.id).catch((e) => toast("error", errorText(e)))}>
+                <Trash2 size={13} />
+              </IconButton>
+            )}
           </div>
         );
       })}
-      {adding ? (
+      {readOnly ? (
+        !codes.length && <p className="text-sm text-muted">—</p>
+      ) : adding ? (
         <div className="flex flex-col gap-2 rounded-lg border border-line p-2">
           <Input autoFocus placeholder={t("profiles.totp.secretPlaceholder")} value={secret} onChange={(e) => setSecret(e.target.value)} className="font-mono text-xs" />
           <Input placeholder={t("profiles.totp.label")} value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -184,7 +188,7 @@ function Totp({ p }: { p: Profile }) {
   );
 }
 
-function Notes({ p }: { p: Profile }) {
+function Notes({ p, readOnly }: { p: Profile; readOnly: boolean }) {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
   const [value, setValue] = useState(p.notes);
@@ -206,7 +210,8 @@ function Notes({ p }: { p: Profile }) {
   return (
     <RichTextEditor
       value={value}
-      placeholder={t("profiles.form.notesPlaceholder")}
+      placeholder={readOnly ? "—" : t("profiles.form.notesPlaceholder")}
+      readOnly={readOnly}
       onChange={(html) => {
         setValue(html);
         pending.current = html;
@@ -220,7 +225,7 @@ function Notes({ p }: { p: Profile }) {
 
 const KINDS: ClearKind[] = ["cookies", "history", "cache", "siteData", "sessions", "downloads"];
 
-function Data({ p }: { p: Profile }) {
+function Data({ p, readOnly }: { p: Profile; readOnly: boolean }) {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
   const [usage, setUsage] = useState<DataUsage | null>(null);
@@ -252,23 +257,27 @@ function Data({ p }: { p: Profile }) {
         ) : (
           <>
             <div className="text-muted">{t("profiles.data.total", { size: formatBytes(usage.profileTotal ?? usage.total) })}</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {KINDS.map((k) => (
-                <Checkbox
-                  key={k}
-                  checked={kinds.includes(k)}
-                  onChange={(v) => setKinds(v ? [...kinds, k] : kinds.filter((x) => x !== k))}
-                  label={
-                    <span>
-                      {t(`profiles.clear.${k}`)} <span className="text-xs text-muted">{formatBytes(usage[k] ?? 0)}</span>
-                    </span>
-                  }
-                />
-              ))}
-            </div>
-            <Button size="sm" variant="danger" className="self-start" disabled={!kinds.length || busy || p.running} onClick={clear}>
-              {t("profiles.data.clear")}
-            </Button>
+            {!readOnly && (
+              <>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {KINDS.map((k) => (
+                    <Checkbox
+                      key={k}
+                      checked={kinds.includes(k)}
+                      onChange={(v) => setKinds(v ? [...kinds, k] : kinds.filter((x) => x !== k))}
+                      label={
+                        <span>
+                          {t(`profiles.clear.${k}`)} <span className="text-xs text-muted">{formatBytes(usage[k] ?? 0)}</span>
+                        </span>
+                      }
+                    />
+                  ))}
+                </div>
+                <Button size="sm" variant="danger" className="self-start" disabled={!kinds.length || busy || p.running} onClick={clear}>
+                  {t("profiles.data.clear")}
+                </Button>
+              </>
+            )}
           </>
         )
       ) : (
@@ -305,7 +314,7 @@ function HistoryList({ p }: { p: Profile }) {
 }
 
 /** The profile's versions on the sync server (settings and browser data). */
-function SyncVersions({ p }: { p: Profile }) {
+function SyncVersions({ p, readOnly }: { p: Profile; readOnly: boolean }) {
   const { t, i18n } = useTranslation();
   const toast = useApp((s) => s.toast);
   const lastSync = useSync((s) => s.status?.lastSync);
@@ -313,12 +322,12 @@ function SyncVersions({ p }: { p: Profile }) {
   const [items, setItems] = useState<SyncVersion[] | null>(null);
   useEffect(() => {
     setItems(null);
-    syncApi.versions(kind, p.id).then((r) => setItems(r.versions), () => setItems([]));
+    syncApi.versions(kind, p.id, p.team).then((r) => setItems(r.versions), () => setItems([]));
   }, [p.id, kind, lastSync]);
   const restore = async (v: SyncVersion) => {
     if (!(await askConfirm(t("sync.versions.restoreConfirm", { at: dateTime(v.updatedAt, i18n.language) }), t(`sync.versions.restoreBody.${kind}`)))) return;
     try {
-      await syncApi.restoreVersion(kind, p.id, v.version);
+      await syncApi.restoreVersion(kind, p.id, v.version, p.team);
       toast("success", t("sync.versions.restored"));
     } catch (e) {
       toast("error", errorText(e));
@@ -354,7 +363,7 @@ function SyncVersions({ p }: { p: Profile }) {
               </span>
               {i === 0 ? (
                 <Badge color="#10b981">{t("sync.versions.current")}</Badge>
-              ) : (
+              ) : readOnly ? null : (
                 <Button size="sm" variant="ghost" onClick={() => void restore(v)} disabled={!!p.run}>
                   {t("sync.versions.restore")}
                 </Button>
@@ -546,7 +555,9 @@ export function ProfileDetails({ id }: { id: string }) {
   const library = useProfiles((s) => s.library);
   const openDialog = useProfiles((s) => s.openDialog);
   const toast = useApp((s) => s.toast);
-  const synced = useSync((s) => profileSynced(s.status, id));
+  const synced = useSync((s) => profileSynced(s.status, id, p?.team));
+  // A viewer (or a member outside their folders) only opens a team's profiles.
+  const readOnly = useSync((s) => !teamCanEdit(s.status, p?.team, p?.groupId));
   if (!p) return null;
   const group = library.groups.find((g) => g.id === p.groupId);
   const status = library.statuses.find((s) => s.id === p.statusId);
@@ -562,10 +573,16 @@ export function ProfileDetails({ id }: { id: string }) {
     <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-panel">
       <div className="flex items-start gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1">
-          <button type="button" className="flex max-w-full items-center gap-1.5 text-left text-base font-semibold hover:text-accent" onClick={rename} title={t("profiles.actions.rename")}>
-            <span className="truncate">{p.name}</span>
-            <Pencil size={12} className="shrink-0 text-muted" />
-          </button>
+          {readOnly ? (
+            <div className="truncate text-base font-semibold" title={t("teams.readOnly")}>
+              {p.name}
+            </div>
+          ) : (
+            <button type="button" className="flex max-w-full items-center gap-1.5 text-left text-base font-semibold hover:text-accent" onClick={rename} title={t("profiles.actions.rename")}>
+              <span className="truncate">{p.name}</span>
+              <Pencil size={12} className="shrink-0 text-muted" />
+            </button>
+          )}
           <div className="mt-1 flex flex-wrap items-center gap-1">
             <Badge color={p.engine === "camouwolf" ? "#0ea5e9" : "#f97316"}>{p.engine === "camouwolf" ? "Camouwolf" : "Camoucat"}</Badge>
             <Badge>{OS_LABEL[p.os] ?? p.os}</Badge>
@@ -595,10 +612,12 @@ export function ProfileDetails({ id }: { id: string }) {
               <Play size={12} className="fill-current" /> {t("profiles.run.open")}
             </Button>
           ))}
-        <Button size="sm" onClick={() => (p.sealed ? openDialog({ kind: "unlock", id: p.id }) : openDialog({ kind: "edit", id: p.id }))}>
-          <Pencil size={13} /> {t("profiles.actions.edit")}
-        </Button>
-        {p.sealed ? (
+        {!readOnly && (
+          <Button size="sm" onClick={() => (p.sealed ? openDialog({ kind: "unlock", id: p.id }) : openDialog({ kind: "edit", id: p.id }))}>
+            <Pencil size={13} /> {t("profiles.actions.edit")}
+          </Button>
+        )}
+        {readOnly ? null : p.sealed ? (
           <Button size="sm" onClick={() => openDialog({ kind: "unlock", id: p.id })}>
             <LockOpen size={13} /> {t("profiles.password.unlock")}
           </Button>
@@ -623,7 +642,7 @@ export function ProfileDetails({ id }: { id: string }) {
           <FolderOpen size={14} />
         </IconButton>
         <div className="flex-1" />
-        {!p.deletedAt && (
+        {!p.deletedAt && !readOnly && (
           <IconButton label={t("profiles.actions.trash")} onClick={() => trashProfiles([p.id])} className="hover:text-danger">
             <Trash2 size={14} />
           </IconButton>
@@ -683,16 +702,18 @@ export function ProfileDetails({ id }: { id: string }) {
           title={t("profiles.details.fingerprint")}
           icon={<ShieldCheck size={13} />}
           actions={
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={async () => {
-                const r = await withUnlock(p.id, () => profilesApi.regenerate([p.id], null));
-                if (r) toast("success", t("profiles.toast.regenerated", { count: 1 }));
-              }}
-            >
-              <Dices size={13} /> {t("profiles.actions.regenerate")}
-            </Button>
+            !readOnly && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  const r = await withUnlock(p.id, () => profilesApi.regenerate([p.id], null));
+                  if (r) toast("success", t("profiles.toast.regenerated", { count: 1 }));
+                }}
+              >
+                <Dices size={13} /> {t("profiles.actions.regenerate")}
+              </Button>
+            )
           }
         >
           {fp ? (
@@ -720,15 +741,15 @@ export function ProfileDetails({ id }: { id: string }) {
         </Section>
 
         <Section title={t("profiles.details.totp")} icon={<KeyRound size={13} />}>
-          <Totp p={p} />
+          <Totp p={p} readOnly={readOnly} />
         </Section>
 
         <Section title={t("profiles.details.notes")}>
-          <Notes key={p.id} p={p} />
+          <Notes key={p.id} p={p} readOnly={readOnly} />
         </Section>
 
         <Section title={t("profiles.details.data")}>
-          <Data key={p.id} p={p} />
+          <Data key={p.id} p={p} readOnly={readOnly} />
         </Section>
 
         <Section title={t("profiles.details.history")} icon={<History size={13} />}>
@@ -737,7 +758,7 @@ export function ProfileDetails({ id }: { id: string }) {
 
         {synced && (
           <Section title={t("sync.versions.title")} icon={<Cloud size={13} />}>
-            <SyncVersions key={p.id} p={p} />
+            <SyncVersions key={p.id} p={p} readOnly={readOnly} />
           </Section>
         )}
       </div>

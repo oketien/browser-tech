@@ -40,9 +40,21 @@ pub struct Entry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
   pub files: Vec<Entry>,
+  /// The space key version its chunks are sealed with (a team's key changes
+  /// when someone leaves). Older lists have none: version 1.
+  #[serde(default, skip_serializing_if = "is_zero")]
+  pub kv: i64,
+}
+
+fn is_zero(v: &i64) -> bool {
+  *v == 0
 }
 
 impl Manifest {
+  pub fn key_version(&self) -> i64 {
+    self.kv.max(1)
+  }
+
   pub fn chunks(&self) -> Vec<String> {
     let mut set: Vec<String> = self.files.iter().flat_map(|f| f.c.iter().cloned()).collect();
     set.sort();
@@ -185,8 +197,10 @@ fn chunk_ids(key: &SpaceKey, f: &Found) -> Result<Vec<String>> {
 /// Upload what changed since `prev` and return the new manifest. Files that
 /// change while being read are caught by the size check and retried on the
 /// next sync.
-pub async fn upload(api: &Api, space: &str, key: Arc<SpaceKey>, scan: Vec<Found>, prev: &Manifest, progress: Progress) -> Result<Manifest> {
-  let old: HashMap<&str, &Entry> = prev.files.iter().map(|e| (e.p.as_str(), e)).collect();
+pub async fn upload(api: &Api, space: &str, (key, key_version): (Arc<SpaceKey>, i64), scan: Vec<Found>, prev: &Manifest, progress: Progress) -> Result<Manifest> {
+  // Chunks sealed with an older key are not reused: everything goes up again
+  // under the current one.
+  let old: HashMap<&str, &Entry> = if prev.key_version() == key_version { prev.files.iter().map(|e| (e.p.as_str(), e)).collect() } else { HashMap::new() };
   let mut files = Vec::with_capacity(scan.len());
   let mut changed: Vec<(Found, usize)> = Vec::new();
   for f in &scan {
@@ -252,7 +266,7 @@ pub async fn upload(api: &Api, space: &str, key: Arc<SpaceKey>, scan: Vec<Found>
   for (_, i, ids) in changed {
     files[i].c = ids;
   }
-  Ok(Manifest { files })
+  Ok(Manifest { files, kv: key_version })
 }
 
 /// Make `root` hold exactly `target` (within `include`): fetch files that
@@ -373,7 +387,7 @@ mod tests {
     let rels: Vec<&str> = found.iter().map(|f| f.rel.as_str()).collect();
     assert_eq!(rels, vec!["data/Default/Cookies", "data/Local State"]);
     // A manifest of the same files matches; a changed size or time does not.
-    let mut m = Manifest { files: found.iter().rev().map(|f| Entry { p: f.rel.clone(), s: f.size, m: f.mtime, c: vec![] }).collect() };
+    let mut m = Manifest { files: found.iter().rev().map(|f| Entry { p: f.rel.clone(), s: f.size, m: f.mtime, c: vec![] }).collect(), kv: 0 };
     assert!(m.matches(&found));
     m.files[0].m += 1;
     assert!(!m.matches(&found));

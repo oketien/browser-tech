@@ -10,43 +10,147 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
+use serde::Serialize;
+
 use super::account::Account;
 use super::api::{Api, ApiError};
-use super::crypto::{self, SpaceKey};
+use super::crypto::{self, Key, SpaceKey};
 use super::files::{self, Manifest};
-use super::local::{self, Item, KINDS};
+use super::local::{self, Item, KINDS, TEAM_KINDS};
 use super::merge;
 use super::state::{self, Conflict, Rec, SpaceState};
 use super::{config, Config};
 use crate::profiles::{self, coded};
 
-/// The space this device syncs to, with its key.
+/// A team this account is in, as the server says (J2).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamInfo {
+  pub id: String,
+  pub name: String,
+  pub role: String,
+  /// Folders a member or viewer is limited to; empty: all.
+  pub folders: Vec<String>,
+  pub owner_id: String,
+  pub key_version: i64,
+  /// This device could not open the team's key (it arrives with a sync).
+  pub no_key: bool,
+}
+
+impl TeamInfo {
+  pub fn manages(&self) -> bool {
+    matches!(self.role.as_str(), "owner" | "admin")
+  }
+  /// May this account put things into `folder` ("" for none)?
+  pub fn can_file(&self, folder: &str) -> bool {
+    match self.role.as_str() {
+      "owner" | "admin" => true,
+      "member" => self.folders.is_empty() || self.folders.iter().any(|f| f == folder),
+      _ => false,
+    }
+  }
+}
+
+/// A space this device syncs to, with its key: the account's own, or a team.
 #[derive(Clone)]
 pub struct Ctx {
   pub api: Api,
   pub space: String,
   pub key: Arc<SpaceKey>,
   pub key_version: i64,
+  pub team: Option<TeamInfo>,
+}
+
+impl Ctx {
+  /// The team id, or none for the account's own space.
+  pub fn scope(&self) -> Option<&str> {
+    self.team.as_ref().map(|t| t.id.as_str())
+  }
+  fn kinds(&self) -> &'static [&'static str] {
+    if self.team.is_some() {
+      TEAM_KINDS
+    } else {
+      KINDS
+    }
+  }
 }
 
 /// Space keys this device opened: (space, key version) -> key.
 type KeyCache = HashMap<(String, i64), Arc<SpaceKey>>;
 static KEYS: Lazy<Mutex<KeyCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
+/// The same keys, raw, to seal them to a new team member.
+static RAW: Lazy<Mutex<HashMap<(String, i64), Key>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 /// When a local change was first seen, for "the newer one wins".
 static DIRTY_SINCE: Lazy<Mutex<HashMap<String, DateTime<Utc>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 pub fn forget_keys() {
   KEYS.lock().clear();
+  RAW.lock().clear();
 }
 
-pub async fn ctx(a: &Account) -> Result<Ctx> {
+/// Every key version of a space this device has, raw (to seal to others).
+pub fn raw_keys(space: &str) -> Vec<(i64, Key)> {
+  let mut v: Vec<(i64, Key)> = RAW.lock().iter().filter(|((s, _), _)| s == space).map(|((_, v), k)| (*v, k.clone())).collect();
+  v.sort_by_key(|(v, _)| *v);
+  v
+}
+
+/// The account's spaces: its own first, then its teams. Teams whose key this
+/// device cannot open yet are left out (and marked in the team list).
+pub async fn spaces(a: &Account) -> Result<Vec<Ctx>> {
   let api = a.api();
   let res = api.get("/spaces").await.map_err(super::api_error)?;
-  let space = res["spaces"].as_array().into_iter().flatten().find(|s| s["kind"] == json!("personal")).cloned().ok_or_else(|| anyhow!("the account has no personal space"))?;
-  let id = space["id"].as_str().unwrap_or("").to_string();
-  let version = space["keyVersion"].as_i64().unwrap_or(1);
-  let key = space_key(a, &id, &space["keys"], version)?;
-  Ok(Ctx { api, space: id, key, key_version: version })
+  let mut out = Vec::new();
+  let mut teams = Vec::new();
+  for s in res["spaces"].as_array().into_iter().flatten() {
+    let id = s["id"].as_str().unwrap_or("").to_string();
+    let version = s["keyVersion"].as_i64().unwrap_or(1);
+    let personal = s["kind"] == json!("personal");
+    let key = space_key(a, &id, &s["keys"], version);
+    let team = (!personal).then(|| TeamInfo {
+      id: id.clone(),
+      name: s["name"].as_str().unwrap_or("").to_string(),
+      role: s["role"].as_str().unwrap_or("viewer").to_string(),
+      folders: s["folders"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect(),
+      owner_id: s["ownerId"].as_str().unwrap_or("").to_string(),
+      key_version: version,
+      no_key: key.is_err(),
+    });
+    if let Some(t) = &team {
+      teams.push(t.clone());
+    }
+    match key {
+      Ok(key) => {
+        let ctx = Ctx { api: api.clone(), space: id, key, key_version: version, team };
+        if personal {
+          out.insert(0, ctx);
+        } else {
+          out.push(ctx);
+        }
+      }
+      Err(e) if personal => return Err(e),
+      Err(e) => tracing::warn!(team = %id, "cannot open the team's key here yet: {e:#}"),
+    }
+  }
+  if out.first().is_none_or(|c| c.team.is_some()) {
+    return Err(anyhow!("the account has no personal space"));
+  }
+  super::set_teams(teams);
+  Ok(out)
+}
+
+/// The account's own space.
+pub async fn ctx(a: &Account) -> Result<Ctx> {
+  Ok(spaces(a).await?.swap_remove(0))
+}
+
+/// The space of a team (or the account's own, for none).
+pub async fn ctx_for(a: &Account, team: Option<&str>) -> Result<Ctx> {
+  spaces(a)
+    .await?
+    .into_iter()
+    .find(|c| c.scope() == team)
+    .ok_or_else(|| coded("team_gone", "this account is not in that team (any more)"))
 }
 
 fn space_key(a: &Account, space: &str, keys: &Value, version: i64) -> Result<Arc<SpaceKey>> {
@@ -61,6 +165,7 @@ fn space_key(a: &Account, space: &str, keys: &Value, version: i64) -> Result<Arc
     let Ok(raw32) = <[u8; 32]>::try_from(raw.as_slice()) else { continue };
     let sk = Arc::new(SpaceKey::new(&raw32));
     KEYS.lock().insert((space.to_string(), v), sk.clone());
+    RAW.lock().insert((space.to_string(), v), Key::new(raw32));
     if v == version {
       out = Some(sk);
     }
@@ -68,7 +173,7 @@ fn space_key(a: &Account, space: &str, keys: &Value, version: i64) -> Result<Arc
   out.ok_or_else(|| coded("sync_no_key", "this device cannot open the space's key; sign in again"))
 }
 
-fn key_for(ctx: &Ctx, version: i64) -> Option<Arc<SpaceKey>> {
+pub fn key_for(ctx: &Ctx, version: i64) -> Option<Arc<SpaceKey>> {
   if version == ctx.key_version {
     return Some(ctx.key.clone());
   }
@@ -87,8 +192,8 @@ pub fn kind_on(cfg: &Config, kind: &str) -> bool {
   }
 }
 
-fn skipped(cfg: &Config, kind: &str, id: &str) -> bool {
-  matches!(kind, "profile" | "preview" | "data") && cfg.skip_profiles.iter().any(|s| s == id)
+fn skipped(ctx: &Ctx, cfg: &Config, kind: &str, id: &str) -> bool {
+  ctx.team.is_none() && matches!(kind, "profile" | "preview" | "data") && cfg.skip_profiles.iter().any(|s| s == id)
 }
 
 /// An object from the server, opened.
@@ -163,9 +268,59 @@ pub struct Outcome {
   pub pushed: usize,
 }
 
+/// One sync of every space: the account's own, then each team.
 pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
   let cfg = config();
-  let ctx = ctx(a).await?;
+  let all = spaces(a).await?;
+  forget_left(&super::teams());
+  let mut out = Outcome { again: false, pulled: 0, pushed: 0 };
+  for ctx in &all {
+    match pass_space(ctx, &all, &cfg, full).await {
+      Ok(o) => {
+        out.again |= o.again;
+        out.pulled += o.pulled;
+        out.pushed += o.pushed;
+      }
+      // One team failing does not hold the others up.
+      Err(e) if ctx.team.is_some() && !is_offline(&e) => tracing::warn!(team = %ctx.space, "team sync failed: {e:#}"),
+      Err(e) => return Err(e),
+    }
+  }
+  Ok(out)
+}
+
+/// Teams this device still has profiles or folders of but the account is no
+/// longer in (removed, left, the team deleted): they go from here.
+fn forget_left(teams: &[TeamInfo]) {
+  let mine: HashSet<&str> = teams.iter().map(|t| t.id.as_str()).collect();
+  let mut here: std::collections::BTreeSet<String> = profiles::store_read().profiles.values().filter_map(|p| p.team.clone()).collect();
+  here.extend(profiles::library().groups.into_iter().filter_map(|g| g.team));
+  for t in here.into_iter().filter(|t| !mine.contains(t.as_str())) {
+    match profiles::forget_team(&t) {
+      Ok((true, n)) => {
+        tracing::info!(team = %t, profiles = n, "no longer in the team: its profiles were removed here");
+        let _ = std::fs::remove_dir_all(state::space_dir(&t));
+      }
+      Ok((false, _)) => tracing::info!(team = %t, "no longer in the team; its profiles go once they close"),
+      Err(e) => tracing::warn!(team = %t, "could not remove the profiles of a team left: {e:#}"),
+    }
+  }
+}
+
+/// A profile deleted from one space but still in another moved there: it
+/// stays here (the other space's pass files it).
+async fn moved_elsewhere(ctx: &Ctx, all: &[Ctx], kind: &str, id: &str) -> bool {
+  for o in all.iter().filter(|o| o.space != ctx.space) {
+    if let Ok(v) = o.api.get(&format!("/spaces/{}/objects/{kind}/{id}", o.space)).await {
+      if v["deleted"] != json!(true) && v["hidden"] != json!(true) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<Outcome> {
   let mut st = state::load(&ctx.space);
   let mut out = Outcome { again: false, pulled: 0, pushed: 0 };
 
@@ -202,22 +357,22 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
   }
   let mut remotes = Vec::new();
   for v in incoming.values() {
-    match open_item(&ctx, v) {
+    match open_item(ctx, v) {
       Ok(r) => remotes.push(r),
       Err(e) => tracing::warn!("could not open a synced object ({}/{}): {e:#}", v["kind"], v["id"]),
     }
   }
 
   // 2. Merge them in, kind by kind.
-  let before = local::snapshot(&cfg);
+  let before = local::snapshot(cfg, ctx.scope());
   let by_key: HashMap<String, &Item> = before.iter().map(|i| (i.key(), i)).collect();
   let mut applied: HashSet<String> = HashSet::new();
   let mut data_in = Vec::new();
-  for kind in KINDS {
+  for kind in ctx.kinds() {
     let mut ups: Vec<(String, Value)> = Vec::new();
     let mut rems: Vec<String> = Vec::new();
     for r in remotes.iter().filter(|r| r.kind == *kind) {
-      if !kind_on(&cfg, kind) || skipped(&cfg, kind, &r.id) {
+      if !kind_on(cfg, kind) || skipped(ctx, cfg, kind, &r.id) {
         continue;
       }
       let key = r.key();
@@ -302,7 +457,11 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
           continue;
         };
         let inc: Vec<&str> = include.iter().map(String::as_str).collect();
-        match files::download(&ctx.api, &ctx.space, ctx.key.clone(), &root, &inc, &manifest, super::progress(&format!("{kind}:{id}"))).await {
+        let Some(key) = key_for(ctx, manifest.key_version()) else {
+          tracing::warn!("no key for the files of {kind} {id}");
+          continue;
+        };
+        match files::download(&ctx.api, &ctx.space, key, &root, &inc, &manifest, super::progress(&format!("{kind}:{id}"))).await {
           Ok(()) => {
             if let Some(o) = body.as_object_mut() {
               o.remove("files");
@@ -318,14 +477,23 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
       }
       ups = ok;
     }
-    let waiting = local::apply(kind, ups, rems)?;
+    // Removals touch only what is still in this space, and not what moved
+    // to another of the account's spaces.
+    let mut keep = Vec::new();
+    for id in rems {
+      if !local::belongs(kind, &id, ctx.scope()) || (matches!(*kind, "profile" | "group") && moved_elsewhere(ctx, all, kind, &id).await) {
+        continue;
+      }
+      keep.push(id);
+    }
+    let waiting = local::apply(kind, ups, keep, ctx.scope())?;
     for id in waiting {
       st.waiting.insert(local::key_of(kind, &id));
     }
   }
 
   // The local hash of what came in, so it is not sent straight back.
-  let after = local::snapshot(&cfg);
+  let after = local::snapshot(cfg, ctx.scope());
   for item in &after {
     let key = item.key();
     if applied.contains(&key) {
@@ -336,7 +504,7 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
     }
   }
   for r in data_in {
-    match data_incoming(&ctx, &mut st, &r, false).await {
+    match data_incoming(ctx, &mut st, &r, false).await {
       Ok(()) => out.pulled += 1,
       Err(e) => {
         tracing::warn!(profile = %r.id, "browser data from sync not taken: {e:#}");
@@ -351,7 +519,7 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
   for item in &after {
     let key = item.key();
     seen.insert(key.clone());
-    if !kind_on(&cfg, item.kind) || skipped(&cfg, item.kind, &item.id) {
+    if !kind_on(cfg, item.kind) || skipped(ctx, cfg, item.kind, &item.id) {
       continue;
     }
     let rec = st.objects.get(&key).cloned().unwrap_or_default();
@@ -361,7 +529,7 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
       continue;
     }
     DIRTY_SINCE.lock().entry(key.clone()).or_insert_with(Utc::now);
-    match push(&ctx, &mut st, item, &rec).await {
+    match push(ctx, &mut st, item, &rec).await {
       Ok(true) => {
         out.pushed += 1;
         DIRTY_SINCE.lock().remove(&key);
@@ -379,7 +547,7 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
     .iter()
     .filter(|(k, r)| {
       let (kind, id) = k.split_once('/').unwrap_or(("", ""));
-      !r.d && r.v > 0 && kind != "data" && kind_on(&cfg, kind) && !skipped(&cfg, kind, id) && !seen.contains(*k) && !st.waiting.contains(*k)
+      !r.d && r.v > 0 && kind != "data" && kind_on(cfg, kind) && !skipped(ctx, cfg, kind, id) && !seen.contains(*k) && !st.waiting.contains(*k)
     })
     .map(|(k, r)| (k.clone(), r.clone()))
     .collect();
@@ -392,19 +560,55 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
         out.pushed += 1;
       }
       Err(e) if e.is("version_conflict") => out.again = true,
+      Err(e) if e.is("forbidden") => {
+        // Not this person's to delete: it comes back from the team.
+        tracing::info!(object = %key, "the team refused a delete; restoring it");
+        st.objects.remove(&key);
+        st.seq = 0;
+        out.again = true;
+      }
       Err(e) => {
         state::save(&ctx.space, &st)?;
         return Err(super::api_error(e));
       }
     }
   }
+  // Browser data of profiles deleted here or moved to another space.
+  let stale: Vec<(String, Rec)> = st
+    .objects
+    .iter()
+    .filter(|(k, r)| {
+      k.strip_prefix("data/").is_some_and(|id| !r.d && r.v > 0 && !st.waiting.contains(*k) && profiles::get(id).map_or(true, |p| p.team.as_deref() != ctx.scope()))
+    })
+    .map(|(k, r)| (k.clone(), r.clone()))
+    .collect();
+  for (key, rec) in stale {
+    let id = &key["data/".len()..];
+    match ctx.api.delete(&format!("/spaces/{}/objects/data/{id}?baseVersion={}", ctx.space, rec.v)).await {
+      Ok(v) => {
+        st.objects.insert(key.clone(), Rec { v: v["version"].as_i64().unwrap_or(rec.v), h: String::new(), d: true });
+        state::remove_base(&ctx.space, &key);
+      }
+      Err(e) if e.is("version_conflict") => out.again = true,
+      // Out of reach now (a folder no longer shared with this person).
+      Err(e) if e.is("forbidden") || e.is("not_found") => {
+        st.objects.insert(key.clone(), Rec { v: rec.v, h: String::new(), d: true });
+      }
+      Err(e) => tracing::warn!(object = %key, "could not delete old browser data: {e}"),
+    }
+  }
   state::save(&ctx.space, &st)?;
 
   // 4. Browser data of profiles that closed or changed.
   if cfg.profiles && cfg.browser_data {
-    let list: Vec<(String, String, String, bool)> = profiles::store_read().profiles.values().map(|p| (p.id.clone(), p.group_id.clone().unwrap_or_default(), p.engine.clone(), p.ephemeral)).collect();
+    let list: Vec<(String, String, String, bool)> = profiles::store_read()
+      .profiles
+      .values()
+      .filter(|p| p.team.as_deref() == ctx.scope())
+      .map(|p| (p.id.clone(), p.group_id.clone().unwrap_or_default(), p.engine.clone(), p.ephemeral))
+      .collect();
     for (id, folder, engine, ephemeral) in list {
-      if ephemeral || cfg.skip_profiles.contains(&id) || profiles::is_running(&id) {
+      if ephemeral || skipped(ctx, cfg, "data", &id) || profiles::is_running(&id) {
         continue;
       }
       let key = local::key_of("data", &id);
@@ -412,7 +616,7 @@ pub async fn pass(a: &Account, full: bool) -> Result<Outcome> {
         continue;
       }
       let _guard = super::data_guard(&id).lock_owned().await;
-      match data_push(&ctx, &mut st, &id, &folder, &engine).await {
+      match data_push(ctx, &mut st, &id, &folder, &engine).await {
         Ok(true) => out.pushed += 1,
         Ok(false) => {}
         Err(e) => {
@@ -451,7 +655,7 @@ async fn push(ctx: &Ctx, st: &mut SpaceState, item: &Item, rec: &Rec) -> Result<
   let mut blobs = Vec::new();
   if let Some(f) = &item.files {
     let prev: Manifest = state::read_base(&ctx.space, &key).and_then(|b| serde_json::from_value(b["files"].clone()).ok()).unwrap_or_default();
-    let manifest = files::upload(&ctx.api, &ctx.space, ctx.key.clone(), f.clone(), &prev, super::progress(&key)).await?;
+    let manifest = files::upload(&ctx.api, &ctx.space, (ctx.key.clone(), ctx.key_version), f.clone(), &prev, super::progress(&key)).await?;
     blobs = manifest.chunks();
     body["files"] = serde_json::to_value(&manifest)?;
   }
@@ -469,8 +673,45 @@ async fn push(ctx: &Ctx, st: &mut SpaceState, item: &Item, rec: &Rec) -> Result<
       st.seq = st.seq.min(e.extra()["current"]["seq"].as_i64().unwrap_or(st.seq) - 1).max(0);
       Ok(false)
     }
+    Err(e) if e.is("forbidden") => {
+      refused(ctx, st, item, rec).await?;
+      Ok(true)
+    }
     Err(e) => Err(super::api_error(e)),
   }
+}
+
+/// The team did not take a change (the person's role or folders do not
+/// allow it): the team's copy comes back here, or what was never the team's
+/// goes back to the account's own space.
+async fn refused(ctx: &Ctx, st: &mut SpaceState, item: &Item, rec: &Rec) -> Result<()> {
+  let key = item.key();
+  tracing::warn!(object = %key, team = ?ctx.scope(), "the team refused a change");
+  super::refused_notice(item.kind, &item.id);
+  if item.kind == "data" {
+    // Not sent again until it changes once more.
+    st.objects.insert(key, Rec { v: rec.v, h: item.hash(), d: rec.d });
+    return Ok(());
+  }
+  if rec.v == 0 {
+    if matches!(item.kind, "profile" | "group") {
+      local::back_to_own(item.kind, &item.id)?;
+    }
+    return Ok(());
+  }
+  let v = ctx.api.get(&format!("/spaces/{}/objects/{}/{}", ctx.space, item.kind, item.id)).await.map_err(super::api_error)?;
+  let r = open_item(ctx, &v)?;
+  if r.deleted || r.hidden {
+    local::apply(item.kind, Vec::new(), vec![item.id.clone()], ctx.scope())?;
+    st.objects.insert(key.clone(), Rec { v: r.version, h: String::new(), d: true });
+    state::remove_base(&ctx.space, &key);
+    return Ok(());
+  }
+  local::apply(item.kind, vec![(item.id.clone(), r.body.clone())], Vec::new(), ctx.scope())?;
+  let h = local::snapshot(&config(), ctx.scope()).into_iter().find(|i| i.key() == key).map(|i| i.hash()).unwrap_or_default();
+  st.objects.insert(key.clone(), Rec { v: r.version, h, d: false });
+  state::write_base(&ctx.space, &key, &r.body);
+  Ok(())
 }
 
 /* ------------------------------------------------------------ browser data */
@@ -563,7 +804,8 @@ pub async fn data_incoming(ctx: &Ctx, st: &mut SpaceState, r: &Remote, starting:
     st.add_conflict(conflict(&key, p.name.clone(), vec![String::new()], "remote", mine_version, "this device"));
   }
   let _busy = profiles::busy_guard(std::slice::from_ref(&r.id)).ok();
-  files::download(&ctx.api, &ctx.space, ctx.key.clone(), &root, local::DATA_INCLUDE, &manifest, super::progress(&key)).await?;
+  let fkey = key_for(ctx, manifest.key_version()).ok_or_else(|| anyhow!("no key for version {} of the browser data", manifest.key_version()))?;
+  files::download(&ctx.api, &ctx.space, fkey, &root, local::DATA_INCLUDE, &manifest, super::progress(&key)).await?;
   let (i, f, e) = (p.id.clone(), p.group_id.clone().unwrap_or_default(), p.engine.clone());
   let now = tokio::task::spawn_blocking(move || local::data_item(&i, &f, &e)).await??;
   st.objects.insert(key.clone(), Rec { v: target_version, h: now.hash(), d: false });
@@ -578,7 +820,8 @@ pub async fn data_incoming(ctx: &Ctx, st: &mut SpaceState, r: &Remote, starting:
 /// Before a synced profile opens: take its lock (one device at a time) and
 /// bring its browser data up to date.
 pub async fn before_launch(a: &Account, id: &str) -> Result<()> {
-  let ctx = match ctx(a).await {
+  let p = profiles::get(id)?;
+  let ctx = match ctx_for(a, p.team.as_deref()).await {
     Ok(c) => c,
     Err(e) if is_offline(&e) => {
       tracing::warn!(profile = id, "sync server unreachable; opening without the lock");
@@ -586,7 +829,6 @@ pub async fn before_launch(a: &Account, id: &str) -> Result<()> {
     }
     Err(e) => return Err(e),
   };
-  let p = profiles::get(id)?;
   match ctx.api.post(&format!("/spaces/{}/locks/{id}", ctx.space), json!({ "folder": p.group_id.clone().unwrap_or_default() })).await {
     Ok(_) => super::held(id, true),
     Err(e) if e.is("locked") => {
@@ -630,11 +872,13 @@ pub async fn before_launch(a: &Account, id: &str) -> Result<()> {
   Ok(())
 }
 
-/// After it closed: send its data, then free the lock.
-pub async fn after_close(a: &Account, id: &str) -> Result<()> {
+/// After it closed: send its data, then free the lock. `failed`: the
+/// browser never started (the open does not count in the team's usage).
+pub async fn after_close(a: &Account, id: &str, failed: bool) -> Result<()> {
   let cfg = config();
-  let ctx = ctx(a).await?;
-  if cfg.profiles && cfg.browser_data && !cfg.skip_profiles.iter().any(|s| s == id) {
+  let team = profiles::get(id).ok().and_then(|p| p.team);
+  let ctx = ctx_for(a, team.as_deref()).await?;
+  if cfg.profiles && cfg.browser_data && !skipped(&ctx, &cfg, "data", id) {
     if let Ok(p) = profiles::get(id) {
       if !p.ephemeral {
         let _guard = super::data_guard(id).lock_owned().await;
@@ -651,11 +895,39 @@ pub async fn after_close(a: &Account, id: &str) -> Result<()> {
       }
     }
   }
-  let _ = ctx.api.delete(&format!("/spaces/{}/locks/{id}", ctx.space)).await;
+  let q = if failed { "?failed=true" } else { "" };
+  let _ = ctx.api.delete(&format!("/spaces/{}/locks/{id}{q}", ctx.space)).await;
   super::held(id, false);
   Ok(())
 }
 
 pub fn is_offline(e: &anyhow::Error) -> bool {
   e.to_string().starts_with("[sync_offline]")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn team(role: &str, folders: &[&str]) -> TeamInfo {
+    TeamInfo {
+      id: "t".into(),
+      name: "T".into(),
+      role: role.into(),
+      folders: folders.iter().map(|s| s.to_string()).collect(),
+      owner_id: "o".into(),
+      key_version: 1,
+      no_key: false,
+    }
+  }
+
+  #[test]
+  fn roles_decide_where_profiles_go() {
+    assert!(team("owner", &[]).can_file("") && team("admin", &["a"]).can_file("b"));
+    assert!(team("member", &[]).can_file("") && team("member", &[]).can_file("x"));
+    let limited = team("member", &["a"]);
+    assert!(limited.can_file("a") && !limited.can_file("b") && !limited.can_file(""));
+    assert!(!team("viewer", &[]).can_file(""));
+    assert!(team("admin", &[]).manages() && !team("member", &[]).manages());
+  }
 }

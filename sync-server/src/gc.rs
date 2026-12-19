@@ -44,6 +44,9 @@ pub async fn run(s: &AppState) -> ApiResult<()> {
       };
       let cutoff = (chrono::Utc::now() - chrono::Duration::days(ACTIVITY_DAYS)).to_rfc3339();
       c.execute("DELETE FROM activity WHERE at < ?1", [cutoff])?;
+      // Locks that ran out: the time ends at the last renewal.
+      c.execute("UPDATE usage SET ended = 1 WHERE ended = 0 AND last_at < ?1", [now - crate::objects::LOCK_TTL])?;
+      c.execute("DELETE FROM usage WHERE started_at < ?1", [now - ACTIVITY_DAYS * 86400])?;
       let spaces: Vec<String> = {
         let mut st = c.prepare("SELECT id FROM spaces")?;
         let rows = st.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?;

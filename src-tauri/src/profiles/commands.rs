@@ -226,10 +226,18 @@ pub struct GroupInput {
   pub id: Option<String>,
   pub name: String,
   pub color: Option<String>,
+  /// For a new group: the team it is a folder of (J2).
+  #[serde(default)]
+  pub team: Option<String>,
 }
 
 #[tauri::command]
 pub fn groups_save(input: GroupInput) -> CmdResult<Group> {
+  if let Some(team) = input.team.as_deref().filter(|_| input.id.is_none()) {
+    if !crate::sync::team_manages(team) {
+      return Err(err(coded("team_forbidden", "only the team's owner and admins make its folders")));
+    }
+  }
   super::mutate_library(|lib, _| {
     let name = input.name.trim().to_string();
     if name.is_empty() {
@@ -249,6 +257,7 @@ pub fn groups_save(input: GroupInput) -> CmdResult<Group> {
           name,
           color: input.color.unwrap_or_else(|| super::library::PALETTE[lib.groups.len() % super::library::PALETTE.len()].into()),
           order: lib.next_order(),
+          team: input.team.clone(),
           ..Default::default()
         };
         lib.groups.push(g.clone());
@@ -271,6 +280,7 @@ pub fn groups_delete(id: String, move_to: Option<String>, trash_profiles: bool) 
     let mut touched = Vec::new();
     for p in profiles.values_mut().filter(|p| p.group_id.as_deref() == Some(id.as_str())) {
       p.group_id = target.clone();
+      super::keep_space(p, None, lib);
       touched.push(p.id.clone());
       if trash_profiles {
         to_trash.push(p.id.clone());

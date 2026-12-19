@@ -23,6 +23,7 @@ import * as links from "./links.js";
 import * as tunnels from "./tunnels.js";
 import * as transfer from "./transfer.js";
 import { ensureWolfAddons } from "./browsers.js";
+import { ensureModel } from "fpgen-js";
 import { properties } from "./fingerprint.js";
 import { log, notify, RpcError } from "./rpc.js";
 
@@ -693,6 +694,9 @@ export async function launch(p: LaunchParams) {
       writeChromiumLocalState(userDataDir, doh);
       markCleanExit(userDataDir);
       if (p.adblock !== false) await ensureWolfAddons();
+      // Camouwolf reads the fingerprint model when it starts. A profile made
+      // on another device (sync, a team) is opened before any was drawn here.
+      await ensureModel();
       const sandbox = wolfSandbox !== false;
       try {
         context = await NewWolfBrowser(chromium, { ...(opts as object), persistent_context: true, chromiumSandbox: sandbox });

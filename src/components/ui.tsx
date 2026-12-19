@@ -393,7 +393,7 @@ function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () => void }
               <span className="flex-1 truncate">{item.label}</span>
               <span className="text-muted">›</span>
             </div>
-            <div className="absolute top-0 left-full z-10 hidden max-h-80 overflow-y-auto pl-1 group-hover/sub:block">
+            <div className="absolute top-0 left-full z-10 hidden max-h-[70vh] overflow-y-auto pl-1 group-hover/sub:block">
               <MenuList items={item.items} onClose={onClose} />
             </div>
           </div>

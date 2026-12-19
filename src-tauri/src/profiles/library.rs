@@ -27,11 +27,14 @@ pub struct Group {
   /// Extension library ids every profile of the group loads.
   pub extensions: Vec<String>,
   pub created_at: DateTime<Utc>,
+  /// A team's folder (J2); none: this account's own group.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub team: Option<String>,
 }
 
 impl Default for Group {
   fn default() -> Self {
-    Self { id: String::new(), name: String::new(), color: "#6d5efc".into(), order: 0.0, bookmarks: Vec::new(), extensions: Vec::new(), created_at: Utc::now() }
+    Self { id: String::new(), name: String::new(), color: "#6d5efc".into(), order: 0.0, bookmarks: Vec::new(), extensions: Vec::new(), created_at: Utc::now(), team: None }
   }
 }
 

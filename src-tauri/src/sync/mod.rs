@@ -1,6 +1,8 @@
 //! Sync (group J1): profiles, their browser data, proxies, groups,
 //! extensions, recipes, tables and settings between this user's devices,
 //! through a Camou Sync server they run (sync-server/), end-to-end encrypted.
+//! Teams (J2): profiles and folders shared with other accounts, each team a
+//! space of its own with its own key.
 
 pub mod account;
 pub mod api;
@@ -11,6 +13,7 @@ pub mod files;
 pub mod local;
 pub mod merge;
 pub mod state;
+pub mod teams;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -32,6 +35,8 @@ use account::Account;
 pub const STATUS_EVENT: &str = "sync://status";
 pub const LOCKS_EVENT: &str = "sync://locks";
 pub const DEVICE_EVENT: &str = "sync://device-login";
+/// A team did not take a change made here (it was put back).
+pub const NOTICE_EVENT: &str = "sync://notice";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -93,6 +98,8 @@ struct Status {
   activity: Option<Value>,
   conflicts: usize,
   pending: usize,
+  /// The teams this account is in.
+  teams: Vec<engine::TeamInfo>,
 }
 
 static STATUS: Lazy<Mutex<Status>> = Lazy::new(|| Mutex::new(Status { state: "off".into(), ..Default::default() }));
@@ -154,6 +161,55 @@ fn set_state(state: &str, error: Option<String>) {
   emit_status();
 }
 
+/// The teams the server listed last.
+pub fn set_teams(teams: Vec<engine::TeamInfo>) {
+  let same = STATUS.lock().teams == teams;
+  if !same {
+    STATUS.lock().teams = teams;
+    emit_status();
+  }
+}
+
+pub fn teams() -> Vec<engine::TeamInfo> {
+  STATUS.lock().teams.clone()
+}
+
+/// May this account make and change the folders of `team`?
+pub fn team_manages(team: &str) -> bool {
+  STATUS.lock().teams.iter().any(|t| t.id == team && t.manages())
+}
+
+/// A team refused a change made here: the window says so.
+pub fn refused_notice(kind: &str, id: &str) {
+  let name = match kind {
+    "profile" | "preview" | "data" => crate::profiles::get(id).map(|p| p.name).unwrap_or_default(),
+    "group" => crate::profiles::library().groups.into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default(),
+    _ => String::new(),
+  };
+  if let Some(app) = app() {
+    let _ = app.emit(NOTICE_EVENT, json!({ "kind": "refused", "objectKind": kind, "id": id, "name": name }));
+  }
+}
+
+/// Every space this device keeps state for.
+fn space_ids() -> Vec<String> {
+  std::fs::read_dir(dir().join("spaces")).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
+}
+
+/// Conflicts of every space.
+pub fn all_conflicts() -> Vec<(String, state::Conflict)> {
+  space_ids().into_iter().flat_map(|sp| state::load(&sp).conflicts.into_iter().map(move |c| (sp.clone(), c))).collect()
+}
+
+/// Read every space's change list from the start again.
+pub fn reset_cursors() {
+  for sp in space_ids() {
+    let mut st = state::load(&sp);
+    st.seq = 0;
+    let _ = state::save(&sp, &st);
+  }
+}
+
 pub fn set_activity(a: Option<Value>) {
   STATUS.lock().activity = a;
   emit_status();
@@ -213,7 +269,8 @@ fn active() -> Option<Account> {
 }
 
 fn synced_profile(id: &str) -> bool {
-  !config().skip_profiles.iter().any(|s| s == id)
+  // A team's profile always syncs: the team shares it.
+  crate::profiles::get(id).is_ok_and(|p| p.team.is_some()) || !config().skip_profiles.iter().any(|s| s == id)
 }
 
 /// Called by the launcher before a profile opens. Refuses when another
@@ -228,6 +285,16 @@ pub async fn before_launch(id: &str) -> anyhow::Result<()> {
 
 /// Called by the launcher once a profile closed and its data is final.
 pub fn after_close(id: &str) {
+  closed(id, false);
+}
+
+/// Called by the launcher when the browser did not start after the lock
+/// was taken.
+pub fn launch_failed(id: &str) {
+  closed(id, true);
+}
+
+fn closed(id: &str, failed: bool) {
   mark_dirty(id);
   let Some(a) = active() else { return };
   if !synced_profile(id) {
@@ -235,7 +302,7 @@ pub fn after_close(id: &str) {
   }
   let id = id.to_string();
   tauri::async_runtime::spawn(async move {
-    match engine::after_close(&a, &id).await {
+    match engine::after_close(&a, &id, failed).await {
       Ok(()) => {}
       Err(e) => {
         tracing::warn!(profile = %id, "could not send the browser data after closing: {e:#}");
@@ -309,6 +376,7 @@ pub async fn sign_out() {
   let _ = save_config(&c);
   HELD.lock().clear();
   REMOTE_LOCKS.lock().clear();
+  STATUS.lock().teams.clear();
   emit_locks();
   set_state("off", None);
 }
@@ -353,7 +421,7 @@ async fn one_pass(manual: bool) -> anyhow::Result<()> {
         if o.again && tries < 3 {
           continue;
         }
-        let conflicts = engine::ctx(&a).await.map(|c| state::load(&c.space).conflicts.len()).unwrap_or(0);
+        let conflicts = all_conflicts().len();
         {
           let mut s = STATUS.lock();
           s.conflicts = conflicts;
@@ -378,12 +446,14 @@ async fn one_pass(manual: bool) -> anyhow::Result<()> {
 }
 
 async fn refresh_locks(a: &Account) {
-  let Ok(ctx) = engine::ctx(a).await else { return };
-  let Ok(v) = ctx.api.get(&format!("/spaces/{}/locks", ctx.space)).await else { return };
+  let Ok(all) = engine::spaces(a).await else { return };
   let mut m = HashMap::new();
-  for l in v["locks"].as_array().into_iter().flatten() {
-    if l["sessionId"] != json!(a.session_id) {
-      m.insert(l["objectId"].as_str().unwrap_or("").to_string(), l.clone());
+  for ctx in all {
+    let Ok(v) = ctx.api.get(&format!("/spaces/{}/locks", ctx.space)).await else { return };
+    for l in v["locks"].as_array().into_iter().flatten() {
+      if l["sessionId"] != json!(a.session_id) {
+        m.insert(l["objectId"].as_str().unwrap_or("").to_string(), l.clone());
+      }
     }
   }
   *REMOTE_LOCKS.lock() = m;
@@ -421,9 +491,12 @@ async fn renew_loop() {
     if ids.is_empty() {
       continue;
     }
-    let Ok(ctx) = engine::ctx(&a).await else { continue };
+    let Ok(all) = engine::spaces(&a).await else { continue };
     for id in ids {
-      let folder = crate::profiles::get(&id).ok().and_then(|p| p.group_id).unwrap_or_default();
+      let p = crate::profiles::get(&id).ok();
+      let team = p.as_ref().and_then(|p| p.team.clone());
+      let folder = p.and_then(|p| p.group_id).unwrap_or_default();
+      let Some(ctx) = all.iter().find(|c| c.scope() == team.as_deref()) else { continue };
       if let Err(e) = ctx.api.post(&format!("/spaces/{}/locks/{id}", ctx.space), json!({ "folder": folder })).await {
         tracing::warn!(profile = %id, "could not renew the sync lock: {e}");
       }
@@ -439,7 +512,7 @@ async fn events_loop() {
       tokio::time::sleep(Duration::from_secs(5)).await;
       continue;
     };
-    match listen(&a).await {
+    match listen(&a, &mut backoff).await {
       Ok(()) => backoff = 5,
       Err(e) => {
         if e.is("unauthorized") {
@@ -452,8 +525,11 @@ async fn events_loop() {
   }
 }
 
-async fn listen(a: &Account) -> Result<(), api::ApiError> {
+/// `backoff` goes back to its start once connected: a stream that ran for a
+/// while and then broke (the server restarted) is retried soon.
+async fn listen(a: &Account, backoff: &mut u64) -> Result<(), api::ApiError> {
   let res = a.api().events().await?;
+  *backoff = 2;
   let mut stream = res.bytes_stream();
   let mut buf = String::new();
   while let Some(chunk) = stream.next().await {
@@ -464,7 +540,7 @@ async fn listen(a: &Account) -> Result<(), api::ApiError> {
       let data: String = msg.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim).collect();
       let Ok(v) = serde_json::from_str::<Value>(&data) else { continue };
       match v["type"].as_str().unwrap_or("") {
-        "change" | "resync" | "spaces" | "hello" => {
+        "change" | "resync" | "spaces" | "members" | "hello" => {
           if !config().paused {
             WAKE.notify_one();
           }

@@ -380,7 +380,7 @@ pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
       RUNS.lock().remove(id);
       let _ = reseal(id).await;
       set_running(id, false);
-      crate::sync::after_close(id);
+      crate::sync::launch_failed(id);
       log_history(id, "launch_failed", json!({ "error": format!("{e:#}") }));
       Err(e)
     }

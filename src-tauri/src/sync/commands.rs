@@ -183,14 +183,8 @@ pub async fn sync_config_save(patch: Value) -> CmdResult<Value> {
     || (!before.settings && after.settings)
     || before.skip_profiles.iter().any(|id| !after.skip_profiles.contains(id));
   if more {
-    if let Some(a) = super::account() {
-      if let Ok(ctx) = engine::ctx(&a).await {
-        let _guard = super::PASS.lock().await;
-        let mut st = state::load(&ctx.space);
-        st.seq = 0;
-        let _ = state::save(&ctx.space, &st);
-      }
-    }
+    let _guard = super::PASS.lock().await;
+    super::reset_cursors();
   }
   super::emit_status();
   super::changed();
@@ -245,7 +239,8 @@ pub fn sync_locks() -> Value {
 #[tauri::command]
 pub async fn sync_force_unlock(id: String) -> CmdResult<()> {
   let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
+  let team = crate::profiles::get(&id).ok().and_then(|p| p.team);
+  let ctx = engine::ctx_for(&a, team.as_deref()).await.map_err(err)?;
   ctx.api.delete(&format!("/spaces/{}/locks/{id}?force=true", ctx.space)).await.map_err(|e| err(super::api_error(e)))?;
   super::REMOTE_LOCKS.lock().remove(&id);
   super::emit_locks();
@@ -254,39 +249,55 @@ pub async fn sync_force_unlock(id: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn sync_conflicts() -> CmdResult<Value> {
-  let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
-  Ok(json!(state::load(&ctx.space).conflicts))
+  signed_in()?;
+  let teams = super::teams();
+  let mut list: Vec<Value> = super::all_conflicts()
+    .into_iter()
+    .map(|(space, c)| {
+      let mut v = json!(c);
+      if let Some(t) = teams.iter().find(|t| t.id == space) {
+        v["team"] = json!(t.id);
+        v["teamName"] = json!(t.name);
+      }
+      v
+    })
+    .collect();
+  list.sort_by(|a, b| b["at"].as_str().cmp(&a["at"].as_str()));
+  Ok(json!(list))
 }
 
 #[tauri::command]
 pub async fn sync_conflicts_clear(id: Option<String>) -> CmdResult<()> {
-  let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
+  signed_in()?;
   let _guard = super::PASS.lock().await;
-  let mut st = state::load(&ctx.space);
-  match id {
-    Some(id) => st.conflicts.retain(|c| c.id != id),
-    None => st.conflicts.clear(),
+  for space in super::space_ids() {
+    let mut st = state::load(&space);
+    let n = st.conflicts.len();
+    match &id {
+      Some(id) => st.conflicts.retain(|c| &c.id != id),
+      None => st.conflicts.clear(),
+    }
+    if st.conflicts.len() != n {
+      state::save(&space, &st).map_err(err)?;
+    }
   }
-  state::save(&ctx.space, &st).map_err(err)?;
-  super::STATUS.lock().conflicts = st.conflicts.len();
+  super::STATUS.lock().conflicts = super::all_conflicts().len();
   super::emit_status();
   Ok(())
 }
 
 #[tauri::command]
-pub async fn sync_versions(kind: String, id: String) -> CmdResult<Value> {
+pub async fn sync_versions(kind: String, id: String, team: Option<String>) -> CmdResult<Value> {
   let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
+  let ctx = engine::ctx_for(&a, team.as_deref()).await.map_err(err)?;
   ctx.api.get(&format!("/spaces/{}/objects/{kind}/{id}/versions", ctx.space)).await.map_err(|e| err(super::api_error(e)))
 }
 
 /// Make an old version the current one again, here and everywhere.
 #[tauri::command]
-pub async fn sync_restore_version(kind: String, id: String, version: i64) -> CmdResult<Value> {
+pub async fn sync_restore_version(kind: String, id: String, version: i64, team: Option<String>) -> CmdResult<Value> {
   let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
+  let ctx = engine::ctx_for(&a, team.as_deref()).await.map_err(err)?;
   {
     let _guard = super::PASS.lock().await;
     restore_one(&ctx, &kind, &id, version).await.map_err(err)?;
@@ -410,9 +421,9 @@ pub async fn sync_usage() -> CmdResult<Value> {
 }
 
 #[tauri::command]
-pub async fn sync_activity(before: Option<i64>) -> CmdResult<Value> {
+pub async fn sync_activity(before: Option<i64>, team: Option<String>) -> CmdResult<Value> {
   let a = signed_in()?;
-  let ctx = engine::ctx(&a).await.map_err(err)?;
+  let ctx = engine::ctx_for(&a, team.as_deref()).await.map_err(err)?;
   let q = before.map(|b| format!("?before={b}")).unwrap_or_default();
   ctx.api.get(&format!("/spaces/{}/activity{q}", ctx.space)).await.map_err(|e| err(super::api_error(e)))
 }

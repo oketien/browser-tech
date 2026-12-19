@@ -1,6 +1,7 @@
 import {
   Blocks,
   Bot,
+  Building2,
   Cookie,
   Globe,
   Keyboard,
@@ -26,6 +27,7 @@ export const MAIN_PAGES: { id: PageId; icon: LucideIcon }[] = [
   { id: "cookies", icon: Cookie },
   { id: "automation", icon: Bot },
   { id: "browsers", icon: Globe },
+  { id: "teams", icon: Building2 },
 ];
 
 export const BOTTOM_PAGES: { id: PageId; icon: LucideIcon }[] = [

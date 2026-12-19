@@ -203,7 +203,7 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Đã thử không tốn tiền, bằng máy chủ giả: bài kiểm thử engine cho cả Claude và OpenAI; trong ứng dụng thật chạy đủ một việc 7 bước, dừng giữa chừng, giới hạn profile, lịch chạy trợ lý tự chạy đúng giờ và gửi webhook. Chưa gọi Claude thật.
    - Sửa kèm: SDK Anthropic nạp mất tới 26 giây trên ổ chậm nên chỉ nạp khi dùng Claude (engine khởi động lại còn 1,5 giây); Camouwolf không còn hỏi "khôi phục trang" sau khi đóng bằng ứng dụng.
 
-## J. Đồng bộ và làm việc nhóm (S) (J1: 82–85 xong 19/12/2026)
+## J. Đồng bộ và làm việc nhóm (S) (J1: 82–85, J2: 86–87 xong 19/12/2026)
 82. Máy chủ đồng bộ tự dựng: đồng bộ profile, proxy, nhóm, cài đặt giữa nhiều máy (xong: sync-server/ (Camou Sync), src-tauri/src/sync/, Cài đặt → Đồng bộ)
    - Máy chủ: một file Rust (axum, SQLite, thư mục blobs), Dockerfile, docker-compose kèm Caddy lấy HTTPS tự động, lệnh quản trị (mã mời, danh sách tài khoản, chế độ đăng ký, cấp quản trị, khóa tài khoản, health), README tiếng Việt.
    - Đồng bộ: cài đặt, trạng thái, thẻ, nhóm, mẫu, proxy, extension (kèm tệp), profile, ảnh xem trước, dữ liệu trình duyệt, kịch bản, bảng. Không đồng bộ lịch chạy và robot nuôi cookie (để không chạy hai lần), đường dẫn và khóa API. Bật tắt từng loại; từng profile "chỉ giữ trên máy này".
@@ -220,8 +220,16 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Tạo tài khoản (tài khoản đầu tiên là quản trị), đăng nhập, đăng nhập từ máy khác bằng mã XXXX-XXXX (máy cũ duyệt, hai bên so mã kiểm tra, khóa được chuyển qua kênh mã hóa), khôi phục bằng mã, đổi mật khẩu (tùy chọn đăng xuất máy khác), xóa tài khoản, danh sách thiết bị và gỡ thiết bị, đổi tên.
    - Lần đầu đồng bộ chọn đưa profile của máy lên hay chỉ giữ trên máy này. Quản trị trong ứng dụng: chế độ đăng ký (mở, cần mã mời, đóng), mã mời (chỉ hiện một lần, hết hạn), tài khoản và dung lượng.
    - Đã thử với 2 bản ứng dụng và máy chủ thật trên cùng máy: tải lên ban đầu 44 mục (~108 MB), đăng nhập bằng mã thiết bị, cookie sang máy kia 4–6 giây, khóa profile, sửa đồng thời khác trường và cùng trường, tạo, xóa, thùng rác, khôi phục phiên bản và điểm khôi phục, đổi mật khẩu (mật khẩu cũ bị từ chối ở máy kia), gỡ thiết bị (máy bị gỡ tự đăng xuất, đăng nhập lại thì gửi nốt thay đổi còn dở), mã mời, khôi phục bằng mã. Image Docker build và chạy được (122 MB, healthy).
-86. Nhóm làm việc: thành viên, vai trò và quyền, khóa profile khi người khác đang dùng
-87. Nhật ký hoạt động của nhóm, thống kê sử dụng
+86. Nhóm làm việc: thành viên, vai trò và quyền, khóa profile khi người khác đang dùng (xong: trang Team, sync-server/src/teams.rs, src-tauri/src/sync/teams.rs)
+   - Team là một không gian riêng trên máy chủ với khóa riêng (mã hóa đầu cuối như phần riêng; khóa bọc cho từng thành viên). Thêm thành viên bằng email, so mã kiểm tra khóa trước khi thêm. Mỗi tài khoản làm chủ tối đa 50 team, mỗi team tối đa 500 người.
+   - Vai trò: chủ team (một người, chuyển được), quản trị (thêm, bớt người, tạo thư mục), thành viên (sửa và mở profile trong thư mục được giao), chỉ xem (chỉ mở; cookie và đăng nhập vẫn được lưu lại cho người sau). Giới hạn thư mục cho thành viên và người chỉ xem; máy chủ kiểm tra mọi quyền, sửa không được phép thì bị trả lại bản của team kèm thông báo.
+   - Profile trong team nằm ở mục TEAM bên trái (thư mục lồng dưới tên team), có nhãn tên team. Chuyển vào hoặc ra khỏi team bằng menu "Chuyển vào nhóm" hoặc kéo thả; người chỉ xem không thấy các nút sửa. Ghim, thứ tự, số lần mở và lưu lượng là của riêng từng người.
+   - Một profile chỉ một người mở được một lúc (khóa của J1, theo từng team); chủ và quản trị lấy được quyền mở.
+   - Bớt người hoặc tự rời team: team đổi khóa mới, profile của team bị gỡ khỏi máy người đó. Xóa team phải gõ đúng tên.
+87. Nhật ký hoạt động của nhóm, thống kê sử dụng (xong: trang Team → Hoạt động, Thống kê)
+   - Hoạt động: ai mở, đóng, lấy quyền mở, sửa, tạo, xóa profile và thư mục, thêm bớt người, đổi quyền; tải thêm khi kéo xuống.
+   - Thống kê 7, 30, 90 ngày: lượt mở, thời gian dùng, số người, đang mở; biểu đồ theo ngày; bảng theo người (lượt mở, thời gian, số profile, lần sửa) và theo profile. Chủ và quản trị xem của mọi người, người khác xem của mình. Lần mở không lên được trình duyệt không tính.
+   - Đã thử với 2 tài khoản trên 2 bản ứng dụng: tạo team, thư mục, thêm người giới hạn một thư mục, chuyển profile vào và ra, khóa khi người kia đang mở, đổi sang chỉ xem (sửa bị trả lại kèm thông báo), thống kê và hoạt động, mời ra (máy kia mất profile của team, khóa đổi), xóa team.
 88. Chia sẻ phiên đang mở cho người khác điều khiển từ xa
 
 ## K. Bảo mật

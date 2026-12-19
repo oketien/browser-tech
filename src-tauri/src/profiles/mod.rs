@@ -445,6 +445,26 @@ pub fn make_name(pattern: &str, base: &str, number: u32, last: u32, count: u32) 
   }
 }
 
+/// A profile follows its group into (or out of) a team (J2). Without a
+/// group it stays where it is.
+pub(crate) fn follow_group(p: &mut Profile, lib: &Library) {
+  if let Some(g) = p.group_id.as_deref().and_then(|g| lib.groups.iter().find(|x| x.id == g)) {
+    p.team = g.team.clone();
+  }
+}
+
+/// Changing a profile's group does not move it to another space (that is
+/// the sync move, which checks the team role): a group of another space
+/// is not taken, the profile keeps the one it had.
+pub(crate) fn keep_space(p: &mut Profile, before: Option<String>, lib: &Library) {
+  let team_of = |g: &str| lib.groups.iter().find(|x| x.id == g).map(|x| x.team.clone());
+  if let Some(g) = p.group_id.clone() {
+    if team_of(&g) != Some(p.team.clone()) {
+      p.group_id = before.filter(|b| team_of(b) == Some(p.team.clone()));
+    }
+  }
+}
+
 fn validate_refs(s: &mut ProfileSettings, lib: &Library) {
   if s.group_id.as_deref().is_some_and(|g| !lib.has_group(g)) {
     s.group_id = None;
@@ -588,6 +608,7 @@ pub async fn create(input: CreateInput) -> Result<JobResult> {
     };
     let mut p = Profile { id: id.clone(), ..Default::default() };
     p.apply_settings(&s);
+    follow_group(&mut p, &STORE.read().library);
     p.name = make_name(&input.name_pattern, &base_name, start + i, start + count - 1, count);
     p.os = summary.get("os").and_then(Value::as_str).unwrap_or("windows").to_string();
     p.fingerprint = Some(summary);
@@ -666,6 +687,7 @@ pub async fn update(id: &str, patch: Value) -> Result<Value> {
     validate_refs(&mut s, &store.library);
     after.group_id = s.group_id;
     after.status_id = s.status_id;
+    keep_space(&mut after, before.group_id.clone(), &store.library);
     after.updated_at = Utc::now();
     if store.library.learn_tags(&after.tags) {
       save_library(&store.library)?;
@@ -743,6 +765,7 @@ pub fn bulk_update(ids: &[String], patch: BulkPatch) -> Result<BulkResult> {
       validate_refs(&mut s, &lib);
       after.group_id = s.group_id;
       after.status_id = s.status_id;
+      keep_space(&mut after, before.group_id.clone(), &lib);
       after.updated_at = Utc::now();
       write_profile(&after)?;
       store.profiles.insert(id.clone(), after);
@@ -1545,6 +1568,9 @@ pub(crate) fn insert_imported(mut p: Profile, key: Option<SecretKey>) -> Result<
   validate_refs(&mut s, &store.library);
   p.group_id = s.group_id;
   p.status_id = s.status_id;
+  // Imported profiles are this account's own unless filed in a team's folder.
+  p.team = None;
+  follow_group(&mut p, &store.library);
   if store.library.learn_tags(&p.tags) {
     save_library(&store.library)?;
   }
@@ -1619,7 +1645,8 @@ fn cached_json(path: &Path) -> Value {
 /// Every profile as it is on disk (a locked one without its secrets, which
 /// go as secrets.enc, still encrypted with the profile's password): id,
 /// group, body.
-pub fn sync_list() -> Vec<(String, String, Value)> {
+/// Every profile as sync sends it: (id, group, team, body).
+pub fn sync_list() -> Vec<(String, String, Option<String>, Value)> {
   let store = STORE.read();
   store
     .profiles
@@ -1632,14 +1659,18 @@ pub fn sync_list() -> Vec<(String, String, Value)> {
       let dir = profile_dir(&p.id);
       let secrets = if p.lock.is_some() { std::fs::read(dir.join("secrets.enc")).ok().map(|b| secure::b64(&b)) } else { None };
       let body = json!({ "profile": disk, "fingerprint": cached_json(&dir.join("fingerprint.json")), "secrets": secrets });
-      (p.id.clone(), p.group_id.clone().unwrap_or_default(), body)
+      (p.id.clone(), p.group_id.clone().unwrap_or_default(), p.team.clone(), body)
     })
     .collect()
 }
 
+/// What each person keeps of a team's profile: when they last opened it, how
+/// long, pinned and sorted (J2). The team's numbers come from the server.
+pub const TEAM_LOCAL_FIELDS: &[&str] = &["lastOpenedAt", "openCount", "runSeconds", "trafficRequests", "trafficBytes", "pinned", "order", "updatedAt"];
+
 /// Profiles from another device. Returns ids that wait (deleting one that
 /// is open here happens after it closes).
-pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String]) -> Result<Vec<String>> {
+pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String], team: Option<&str>) -> Result<Vec<String>> {
   let mut changed = Vec::new();
   for (id, body) in upserts {
     if check_id(&id).is_err() {
@@ -1653,6 +1684,27 @@ pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String]) -> Result<V
       }
     };
     p.id = id.clone();
+    p.team = team.map(str::to_string);
+    if team.is_some() {
+      // A team's profile: this person's own counters and order stay.
+      let store = STORE.read();
+      match store.profiles.get(&id) {
+        Some(old) => {
+          p.last_opened_at = old.last_opened_at;
+          p.open_count = old.open_count;
+          p.run_seconds = old.run_seconds;
+          p.traffic_requests = old.traffic_requests;
+          p.traffic_bytes = old.traffic_bytes;
+          p.pinned = old.pinned;
+          p.order = old.order;
+          p.updated_at = old.updated_at.max(p.updated_at);
+        }
+        None => {
+          p.order = next_order(&store);
+          p.updated_at = Utc::now();
+        }
+      }
+    }
     sanitize_profile(&mut p);
     let dir = profile_dir(&id);
     std::fs::create_dir_all(&dir)?;
@@ -1713,6 +1765,23 @@ pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String]) -> Result<V
   }
   emit_changed(&changed, &[]);
   Ok(waiting)
+}
+
+/// The account is no longer in `team`: its profiles and folders go from this
+/// device. False while one of them is open (tried again later).
+pub fn forget_team(team: &str) -> Result<(bool, usize)> {
+  let ids: Vec<String> = STORE.read().profiles.values().filter(|p| p.team.as_deref() == Some(team)).map(|p| p.id.clone()).collect();
+  let open: Vec<&String> = ids.iter().filter(|id| is_running(id) || BUSY.lock().contains(*id)).collect();
+  if !open.is_empty() {
+    return Ok((false, 0));
+  }
+  let r = delete_permanently(&ids)?;
+  let t = team.to_string();
+  mutate_library(move |lib, _| {
+    lib.groups.retain(|g| g.team.as_deref() != Some(t.as_str()));
+    Ok(((), Vec::new()))
+  })?;
+  Ok((r.skipped.is_empty(), ids.len() - r.skipped.len()))
 }
 
 #[cfg(test)]

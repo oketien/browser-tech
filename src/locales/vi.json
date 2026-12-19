@@ -9,6 +9,7 @@
     "cookies": "Cookie",
     "automation": "Tự động hóa",
     "browsers": "Trình duyệt",
+    "teams": "Team",
     "logs": "Nhật ký",
     "settings": "Cài đặt",
     "shortcuts": "Phím tắt",
@@ -561,7 +562,15 @@
       "sync_signed_out": "Hãy đăng nhập đồng bộ trước.",
       "sync_weak_password": "Mật khẩu quá ngắn.",
       "sync_owns_teams": "Hãy chuyển hoặc xóa các nhóm bạn sở hữu trước.",
-      "sync_internal": "Máy chủ đồng bộ gặp lỗi: {{message}}"
+      "sync_internal": "Máy chủ đồng bộ gặp lỗi: {{message}}",
+      "team_forbidden": "Vai trò của bạn trong team không cho phép việc này.",
+      "team_gone": "Bạn không còn ở trong team đó.",
+      "rekey_needed": "Team vừa thay đổi trong lúc gửi; hãy thử lại.",
+      "sync_no_account": "Không có tài khoản đồng bộ nào với email này trên máy chủ.",
+      "sync_already_member": "Người này đã ở trong team.",
+      "sync_team_full": "Team đã đủ số thành viên tối đa.",
+      "sync_too_many_teams": "Một tài khoản chỉ sở hữu tối đa 50 team.",
+      "sync_rekey_needed": "Team vừa thay đổi trong lúc gửi; hãy thử lại."
     },
     "run": {
       "open": "Mở",
@@ -2329,7 +2338,8 @@
         "close": "Đóng",
         "snapshot": "Tạo",
         "force-close": "Lấy quyền mở",
-        "restore": "Khôi phục"
+        "restore": "Khôi phục",
+        "open-failed": "Mở không được"
       }
     },
     "objectKinds": {
@@ -2420,6 +2430,127 @@
       "enable": "Mở khóa",
       "deleteConfirm": "Xóa tài khoản {{email}}?",
       "deleteBody": "Tài khoản và mọi dữ liệu đồng bộ của người đó bị xóa vĩnh viễn."
+    }
+  },
+  "teams": {
+    "refused": "Team không nhận thay đổi ở \"{{name}}\" (vai trò của bạn không cho phép); đã trả lại bản của team.",
+    "signInTitle": "Đăng nhập đồng bộ để dùng team",
+    "signInBody": "Team là nơi chia sẻ profile với người khác trên cùng máy chủ đồng bộ. Hãy đăng nhập ở Cài đặt → Đồng bộ trước.",
+    "goSync": "Mở Cài đặt đồng bộ",
+    "noneTitle": "Chưa có team nào",
+    "noneBody": "Tạo một team để chia sẻ profile với đồng đội, hoặc nhờ người quản lý team thêm email của bạn vào.",
+    "create": "Tạo team",
+    "createBody": "Bạn sẽ là chủ team. Mọi thứ trong team được mã hóa đầu-cuối bằng khóa riêng của team.",
+    "namePlaceholder": "Tên team",
+    "rename": "Đổi tên team",
+    "leave": "Rời team",
+    "leaveConfirm": "Rời team \"{{name}}\"?",
+    "leaveBody": "Các profile của team sẽ bị gỡ khỏi máy này và mọi thiết bị khác của bạn. Team đổi khóa mới để bạn không đọc được dữ liệu ghi sau này.",
+    "delete": "Xóa team",
+    "deleteConfirm": "Xóa team \"{{name}}\" cho mọi người?",
+    "deleteBody": "Mọi profile và dữ liệu trình duyệt của team bị xóa khỏi máy chủ và khỏi máy của tất cả thành viên. Không hoàn tác được. Gõ đúng tên team để xác nhận.",
+    "deleteMismatch": "Tên không khớp; team chưa bị xóa.",
+    "noKey": "Máy này chưa mở được khóa của team. Hãy đồng bộ lại sau giây lát.",
+    "peopleCount": "{{count}} thành viên",
+    "profilesCount": "{{count}} profile",
+    "readOnly": "Chỉ xem: bạn chỉ được mở profile này",
+    "tabs": {
+      "members": "Thành viên",
+      "folders": "Thư mục",
+      "activity": "Hoạt động",
+      "stats": "Thống kê"
+    },
+    "roles": {
+      "owner": "Chủ team",
+      "admin": "Quản trị",
+      "member": "Thành viên",
+      "viewer": "Chỉ xem"
+    },
+    "roleHints": {
+      "admin": "Quản trị: thêm, bớt người, đặt vai trò và thư mục, sửa mọi profile của team.",
+      "member": "Thành viên: mở, sửa, thêm và xóa profile trong các thư mục được giao.",
+      "viewer": "Chỉ xem: chỉ mở profile trong các thư mục được giao; không sửa được cấu hình."
+    },
+    "members": {
+      "explain": "Mỗi người thấy và dùng profile theo vai trò và thư mục được giao. Mỗi lúc chỉ một người mở được một profile.",
+      "add": "Thêm thành viên",
+      "addConfirm": "Thêm vào team",
+      "emailPlaceholder": "Email tài khoản đồng bộ của họ",
+      "find": "Tìm",
+      "keyCheck": "Mã khóa",
+      "keyCheckHint": "Hỏi người đó mã khóa hiện trong Cài đặt → Đồng bộ của họ (qua kênh khác). Trùng khớp nghĩa là máy chủ không tráo khóa.",
+      "role": "Vai trò",
+      "folders": "Thư mục",
+      "foldersOf": "Thư mục của {{name}}",
+      "you": "bạn",
+      "disabled": "Đã khóa",
+      "reach": "thấy: {{folders}}",
+      "lastSeen": "hoạt động {{at}}",
+      "makeOwner": "Giao quyền chủ team",
+      "makeOwnerConfirm": "Giao team cho {{name}}?",
+      "makeOwnerBody": "Người đó thành chủ team; bạn vẫn ở lại với vai trò quản trị.",
+      "remove": "Mời ra khỏi team",
+      "removeConfirm": "Mời {{name}} ra khỏi team?",
+      "removeBody": "Profile của team sẽ bị gỡ khỏi máy của họ. Team đổi khóa mới nên họ không đọc được những gì ghi sau này."
+    },
+    "folders": {
+      "explain": "Thư mục của team chia profile thành từng phần để giao cho từng người. Chủ team và quản trị tạo thư mục.",
+      "create": "Tạo thư mục",
+      "namePlaceholder": "Tên thư mục",
+      "all": "Tất cả thư mục",
+      "none": "Không thư mục",
+      "noneYet": "Team chưa có thư mục nào."
+    },
+    "actions": {
+      "team-create": "đã tạo team",
+      "team-rename": "đã đổi tên team",
+      "team-transfer": "đã giao quyền chủ team cho",
+      "member-add": "đã thêm",
+      "member-update": "đã đổi quyền của",
+      "member-remove": "đã mời ra",
+      "member-leave": "đã rời team",
+      "create": "đã tạo",
+      "update": "đã sửa",
+      "delete": "đã xóa",
+      "restore": "đã khôi phục",
+      "snapshot": "đã tạo điểm khôi phục",
+      "open": "đã mở",
+      "close": "đã đóng",
+      "force-close": "đã lấy quyền mở",
+      "open-failed": "mở không thành công"
+    },
+    "activity": {
+      "more": "Xem thêm"
+    },
+    "stats": {
+      "everyone": "Số liệu của mọi thành viên.",
+      "onlyYou": "Bạn chỉ xem được số liệu của chính mình; chủ team và quản trị xem được của mọi người.",
+      "days": "{{count}} ngày",
+      "opens": "Lượt mở",
+      "opensCount": "{{count}} lượt mở",
+      "time": "Thời gian dùng",
+      "people": "Người dùng",
+      "openNow": "Đang mở",
+      "byDay": "Theo ngày",
+      "byPerson": "Theo người",
+      "byProfile": "Theo profile",
+      "person": "Người",
+      "profile": "Profile",
+      "profiles": "Profile đã mở",
+      "edits": "Lần sửa",
+      "last": "Lần cuối",
+      "lastBy": "Lần cuối bởi",
+      "nothing": "Chưa có lượt dùng nào trong khoảng này.",
+      "hm": "{{h}} giờ {{m}} phút",
+      "m": "{{m}} phút"
+    },
+    "move": {
+      "own": "Của tôi",
+      "inConfirm": "Chuyển {{count}} profile vào team \"{{team}}\"?",
+      "inBody": "Mọi người trong team có quyền với thư mục đó sẽ thấy và dùng được các profile này, kể cả cookie và dữ liệu đăng nhập.",
+      "outConfirm": "Đưa {{count}} profile ra khỏi team?",
+      "outBody": "Các profile sẽ thành của riêng bạn và bị xóa khỏi team: người khác trong team không còn thấy chúng.",
+      "skipped": "{{count}} profile chưa chuyển (đang mở, hoặc vai trò của bạn không cho phép)."
     }
   }
 }

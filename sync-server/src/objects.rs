@@ -44,16 +44,18 @@ impl Access {
   pub fn manages(&self) -> bool {
     matches!(self.role.as_str(), "owner" | "admin")
   }
+  /// A member limited to folders sees only what is filed in them (not what
+  /// is filed nowhere).
   pub fn can_read(&self, folder: &str) -> bool {
-    self.folders.is_empty() || folder.is_empty() || self.folders.iter().any(|f| f == folder)
+    self.folders.is_empty() || self.folders.iter().any(|f| f == folder)
   }
-  /// Owners and admins write anything; members what they can see (space-wide
-  /// things only when not limited to folders); viewers only the browser data
-  /// of profiles they use.
+  /// Owners and admins write anything; members what they can see, except
+  /// the team's folders themselves; viewers only the browser data of
+  /// profiles they use.
   pub fn can_write(&self, kind: &str, folder: &str) -> bool {
     match self.role.as_str() {
       "owner" | "admin" => true,
-      "member" => self.can_read(folder) && (self.folders.is_empty() || !folder.is_empty()),
+      "member" => self.can_read(folder) && !(self.space_kind == "team" && kind == "group"),
       "viewer" => kind == "data" && self.can_read(folder),
       _ => false,
     }
@@ -691,6 +693,11 @@ pub async fn lock(State(s): State<AppState>, me: Session, Path((space, object)):
     .db
     .call(move |c| {
       let a = access(c, &sp, &me.user_id)?;
+      // The profile's folder as stored, when the server has it.
+      let stored: Option<String> = c
+        .query_row("SELECT folder FROM objects WHERE space_id = ?1 AND kind = 'profile' AND id = ?2 AND deleted = 0", params![sp, obj], |r| r.get(0))
+        .optional()?;
+      let folder = stored.unwrap_or(folder);
       if !a.can_use(&folder) {
         return Err(ApiError::forbidden("you cannot use this profile"));
       }
@@ -711,8 +718,15 @@ pub async fn lock(State(s): State<AppState>, me: Session, Path((space, object)):
           params![sp, obj, me.user_id, me.id, me.device_name, util::now(), now + LOCK_TTL],
         )?;
         log_activity(&tx, &sp, (&me.user_id, &me.device_name), "open", "profile", &obj, json!({}))?;
+        // Time in use, for the team's numbers.
+        tx.execute("UPDATE usage SET ended = 1 WHERE space_id = ?1 AND object_id = ?2 AND ended = 0", params![sp, obj])?;
+        tx.execute(
+          "INSERT INTO usage (space_id, object_id, user_id, device_name, session_id, started_at, last_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+          params![sp, obj, me.user_id, me.device_name, me.id, now],
+        )?;
       } else {
         tx.execute("UPDATE locks SET expires_at = ?1 WHERE space_id = ?2 AND object_id = ?3", params![now + LOCK_TTL, sp, obj])?;
+        tx.execute("UPDATE usage SET last_at = ?1 WHERE space_id = ?2 AND object_id = ?3 AND session_id = ?4 AND ended = 0", params![now, sp, obj, me.id])?;
       }
       let out = tx.query_row(&format!("{LOCK_SELECT} WHERE l.space_id = ?1 AND l.object_id = ?2"), params![sp, obj], lock_json)?;
       tx.commit()?;
@@ -729,6 +743,8 @@ pub async fn lock(State(s): State<AppState>, me: Session, Path((space, object)):
 #[serde(default)]
 pub struct UnlockQ {
   force: bool,
+  /// The browser never started: the open does not count in the usage.
+  failed: bool,
 }
 
 pub async fn unlock(State(s): State<AppState>, me: Session, Path((space, object)): Path<(String, String)>, Query(q): Query<UnlockQ>) -> ApiResult<Json<Value>> {
@@ -748,7 +764,22 @@ pub async fn unlock(State(s): State<AppState>, me: Session, Path((space, object)
         c.execute("DELETE FROM locks WHERE space_id = ?1 AND object_id = ?2 AND session_id = ?3", params![sp, obj, me.id])?
       };
       if n > 0 {
-        log_activity(c, &sp, (&me.user_id, &me.device_name), if q.force { "force-close" } else { "close" }, "profile", &obj, json!({}))?;
+        let action = if q.force {
+          "force-close"
+        } else if q.failed {
+          "open-failed"
+        } else {
+          "close"
+        };
+        log_activity(c, &sp, (&me.user_id, &me.device_name), action, "profile", &obj, json!({}))?;
+        // A forced close ends the holder's time at their last renewal.
+        if q.failed && !q.force {
+          c.execute("DELETE FROM usage WHERE space_id = ?1 AND object_id = ?2 AND session_id = ?3 AND ended = 0", params![sp, obj, me.id])?;
+        } else if q.force {
+          c.execute("UPDATE usage SET ended = 1 WHERE space_id = ?1 AND object_id = ?2 AND ended = 0", params![sp, obj])?;
+        } else {
+          c.execute("UPDATE usage SET ended = 1, last_at = ?1 WHERE space_id = ?2 AND object_id = ?3 AND ended = 0", params![util::unix(), sp, obj])?;
+        }
       }
       Ok(n)
     })

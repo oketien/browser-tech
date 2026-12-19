@@ -20,6 +20,8 @@ use crate::profiles::{self, zipdir};
 
 /// Order objects are put in: what others refer to first.
 pub const KINDS: &[&str] = &["settings", "status", "tag", "group", "template", "proxy", "extension", "profile", "preview", "data", "recipe", "table"];
+/// What a team shares: its folders and their profiles (J2).
+pub const TEAM_KINDS: &[&str] = &["group", "profile", "preview", "data"];
 
 /// Settings that follow the person; the rest belong to the computer.
 const SETTINGS_KEYS: &[&str] = &[
@@ -117,11 +119,38 @@ fn mtime_ms(path: &std::path::Path) -> Option<(u64, i64)> {
 
 /* ------------------------------------------------------------ snapshot */
 
-/// Everything this device would sync, except browser data (see `data_item`).
-pub fn snapshot(cfg: &Config) -> Vec<Item> {
+/// A profile's body as it goes to a space: which team it is in is where it
+/// is stored, not part of it; a team's copy leaves out each person's own
+/// counters and order.
+fn profile_body(mut body: Value, team: bool) -> Value {
+  if let Some(p) = body.get_mut("profile").and_then(Value::as_object_mut) {
+    p.remove("team");
+    if team {
+      for k in profiles::TEAM_LOCAL_FIELDS {
+        p.remove(*k);
+      }
+    }
+  }
+  body
+}
+
+/// Is this thing here in `scope` (a team, or none for the account's own)?
+/// Removals from a space touch only what is still in it.
+pub fn belongs(kind: &str, id: &str, scope: Option<&str>) -> bool {
+  match kind {
+    "profile" | "preview" | "data" => profiles::get(id).map_or(true, |p| p.team.as_deref() == scope),
+    "group" => profiles::library().groups.iter().find(|g| g.id == id).is_none_or(|g| g.team.as_deref() == scope),
+    _ => scope.is_none(),
+  }
+}
+
+/// Everything this device would sync to one space (`scope`: a team, or none
+/// for the account's own), except browser data (see `data_item`).
+pub fn snapshot(cfg: &Config, scope: Option<&str>) -> Vec<Item> {
   let mut out = Vec::new();
+  let personal = scope.is_none();
   let item = |kind: &'static str, id: String, folder: String, body: Value| Item { kind, id, folder, body, lazy: false, stamp: None, files: None };
-  if cfg.settings {
+  if personal && cfg.settings {
     let s = serde_json::to_value(crate::settings::get()).unwrap_or_default();
     let mut m = Map::new();
     for k in SETTINGS_KEYS {
@@ -133,27 +162,40 @@ pub fn snapshot(cfg: &Config) -> Vec<Item> {
   }
   if cfg.profiles {
     let lib = profiles::library();
-    for s in &lib.statuses {
-      out.push(item("status", s.id.clone(), String::new(), serde_json::to_value(s).unwrap_or_default()));
+    if personal {
+      for s in &lib.statuses {
+        out.push(item("status", s.id.clone(), String::new(), serde_json::to_value(s).unwrap_or_default()));
+      }
+      for t in &lib.tags {
+        out.push(item("tag", tag_id(&t.name), String::new(), serde_json::to_value(t).unwrap_or_default()));
+      }
+      for t in &lib.templates {
+        out.push(item("template", t.id.clone(), String::new(), serde_json::to_value(t).unwrap_or_default()));
+      }
     }
-    for t in &lib.tags {
-      out.push(item("tag", tag_id(&t.name), String::new(), serde_json::to_value(t).unwrap_or_default()));
+    for g in lib.groups.iter().filter(|g| g.team.as_deref() == scope) {
+      let mut body = serde_json::to_value(g).unwrap_or_default();
+      if let Some(o) = body.as_object_mut() {
+        o.remove("team");
+      }
+      // A team's folder is filed in itself: members limited to it see it.
+      let folder = if personal { String::new() } else { g.id.clone() };
+      out.push(item("group", g.id.clone(), folder, body));
     }
-    for g in &lib.groups {
-      out.push(item("group", g.id.clone(), String::new(), serde_json::to_value(g).unwrap_or_default()));
-    }
-    for t in &lib.templates {
-      out.push(item("template", t.id.clone(), String::new(), serde_json::to_value(t).unwrap_or_default()));
-    }
-    for (id, folder, body) in profiles::sync_list() {
-      if cfg.skip_profiles.contains(&id) {
+    for (id, folder, team, body) in profiles::sync_list() {
+      if team.as_deref() != scope || (personal && cfg.skip_profiles.contains(&id)) {
         continue;
       }
+      let body = profile_body(body, !personal);
       if let Some((size, mtime)) = mtime_ms(&profiles::profile_dir(&id).join("screenshot.jpg")) {
         out.push(Item { kind: "preview", id: id.clone(), folder: folder.clone(), body: Value::Null, lazy: true, stamp: Some(json!({ "size": size, "mtime": mtime })), files: None });
       }
       out.push(item("profile", id, folder, body));
     }
+  }
+  if !personal {
+    out.retain(|i| !i.id.is_empty());
+    return out;
   }
   if cfg.proxies {
     for v in profiles::proxies::sync_list() {
@@ -213,19 +255,54 @@ fn skip_data(rel: &std::path::Path) -> bool {
 
 /* ------------------------------------------------------------ apply */
 
-/// Put changes from another device in. Returns ids that must wait (a
-/// running profile cannot be deleted under the browser).
-pub fn apply(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>) -> Result<Vec<String>> {
+/// Put changes from another device in, into `scope` (a team, or none).
+/// Returns ids that must wait (a running profile cannot be deleted under
+/// the browser).
+pub fn apply(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>, scope: Option<&str>) -> Result<Vec<String>> {
   if upserts.is_empty() && removes.is_empty() {
     return Ok(Vec::new());
   }
   APPLYING.store(true, Ordering::SeqCst);
-  let result = apply_inner(kind, upserts, removes);
+  let result = apply_inner(kind, upserts, removes, scope);
   APPLYING.store(false, Ordering::SeqCst);
   result
 }
 
-fn apply_inner(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>) -> Result<Vec<String>> {
+/// Move a profile or folder back to the account's own space (the team did
+/// not take it).
+pub fn back_to_own(kind: &str, id: &str) -> Result<()> {
+  let id = id.to_string();
+  match kind {
+    "profile" => {
+      profiles::mutate_library(move |_, profiles| {
+        let mut touched = Vec::new();
+        if let Some(p) = profiles.get_mut(&id) {
+          p.team = None;
+          p.group_id = None;
+          touched.push(id.clone());
+        }
+        Ok(((), touched))
+      })?;
+    }
+    "group" => {
+      profiles::mutate_library(move |lib, profiles| {
+        let mut touched = Vec::new();
+        if let Some(g) = lib.groups.iter_mut().find(|g| g.id == id) {
+          g.team = None;
+          for p in profiles.values_mut().filter(|p| p.group_id.as_deref() == Some(id.as_str())) {
+            p.team = None;
+            touched.push(p.id.clone());
+          }
+        }
+        Ok(((), touched))
+      })?;
+    }
+    _ => {}
+  }
+  Ok(())
+}
+
+fn apply_inner(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>, scope: Option<&str>) -> Result<Vec<String>> {
   let values = |u: Vec<(String, Value)>| u.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
   match kind {
     "settings" => {
@@ -247,7 +324,15 @@ fn apply_inner(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>) 
           "status" => merge_list(&mut lib.statuses, |s| s.id.clone(), values(upserts), &removes),
           "tag" => merge_list(&mut lib.tags, |t| tag_id(&t.name), values(upserts), &removes),
           "group" => {
-            merge_list(&mut lib.groups, |g| g.id.clone(), values(upserts), &removes);
+            let team = scope.map(str::to_string);
+            let ups = values(upserts)
+              .into_iter()
+              .map(|mut v| {
+                v["team"] = json!(team);
+                v
+              })
+              .collect();
+            merge_list(&mut lib.groups, |g| g.id.clone(), ups, &removes);
             for (id, p) in profiles.iter_mut() {
               if p.group_id.as_ref().is_some_and(|g| removes.contains(g)) {
                 p.group_id = None;
@@ -262,7 +347,7 @@ fn apply_inner(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>) 
     }
     "proxy" => profiles::proxies::sync_apply(values(upserts), &removes)?,
     "extension" => profiles::extensions::sync_apply(values(upserts), &removes)?,
-    "profile" => return profiles::sync_apply(upserts, &removes),
+    "profile" => return profiles::sync_apply(upserts, &removes, scope),
     "preview" => {
       for (id, v) in upserts {
         let Some(jpg) = v["jpg"].as_str().and_then(|s| super::crypto::unb64(s).ok()) else { continue };
@@ -287,4 +372,19 @@ fn apply_inner(kind: &str, upserts: Vec<(String, Value)>, removes: Vec<String>) 
     _ => {}
   }
   Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod team_tests {
+  use super::*;
+
+  #[test]
+  fn team_bodies_leave_out_each_persons_own_fields() {
+    let body = json!({ "profile": { "name": "A", "team": "t", "openCount": 3, "lastOpenedAt": "x", "pinned": true, "order": 2.0, "notes": "n" } });
+    let t = profile_body(body.clone(), true);
+    assert_eq!(t["profile"], json!({ "name": "A", "notes": "n" }));
+    let own = profile_body(body, false);
+    assert_eq!(own["profile"]["openCount"], json!(3));
+    assert!(own["profile"].get("team").is_none());
+  }
 }

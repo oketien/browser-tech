@@ -1,10 +1,13 @@
 /**
  * Sync (group J1): the account on a Camou Sync server, what is synced, its
- * state, and what the window shows of other devices.
+ * state, and what the window shows of other devices. Teams (J2): profiles
+ * shared with other accounts.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
+import i18n from "@/lib/i18n";
 import { on } from "@/lib/ipc";
+import { useApp } from "@/lib/store";
 
 export interface SyncAccount {
   server: string;
@@ -50,6 +53,58 @@ export interface SyncStatus {
   account: SyncAccount | null;
   config: SyncConfig;
   waitingDeviceLogin: boolean;
+  teams: TeamInfo[];
+}
+
+export type TeamRole = "owner" | "admin" | "member" | "viewer";
+
+export interface TeamInfo {
+  id: string;
+  name: string;
+  role: TeamRole;
+  /** Folders a member or viewer is limited to; empty: all. */
+  folders: string[];
+  ownerId: string;
+  keyVersion: number;
+  /** This device cannot open the team's key yet. */
+  noKey: boolean;
+}
+
+export interface TeamMember {
+  userId: string;
+  name: string;
+  email: string;
+  publicKey: string;
+  fingerprint: string;
+  role: TeamRole;
+  folders: string[];
+  addedAt: string;
+  addedBy: string;
+  lastSeen: string | null;
+  keyVersion: number;
+  disabled: boolean;
+}
+
+export interface TeamDetails {
+  team: { id: string; name: string; ownerId: string; createdAt: string; keyVersion: number; role: TeamRole };
+  members: TeamMember[];
+}
+
+export interface TeamStats {
+  days: number;
+  everyone: boolean;
+  totals: { opens: number; seconds: number; openNow: number; people: number; profiles: number };
+  members: { userId: string; name: string; opens: number; seconds: number; lastAt: number | null; profiles: number; edits: number }[];
+  profiles: { objectId: string; opens: number; seconds: number; lastAt: number | null; lastUserId: string; lastUser: string; people: number }[];
+  byDay: { day: string; opens: number; seconds: number }[];
+}
+
+export interface FoundAccount {
+  id: string;
+  name: string;
+  email: string;
+  publicKey: string;
+  fingerprint: string;
 }
 
 export interface ServerInfo {
@@ -92,6 +147,9 @@ export interface SyncConflict {
   kept: "local" | "remote";
   otherVersion: number;
   by: string;
+  /** Set for a team's object. */
+  team?: string;
+  teamName?: string;
 }
 
 export interface SyncVersion {
@@ -186,14 +244,32 @@ export const syncApi = {
   forceUnlock: (id: string) => invoke<void>("sync_force_unlock", { id }),
   conflicts: () => invoke<SyncConflict[]>("sync_conflicts"),
   clearConflicts: (id?: string) => invoke<void>("sync_conflicts_clear", { id: id ?? null }),
-  versions: (kind: string, id: string) => invoke<{ versions: SyncVersion[] }>("sync_versions", { kind, id }),
-  restoreVersion: (kind: string, id: string, version: number) => invoke<SyncStatus>("sync_restore_version", { kind, id, version }),
+  versions: (kind: string, id: string, team?: string | null) => invoke<{ versions: SyncVersion[] }>("sync_versions", { kind, id, team: team ?? null }),
+  restoreVersion: (kind: string, id: string, version: number, team?: string | null) =>
+    invoke<SyncStatus>("sync_restore_version", { kind, id, version, team: team ?? null }),
   snapshots: () => invoke<{ snapshots: SyncSnapshot[] }>("sync_snapshots"),
   createSnapshot: (label: string) => invoke<unknown>("sync_snapshot_create", { label }),
   deleteSnapshot: (id: string) => invoke<void>("sync_snapshot_delete", { id }),
   restoreSnapshot: (id: string) => invoke<{ restored: number }>("sync_snapshot_restore", { id }),
   usage: () => invoke<SyncUsage>("sync_usage"),
-  activity: (before?: number) => invoke<{ items: SyncActivityItem[] }>("sync_activity", { before: before ?? null }),
+  activity: (before?: number, team?: string | null) =>
+    invoke<{ items: SyncActivityItem[]; more?: boolean }>("sync_activity", { before: before ?? null, team: team ?? null }),
+  teams: () => invoke<TeamInfo[]>("sync_teams"),
+  teamCreate: (name: string) => invoke<{ id: string }>("sync_team_create", { name }),
+  teamRename: (team: string, name: string) => invoke<TeamInfo[]>("sync_team_rename", { team, name }),
+  teamDelete: (team: string) => invoke<TeamInfo[]>("sync_team_delete", { team }),
+  teamMembers: (team: string) => invoke<TeamDetails>("sync_team_members", { team }),
+  teamLookup: (email: string) => invoke<FoundAccount>("sync_team_lookup", { email }),
+  teamAdd: (team: string, userId: string, publicKey: string, role: TeamRole, folders: string[]) =>
+    invoke<unknown>("sync_team_add", { team, userId, publicKey, role, folders }),
+  teamUpdate: (team: string, userId: string, patch: { role?: TeamRole; folders?: string[] }) =>
+    invoke<unknown>("sync_team_update", { team, userId, role: patch.role ?? null, folders: patch.folders ?? null }),
+  teamRemove: (team: string, userId: string) => invoke<unknown>("sync_team_remove", { team, userId }),
+  teamLeave: (team: string) => invoke<unknown>("sync_team_leave", { team }),
+  teamTransfer: (team: string, userId: string) => invoke<TeamInfo[]>("sync_team_transfer", { team, userId }),
+  teamStats: (team: string, days: number) => invoke<TeamStats>("sync_team_stats", { team, days }),
+  moveProfiles: (ids: string[], team: string | null, group: string | null) =>
+    invoke<{ moved: string[]; skipped: string[] }>("sync_move_profiles", { ids, team, group }),
   admin: <T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) =>
     invoke<T>("sync_admin", { method, path, body: body ?? null }),
 };
@@ -224,6 +300,12 @@ export function wireSync() {
   wired = true;
   void on<SyncStatus>("sync://status", (status) => useSync.setState({ status }));
   void on<Record<string, SyncLock>>("sync://locks", (locks) => useSync.setState({ locks }));
+  void on<{ kind: string; objectKind: string; id: string; name: string }>("sync://notice", (n) => {
+    if (n.kind === "refused") {
+      const { toast } = useApp.getState();
+      toast("error", i18n.t("teams.refused", { name: n.name || n.id }));
+    }
+  });
   void useSync.getState().refresh();
 }
 
@@ -232,7 +314,30 @@ export function onDeviceLogin(fn: (r: { ok: boolean; account?: SyncAccount; erro
   return on<{ ok: boolean; account?: SyncAccount; error?: string }>("sync://device-login", fn);
 }
 
-/** Whether a profile goes to the server. */
-export function profileSynced(status: SyncStatus | null, id: string): boolean {
-  return !!status?.account && !!status.config.profiles && !status.config.skipProfiles.includes(id);
+/** Whether a profile goes to the server. A team's profile always does. */
+export function profileSynced(status: SyncStatus | null, id: string, team?: string | null): boolean {
+  return !!status?.account && !!status.config.profiles && (!!team || !status.config.skipProfiles.includes(id));
+}
+
+/** This account's place in a team, or null. */
+export function teamOf(status: SyncStatus | null, team: string | null | undefined): TeamInfo | null {
+  if (!team) return null;
+  return status?.teams?.find((t) => t.id === team) ?? null;
+}
+
+export function teamManages(t: TeamInfo | null): boolean {
+  return !!t && (t.role === "owner" || t.role === "admin");
+}
+
+/** May this account put profiles into `folder` ("" for none) of the team? */
+export function teamCanFile(t: TeamInfo | null, folder: string): boolean {
+  if (!t) return false;
+  if (teamManages(t)) return true;
+  return t.role === "member" && (t.folders.length === 0 || t.folders.includes(folder));
+}
+
+/** May this account change this team profile (not only open it)? */
+export function teamCanEdit(status: SyncStatus | null, team: string | null | undefined, folder: string | null | undefined): boolean {
+  if (!team) return true;
+  return teamCanFile(teamOf(status, team), folder ?? "");
 }
