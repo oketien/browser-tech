@@ -4,12 +4,16 @@ import { useTranslation } from "react-i18next";
 import { CommandPalette } from "@/components/CommandPalette";
 import { PromptHost } from "@/components/Prompt";
 import { BugReportDialog, ErrorBoundary, Onboarding, OpenLinkDialog, TipBanner, Toasts, WhatsNew } from "@/components/Overlays";
+import { LiveViewers } from "@/components/live/LiveViewers";
+import { MirrorBar, MirrorDialog } from "@/components/live/Mirror";
+import { ShareDialog } from "@/components/live/ShareDialog";
 import { Sidebar } from "@/components/Sidebar";
 import { SyncSetupDialog } from "@/components/sync/SyncSettings";
 import { Button, EmptyState } from "@/components/ui";
 import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
 import { subscribeBrowserEvents } from "@/lib/browsers";
+import { wireLive } from "@/lib/live";
 import { subscribeProfileEvents, useProfiles } from "@/lib/profiles";
 import { api, events, on, type Settings } from "@/lib/ipc";
 import { comboFromEvent, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
@@ -154,6 +158,7 @@ export default function App() {
   useGlobalShortcuts();
   useBackendEvents();
   useStartup();
+  useEffect(() => wireLive(), []);
 
   return (
     <div className="flex h-full flex-col">
@@ -186,6 +191,10 @@ export default function App() {
       <CommandPalette />
       <Onboarding />
       <SyncSetupDialog />
+      <ShareDialog />
+      <MirrorDialog />
+      <MirrorBar />
+      <LiveViewers />
       <WhatsNew />
       <BugReportDialog />
       <OpenLinkDialog />

@@ -1,0 +1,216 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Camou Manager</title>
+<style>
+  :root { color-scheme: light dark; --bg: #0f1115; --panel: #181b22; --line: #2a2f3a; --text: #e6e8ee; --muted: #8b93a7; --accent: #7c6cf6; --warn: #f5a524; --bad: #ef4444; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header .brand { font-weight: 600; white-space: nowrap; }
+  button, select, input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:disabled, input:disabled, select:disabled { opacity: .45; cursor: default; }
+  #url { flex: 1; min-width: 80px; }
+  #tabs { max-width: 220px; }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: #ffffff14; color: var(--muted); }
+  .pill.live { background: #10b98126; color: #34d399; }
+  .pill.wait { background: #f5a52426; color: var(--warn); }
+  .pill.bad { background: #ef444426; color: #f87171; }
+  main { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas { max-width: 100%; max-height: 100%; outline: none; display: none; }
+  canvas.on { display: block; }
+  canvas.control { cursor: default; }
+  #note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 24px; pointer-events: none; }
+  #keys { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Camou Manager</span>
+  <span id="state" class="pill"></span>
+  <select id="tabs" disabled></select>
+  <button id="back" disabled title="">&#8592;</button>
+  <button id="fwd" disabled title="">&#8594;</button>
+  <button id="reload" disabled title="">&#8635;</button>
+  <input id="url" disabled spellcheck="false" autocomplete="off">
+  <span id="mode" class="pill"></span>
+  <button id="full">&#x26F6;</button>
+</header>
+<main>
+  <canvas id="screen" tabindex="0"></canvas>
+  <textarea id="keys" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="note"></div>
+</main>
+<script>
+"use strict";
+(() => {
+  const vi = (navigator.language || "").toLowerCase().startsWith("vi");
+  const T = vi
+    ? { connecting: "Đang kết nối…", live: "Đang xem", waiting: "Chờ người chia sẻ", ended: "Phiên đã kết thúc", stopped: "Đã dừng chia sẻ", expired: "Link đã hết hạn", removed: "Phiên không còn", badKey: "Link không đúng hoặc thiếu phần sau dấu #", full: "Phiên đã đủ người xem", control: "Được điều khiển", view: "Chỉ xem", back: "Lùi", fwd: "Tới", reload: "Tải lại", full_: "Toàn màn hình", noKey: "Link thiếu khóa (phần sau dấu #). Hãy dán lại nguyên link.", first: "Chờ hình đầu tiên…", insecure: "Trình duyệt chỉ giải mã được trên https. Máy chủ này dùng http: hãy mở link trong Camou Manager (Nhóm → Phiên chia sẻ → Mở link), hoặc đặt máy chủ sau https." }
+    : { connecting: "Connecting…", live: "Live", waiting: "Waiting for the sharer", ended: "The session ended", stopped: "Sharing stopped", expired: "The link expired", removed: "The session is gone", badKey: "The link is wrong or misses the part after #", full: "This session has as many viewers as it takes", control: "You can control", view: "View only", back: "Back", fwd: "Forward", reload: "Reload", full_: "Full screen", noKey: "The link has no key (the part after #). Paste the whole link again.", first: "Waiting for the first picture…", insecure: "Browsers decrypt only over https. This server uses http: open the link in Camou Manager (Teams → Shared sessions → Open a share link), or put the server behind https." };
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("screen"), ctx = canvas.getContext("2d"), keys = $("keys");
+  $("back").title = T.back; $("fwd").title = T.fwd; $("reload").title = T.reload; $("full").title = T.full_;
+  const note = (t) => { $("note").textContent = t || ""; };
+  const state = (cls, t) => { const el = $("state"); el.className = "pill " + cls; el.textContent = t; };
+
+  const id = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
+  const frag = new URLSearchParams(location.hash.slice(1));
+  const raw = frag.get("k") || "";
+  const b64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+  let keyBytes = null;
+  try { keyBytes = b64u(raw); } catch { keyBytes = null; }
+  if (!keyBytes || keyBytes.length !== 32) { state("bad", T.badKey); note(T.noKey); return; }
+  if (!window.crypto || !crypto.subtle) { state("bad", "http"); note(T.insecure); return; }
+  // The key is not needed in the address bar any more.
+  history.replaceState(null, "", location.pathname);
+
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  let key = null, ws = null, control = false, meta = null, tries = 0, over = false, warned = false;
+
+  async function open(buf) {
+    const b = new Uint8Array(buf);
+    if (b.length < 29) return null;
+    try {
+      return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: enc.encode("h:" + id) }, key, b.slice(12)));
+    } catch { return null; }
+  }
+  async function seal(plain) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode("v:" + id) }, key, plain));
+    const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+  }
+
+  let drawing = false, nextFrame = null;
+  async function show(plain) {
+    if (plain[0] !== 1) return;
+    const n = new DataView(plain.buffer, plain.byteOffset + 1, 4).getUint32(0);
+    meta = JSON.parse(dec.decode(plain.subarray(5, 5 + n)));
+    control = meta.control === true;
+    const jpeg = plain.subarray(5 + n);
+    nextFrame = jpeg;
+    if (drawing) return;
+    drawing = true;
+    while (nextFrame) {
+      const j = nextFrame; nextFrame = null;
+      try {
+        const bmp = await createImageBitmap(new Blob([j], { type: "image/jpeg" }));
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
+        ctx.drawImage(bmp, 0, 0); bmp.close();
+      } catch {}
+    }
+    drawing = false;
+    canvas.classList.add("on"); note("");
+    canvas.classList.toggle("control", control);
+    $("mode").textContent = control ? T.control : T.view;
+    for (const b of ["back", "fwd", "reload", "url", "tabs"]) $(b).disabled = !control;
+    const sel = $("tabs");
+    const want = (meta.tabs || []).map((t, i) => i + ":" + (t.title || t.url)).join("|");
+    if (sel.dataset.v !== want) {
+      sel.dataset.v = want; sel.textContent = "";
+      (meta.tabs || []).forEach((t, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = (t.title || t.url || "—").slice(0, 60); sel.appendChild(o); });
+    }
+    sel.value = String(meta.tab);
+    if (document.activeElement !== $("url")) $("url").value = meta.url || "";
+  }
+
+  function connect() {
+    if (over) return;
+    state("", T.connecting);
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const sock = new WebSocket(proto + "//" + location.host + "/api/v1/shares/" + encodeURIComponent(id) + "/view");
+    sock.binaryType = "arraybuffer"; ws = sock;
+    sock.onopen = () => { tries = 0; };
+    sock.onmessage = async (m) => {
+      if (typeof m.data === "string") {
+        try { const v = JSON.parse(m.data); if (v.type === "host") { if (v.online) { state("live", T.live); if (!meta) note(T.first); } else state("wait", T.waiting); } } catch {}
+        return;
+      }
+      const plain = await open(m.data);
+      if (!plain) { if (!warned) { warned = true; state("bad", T.badKey); } return; }
+      show(plain);
+    };
+    sock.onclose = (e) => {
+      if (ws !== sock) return; ws = null;
+      if (e.code === 4404 || e.code === 4410 || e.code === 4403) { over = true; state("bad", e.code !== 4410 ? T.removed : e.reason === "expired" ? T.expired : T.stopped); note(T.ended); return; }
+      if (e.code === 4429) { over = true; state("bad", T.full); note(T.full); return; }
+      tries++; setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(tries, 5)));
+    };
+  }
+
+  function send(ev) {
+    if (!control || !ws || ws.readyState !== 1) return;
+    const body = enc.encode(JSON.stringify([ev]));
+    const plain = new Uint8Array(body.length + 1); plain[0] = 2; plain.set(body, 1);
+    seal(plain).then((b) => ws && ws.readyState === 1 && ws.send(b));
+  }
+
+  /* Where on the page a point of the picture is, as fractions. */
+  function at(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  }
+  const BUTTONS = ["left", "middle", "right"];
+  let lastMove = 0, held = false;
+  canvas.addEventListener("pointermove", (e) => {
+    const now = performance.now();
+    if (now - lastMove < (held ? 16 : 40)) return;
+    lastMove = now; send({ t: "move", ...at(e) });
+  });
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!control) return;
+    e.preventDefault(); keys.focus({ preventScroll: true }); held = true;
+    canvas.setPointerCapture(e.pointerId);
+    send({ t: "down", ...at(e), button: BUTTONS[e.button] || "left", count: e.detail || 1 });
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!control) return;
+    held = false; send({ t: "up", ...at(e), button: BUTTONS[e.button] || "left", count: e.detail || 1 });
+  });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  let wheel = null;
+  canvas.addEventListener("wheel", (e) => {
+    if (!control) return;
+    e.preventDefault();
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    if (!wheel) { wheel = { ...at(e), dx: 0, dy: 0 }; setTimeout(() => { const w = wheel; wheel = null; send({ t: "wheel", ...w }); }, 50); }
+    wheel.dx += e.deltaX * scale; wheel.dy += e.deltaY * scale;
+  }, { passive: false });
+
+  /* Keys: typed text goes as text (any language, an input method too), the rest as key presses. */
+  const MODS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "Process", "Unidentified", "Dead"]);
+  keys.addEventListener("keydown", (e) => {
+    if (!control || e.isComposing || MODS.has(e.key)) return;
+    const plain = e.key.length === 1 && ((!e.ctrlKey && !e.metaKey && !e.altKey) || e.getModifierState("AltGraph"));
+    if (plain) { e.preventDefault(); send({ t: "text", text: e.key }); return; }
+    const combo = [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta"].filter(Boolean);
+    combo.push(e.key === " " ? "Space" : e.key);
+    e.preventDefault(); send({ t: "key", key: combo.join("+") });
+  });
+  keys.addEventListener("compositionend", (e) => { if (e.data) send({ t: "text", text: e.data }); keys.value = ""; });
+  keys.addEventListener("input", (e) => { if (!e.isComposing) keys.value = ""; });
+  keys.addEventListener("paste", (e) => { const t = e.clipboardData && e.clipboardData.getData("text/plain"); if (t) { e.preventDefault(); send({ t: "text", text: t }); } });
+  canvas.addEventListener("focus", () => keys.focus({ preventScroll: true }));
+
+  $("back").onclick = () => send({ t: "nav", action: "back" });
+  $("fwd").onclick = () => send({ t: "nav", action: "forward" });
+  $("reload").onclick = () => send({ t: "nav", action: "reload" });
+  $("tabs").onchange = (e) => send({ t: "tab", index: Number(e.target.value) });
+  $("url").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    let u = e.target.value.trim(); if (!u) return;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u) && !/^(about|data|chrome|file):/i.test(u)) u = (/^(localhost|127\.|\[?::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u) ? "http://" : "https://") + u;
+    send({ t: "nav", action: "goto", url: u }); e.target.blur();
+  });
+  $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+
+  crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]).then((k) => { key = k; connect(); }, () => state("bad", T.badKey));
+})();
+</script>
+</body>
+</html>

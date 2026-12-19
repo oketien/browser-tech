@@ -17,6 +17,7 @@ pub mod commands;
 pub mod importer;
 pub mod launcher;
 pub mod library;
+pub mod live;
 pub mod model;
 pub mod extensions;
 pub mod proxies;

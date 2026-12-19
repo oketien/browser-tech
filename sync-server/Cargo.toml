@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query", "ws"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 data-encoding = "2"
 futures-util = { version = "0.3", default-features = false }
@@ -27,6 +27,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features = ["sink"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tempfile = "3"

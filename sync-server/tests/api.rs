@@ -411,3 +411,124 @@ async fn teams_roles_folders_and_keys() {
   assert_eq!(t.call(Method::DELETE, &format!("/teams/{id}"), Some(&ann_t), None).await.0, StatusCode::OK);
   assert_eq!(t.call(Method::GET, &members, Some(&ann_t), None).await.0, StatusCode::NOT_FOUND);
 }
+
+/* ------------------------------------------------------------ shared sessions */
+
+mod live {
+  use futures_util::{SinkExt, StreamExt};
+  use tokio_tungstenite::tungstenite::Message;
+
+  pub type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+  pub async fn connect(url: &str) -> Ws {
+    tokio_tungstenite::connect_async(url).await.unwrap().0
+  }
+
+  /// The next text or binary message, or the close code.
+  pub async fn next(ws: &mut Ws) -> Result<Message, u16> {
+    loop {
+      let m = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.expect("a message in time");
+      match m {
+        Some(Ok(Message::Close(f))) => return Err(f.map_or(1005, |f| u16::from(f.code))),
+        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+        Some(Ok(m)) => return Ok(m),
+        _ => return Err(1006),
+      }
+    }
+  }
+
+  pub async fn send(ws: &mut Ws, b: Vec<u8>) {
+    ws.send(Message::Binary(b.into())).await.unwrap();
+  }
+
+  /// Nothing arrives for a moment.
+  pub async fn quiet(ws: &mut Ws) -> bool {
+    tokio::time::timeout(std::time::Duration::from_millis(300), ws.next()).await.is_err()
+  }
+}
+
+#[tokio::test]
+async fn shared_sessions_pass_sealed_messages() {
+  use tokio_tungstenite::tungstenite::Message;
+  let t = T::new();
+  let (_, boss) = t.register("boss@example.com", "").await;
+  t.state.db.now(|c| Ok(camou_sync::db::meta_set(c, "signup", "open")?)).unwrap();
+  let (_, ann) = t.register("ann@example.com", "").await;
+  let (_, zed) = t.register("zed@example.com", "").await;
+  let tok = |v: &Value| v["token"].as_str().unwrap().to_string();
+  let uid = |v: &Value| v["user"]["id"].as_str().unwrap().to_string();
+  let (boss_t, ann_t) = (tok(&boss), tok(&ann));
+  let (_, team) = t.call(Method::POST, "/teams", Some(&boss_t), Some(json!({ "name": "Shop", "wrapped": b(80, 9) }))).await;
+  let team = team["id"].as_str().unwrap().to_string();
+  let add = json!({ "userId": uid(&ann), "role": "member", "folders": [], "keys": [{ "version": 1, "wrapped": b(80, 10) }] });
+  assert_eq!(t.call(Method::POST, &format!("/teams/{team}/members"), Some(&boss_t), Some(add)).await.0, StatusCode::OK);
+
+  // Start a share and send it to a teammate (not to a stranger).
+  let (s, sh) = t.call(Method::POST, "/shares", Some(&boss_t), Some(json!({ "control": false, "minutes": 30 }))).await;
+  assert_eq!(s, StatusCode::OK, "{sh}");
+  let (id, secret) = (sh["id"].as_str().unwrap().to_string(), sh["hostSecret"].as_str().unwrap().to_string());
+  let invite = |user: String| json!({ "invites": [{ "userId": user, "sealed": b(64, 1) }] });
+  let (s, _) = t.call(Method::POST, &format!("/shares/{id}/invites"), Some(&boss_t), Some(invite(uid(&zed)))).await;
+  assert_eq!(s, StatusCode::FORBIDDEN, "only people in a team together");
+  let (s, r) = t.call(Method::POST, &format!("/shares/{id}/invites"), Some(&boss_t), Some(invite(uid(&ann)))).await;
+  assert_eq!((s, r["sent"].as_i64()), (StatusCode::OK, Some(1)));
+  let (_, inbox) = t.call(Method::GET, "/shares/inbox", Some(&ann_t), None).await;
+  assert_eq!(inbox["items"][0]["shareId"], json!(id));
+  assert_eq!(inbox["items"][0]["sealed"], json!(b(64, 1)));
+  let (s, _) = t.call(Method::PATCH, &format!("/shares/{id}"), Some(&ann_t), Some(json!({ "control": true }))).await;
+  assert_eq!(s, StatusCode::FORBIDDEN, "only the sharer changes it");
+
+  // The live line, on a real socket.
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  let app = router(t.state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
+  tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+  let base = format!("ws://{addr}/api/v1/shares/{id}");
+
+  let mut bad = live::connect(&format!("{base}/host?secret=nope")).await;
+  assert_eq!(live::next(&mut bad).await, Err(4403));
+  let mut host = live::connect(&format!("{base}/host?secret={secret}")).await;
+  assert_eq!(live::next(&mut host).await, Ok(Message::Text(r#"{"count":0,"type":"viewers"}"#.into())));
+  let mut viewer = live::connect(&format!("{base}/view")).await;
+  assert_eq!(live::next(&mut viewer).await, Ok(Message::Text(r#"{"online":true,"type":"host"}"#.into())));
+  assert_eq!(live::next(&mut host).await, Ok(Message::Text(r#"{"count":1,"type":"viewers"}"#.into())));
+
+  // Frames go to viewers; input goes back only when control is allowed.
+  live::send(&mut host, vec![1, 2, 3]).await;
+  assert_eq!(live::next(&mut viewer).await, Ok(Message::Binary(vec![1u8, 2, 3].into())));
+  live::send(&mut viewer, vec![7]).await;
+  assert!(live::quiet(&mut host).await, "view only: input is dropped");
+  assert_eq!(t.call(Method::PATCH, &format!("/shares/{id}"), Some(&boss_t), Some(json!({ "control": true }))).await.0, StatusCode::OK);
+  live::send(&mut viewer, vec![9]).await;
+  assert_eq!(live::next(&mut host).await, Ok(Message::Binary(vec![9u8].into())));
+  let (_, mine) = t.call(Method::GET, "/shares", Some(&boss_t), None).await;
+  assert_eq!((mine["shares"][0]["viewers"].as_i64(), mine["shares"][0]["hostOnline"].as_bool()), (Some(1), Some(true)));
+
+  // Stopping ends it for everyone and takes it from the inbox.
+  assert_eq!(t.call(Method::DELETE, &format!("/shares/{id}"), Some(&boss_t), None).await.0, StatusCode::OK);
+  assert_eq!(live::next(&mut viewer).await, Err(4410));
+  assert_eq!(live::next(&mut host).await, Err(4410));
+  let (_, inbox) = t.call(Method::GET, "/shares/inbox", Some(&ann_t), None).await;
+  assert_eq!(inbox["items"].as_array().unwrap().len(), 0);
+  let mut late = live::connect(&format!("{base}/view")).await;
+  assert_eq!(live::next(&mut late).await, Err(4410));
+  let mut unknown = live::connect(&format!("ws://{addr}/api/v1/shares/nothing-here/view")).await;
+  assert_eq!(live::next(&mut unknown).await, Err(4404));
+
+  // A share runs out on time.
+  let (_, sh2) = t.call(Method::POST, "/shares", Some(&boss_t), Some(json!({ "minutes": 1 }))).await;
+  let id2 = sh2["id"].as_str().unwrap().to_string();
+  assert!(sh2["expiresAt"].as_i64().unwrap() - camou_sync::util::unix() >= 5 * 60 - 2, "at least 5 minutes");
+  let mut v2 = live::connect(&format!("ws://{addr}/api/v1/shares/{id2}/view")).await;
+  assert_eq!(live::next(&mut v2).await, Ok(Message::Text(r#"{"online":false,"type":"host"}"#.into())));
+  t.state.db.now(|c| Ok(c.execute("UPDATE shares SET expires_at = 1 WHERE ended = 0", [])?)).unwrap();
+  assert_eq!(camou_sync::shares::expire(&t.state).await.unwrap(), 1);
+  assert_eq!(live::next(&mut v2).await, Err(4410));
+
+  // The page a link opens without the app.
+  let res = t.app.clone().oneshot(Request::builder().uri(format!("/s/{id2}")).body(Body::empty()).unwrap()).await.unwrap();
+  assert_eq!(res.status(), StatusCode::OK);
+  assert!(res.headers()["content-security-policy"].to_str().unwrap().contains("connect-src 'self'"));
+  let html = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+  assert!(html.contains("AES-GCM"));
+}

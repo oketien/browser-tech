@@ -484,7 +484,9 @@
         "seal_failed": "Mã hóa lại dữ liệu thất bại",
         "carried": "Mang {{cookies}} cookie và {{bookmarks}} bookmark sang nhân mới, nạp ở lần mở tới",
         "imported_from": "Nhập từ {{source}}: {{cookies}} cookie, {{bookmarks}} bookmark chờ nạp",
-        "rotated": "Đã đổi IP ra"
+        "rotated": "Đã đổi IP ra",
+        "shared": "Chia sẻ phiên",
+        "mirror": "Đồng bộ thao tác tới profile khác"
       }
     },
     "backup": {
@@ -570,7 +572,10 @@
       "sync_already_member": "Người này đã ở trong team.",
       "sync_team_full": "Team đã đủ số thành viên tối đa.",
       "sync_too_many_teams": "Một tài khoản chỉ sở hữu tối đa 50 team.",
-      "sync_rekey_needed": "Team vừa thay đổi trong lúc gửi; hãy thử lại."
+      "sync_rekey_needed": "Team vừa thay đổi trong lúc gửi; hãy thử lại.",
+      "sync_too_many_shares": "Bạn đang chia sẻ 20 phiên cùng lúc; hãy dừng bớt một phiên.",
+      "share_link": "Đây không phải link chia sẻ (link có dạng https://…/s/…#k=…).",
+      "share_key": "Link thiếu khóa (phần sau dấu #). Hãy chép nguyên cả link."
     },
     "run": {
       "open": "Mở",
@@ -2551,6 +2556,112 @@
       "outConfirm": "Đưa {{count}} profile ra khỏi team?",
       "outBody": "Các profile sẽ thành của riêng bạn và bị xóa khỏi team: người khác trong team không còn thấy chúng.",
       "skipped": "{{count}} profile chưa chuyển (đang mở, hoặc vai trò của bạn không cho phép)."
+    }
+  },
+  "live": {
+    "watch": "Xem màn hình",
+    "shared": "Phiên được chia sẻ",
+    "openCount": "{{count}} màn hình đang mở",
+    "closeView": "Đóng",
+    "minimize": "Thu nhỏ",
+    "back": "Lùi",
+    "forward": "Tới",
+    "reload": "Tải lại",
+    "tabs": "Tab",
+    "newTab": "Tab mới",
+    "closeTab": "Đóng tab này",
+    "fit": "Vừa khung",
+    "actualSize": "Kích thước thật",
+    "keyboard": "Bàn phím cho trang",
+    "waitingPicture": "Đang chờ hình đầu tiên…",
+    "badKeyHint": "Không đọc được hình: link sai hoặc thiếu phần sau dấu #. Hãy dán lại nguyên link.",
+    "shareEndedClosed": "Profile đã đóng nên phiên chia sẻ của nó kết thúc.",
+    "state": {
+      "live": "Đang xem",
+      "control": "Được điều khiển",
+      "viewOnly": "Chỉ xem",
+      "waiting": "Chờ người chia sẻ",
+      "connecting": "Đang kết nối…",
+      "badKey": "Sai khóa",
+      "ended_closed": "Đã kết thúc",
+      "ended_expired": "Link đã hết hạn",
+      "ended_removed": "Phiên không còn",
+      "ended_full": "Phiên đã đủ người xem",
+      "ended_stopped": "Đã dừng chia sẻ"
+    },
+    "inbox": {
+      "arrived": "{{from}} chia sẻ màn hình “{{profile}}” với bạn.",
+      "watch": "Xem"
+    },
+    "share": {
+      "menu": "Chia sẻ phiên…",
+      "title": "Chia sẻ phiên “{{name}}”",
+      "explain": "Người có link sẽ thấy màn hình của profile này đang chạy, và nếu bạn cho phép, điều khiển được nó. Hình và thao tác được mã hóa đầu-cuối: máy chủ đồng bộ chỉ chuyển tiếp, không đọc được. Người xem không cần cài app, mở link bằng trình duyệt là được.",
+      "needSync": "Cần đăng nhập Camou Sync (Cài đặt → Đồng bộ) để chia sẻ phiên: máy chủ đồng bộ chuyển hình tới người xem.",
+      "notRunning": "Profile phải đang mở để chia sẻ.",
+      "control": "Cho phép điều khiển",
+      "controlHint": "Người xem dùng được chuột, bàn phím và thanh địa chỉ. Tắt: chỉ xem.",
+      "expires": "Link hết hạn sau",
+      "minutes": "{{count}} phút",
+      "hours": "{{count}} giờ",
+      "sendTo": "Gửi cho người trong team",
+      "sendToHint": "Họ nhận được thông báo trong app. Link được mã hóa bằng khóa riêng của từng người.",
+      "noPeople": "Không có ai trong team của bạn. Bạn vẫn có thể gửi link theo cách khác.",
+      "start": "Bắt đầu chia sẻ",
+      "started": "Đã bắt đầu chia sẻ, link đã được chép.",
+      "startedSent": "Đã bắt đầu chia sẻ và gửi cho {{count}} người; link đã được chép.",
+      "stop": "Dừng chia sẻ",
+      "link": "Link chia sẻ",
+      "linkHint": "Ai có nguyên link này đều xem được cho tới khi hết hạn hoặc bạn dừng. Đừng đăng công khai.",
+      "copy": "Chép link",
+      "copied": "Đã chép link.",
+      "viewers": "{{count}} người đang xem",
+      "online": "Đang phát",
+      "offline": "Mất kết nối, đang thử lại",
+      "left": "còn {{count}} phút",
+      "sentTo": "đã gửi cho {{count}} người"
+    },
+    "mirror": {
+      "menu": "Đồng bộ thao tác…",
+      "title": "Đồng bộ thao tác giữa các profile",
+      "explain": "Mọi cú nhấp, gõ phím, chuyển tab và cuộn trang ở profile chính sẽ được làm lại ở các profile đi theo. Các profile phải đang mở.",
+      "needTwo": "Cần ít nhất hai profile đang mở.",
+      "leader": "Profile chính",
+      "followers": "Profile đi theo",
+      "all": "Tất cả ({{count}})",
+      "scroll": "Cuộn theo",
+      "delay": "Trễ ngẫu nhiên cho mỗi thao tác",
+      "delayHint": "Để các profile không làm cùng một lúc. 0–0: làm ngay.",
+      "limits": "Thao tác tìm phần tử theo vị trí trên trang: nếu trang ở profile đi theo khác (ngôn ngữ, bố cục), thao tác đó được bỏ qua và đếm là bỏ lỡ. Không dùng cùng lúc với ghi kịch bản trên profile chính.",
+      "start": "Bắt đầu với {{count}} profile",
+      "started": "Đang đồng bộ thao tác tới {{count}} profile.",
+      "bar": "Đồng bộ thao tác từ “{{leader}}” tới {{count}} profile",
+      "missed": "bỏ lỡ {{count}}",
+      "done": "{{count}} thao tác",
+      "waiting": "chờ {{count}}",
+      "showList": "Xem từng profile",
+      "hideList": "Ẩn danh sách",
+      "remove": "Bỏ profile này ra",
+      "stop": "Dừng",
+      "ended": {
+        "leader_closed": "Profile chính đã đóng nên dừng đồng bộ thao tác.",
+        "followers_closed": "Không còn profile đi theo nào nên dừng đồng bộ thao tác.",
+        "other": "Đã dừng đồng bộ thao tác."
+      }
+    },
+    "sessions": {
+      "title": "Phiên chia sẻ",
+      "explain": "Xem hoặc điều khiển trình duyệt người khác chia sẻ, và quản lý các phiên bạn đang chia sẻ. Để chia sẻ, mở profile rồi chọn “Chia sẻ phiên…” trong menu của nó.",
+      "openLink": "Mở link chia sẻ",
+      "watch": "Xem",
+      "inbox": "Được gửi cho bạn",
+      "inboxEmpty": "Chưa ai gửi phiên nào cho bạn.",
+      "from": "từ {{name}}",
+      "dismiss": "Bỏ qua",
+      "mine": "Bạn đang chia sẻ",
+      "mineEmpty": "Bạn không chia sẻ phiên nào.",
+      "elsewhere": "Từ thiết bị khác",
+      "manage": "Quản lý"
     }
   }
 }

@@ -14,6 +14,7 @@ pub mod error;
 pub mod events;
 pub mod gc;
 pub mod objects;
+pub mod shares;
 pub mod teams;
 pub mod util;
 
@@ -36,6 +37,8 @@ pub struct State {
   pub events: tokio::sync::broadcast::Sender<events::Event>,
   pub limiter: util::Limiter,
   pub blobs_dir: PathBuf,
+  /// Shared sessions connected now.
+  pub shares: shares::Hub,
 }
 
 pub type AppState = Arc<State>;
@@ -61,7 +64,7 @@ impl State {
       })
       .map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let (events, _) = tokio::sync::broadcast::channel(1024);
-    Ok(Arc::new(State { db, cfg, secret, events, limiter: util::Limiter::default(), blobs_dir }))
+    Ok(Arc::new(State { db, cfg, secret, events, limiter: util::Limiter::default(), blobs_dir, shares: shares::Hub::default() }))
   }
 }
 
@@ -107,6 +110,13 @@ pub fn router(state: AppState) -> Router {
     .route("/teams/{space}/members/{user}/remove", post(teams::remove_member))
     .route("/teams/{space}/owner", post(teams::transfer))
     .route("/teams/{space}/stats", get(teams::stats))
+    .route("/shares", get(shares::list).post(shares::create))
+    .route("/shares/inbox", get(shares::inbox))
+    .route("/shares/inbox/{id}", delete(shares::dismiss))
+    .route("/shares/{id}", axum::routing::patch(shares::update).delete(shares::stop))
+    .route("/shares/{id}/invites", post(shares::invite))
+    .route("/shares/{id}/host", get(shares::host_socket))
+    .route("/shares/{id}/view", get(shares::view_socket))
     .route("/admin/users", get(admin::users))
     .route("/admin/users/{id}", axum::routing::patch(admin::update_user).delete(admin::delete_user))
     .route("/admin/invites", get(admin::invites).post(admin::create_invite))
@@ -115,6 +125,7 @@ pub fn router(state: AppState) -> Router {
     .layer(DefaultBodyLimit::max(object_limit));
   Router::new()
     .nest("/api/v1", api)
+    .route("/s/{id}", get(shares::page))
     .route("/", get(|| async { "Camou Sync is running. Add this address to Camou Manager → Settings → Sync.\n" }))
     .with_state(state)
 }
@@ -124,6 +135,7 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
   let listener = tokio::net::TcpListener::bind(addr).await?;
   tracing::info!(%addr, data = %state.cfg.data_dir.display(), "Camou Sync listening");
   gc::start(state.clone());
+  shares::start(state.clone());
   let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
   let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
   tokio::spawn(async move {

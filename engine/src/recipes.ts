@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { RpcError } from "./errors.js";
 import * as launch from "./launch.js";
+import * as mirror from "./mirror.js";
 import { notify } from "./rpc.js";
 
 /* ------------------------------------------------------------ steps */
@@ -227,6 +228,11 @@ interface Recording {
 
 const recordings = new Map<string, Recording>();
 
+/** Whether the profile's recorder is in use by a recording. */
+export function recorderBusy(id: string): boolean {
+  return recordings.has(id);
+}
+
 /** Playwright's recorder hooks: internal, but kept for its own VS Code extension. */
 interface RecorderSink {
   actionAdded?: (page: Page, data: { action: Record<string, unknown> }) => void;
@@ -280,6 +286,7 @@ export async function recordStart(p: { id?: unknown; url?: unknown }) {
   if (!s) throw new RpcError("the profile is not running", "not_running");
   const id = String(p.id);
   if (recordings.has(id)) throw new RpcError("this profile is already recording", "busy");
+  if (mirror.leading(id)) throw new RpcError("this profile leads a mirror; stop it first", "busy");
   const first = s.context.pages()[0] ?? (await s.context.newPage());
   const r: Recording = { context: s.context, steps: [], pages: [first], current: 0, open: false };
   recordings.set(id, r);

@@ -85,4 +85,7 @@
 - Team: chia sẻ profile với đồng đội qua máy chủ đồng bộ, vẫn mã hóa đầu cuối. Vai trò chủ team, quản trị, thành viên, chỉ xem; giới hạn thư mục cho từng người; mỗi profile một người mở một lúc.
 - Nhật ký hoạt động và thống kê sử dụng của team: ai mở profile nào, bao lâu, sửa gì.
 - Máy mới chỉ nhận profile qua đồng bộ giờ mở được Camouwolf ngay (trước báo thiếu mô hình vân tay).
+- Xem màn hình profile đang chạy ngay trong ứng dụng và điều khiển nó: chuột, bàn phím (gõ được tiếng Việt), cuộn, thanh địa chỉ, tab. Mở nhiều màn hình cùng lúc, thu nhỏ được.
+- Đồng bộ thao tác: thao tác trên một profile, các profile khác làm theo (bấm, gõ, chọn, cuộn, tab, link), có trễ ngẫu nhiên; theo dõi số thao tác đã làm và bỏ lỡ của từng profile.
+- Chia sẻ phiên đang mở bằng link: người nhận xem hoặc điều khiển (nếu cho phép) qua trình duyệt hoặc ứng dụng; mã hóa đầu-cuối, máy chủ không xem được. Đặt hạn, đổi quyền điều khiển, dừng bất cứ lúc nào; gửi thẳng cho người cùng team.
 - Máy chủ Camou Sync tắt hẳn sau vài giây khi được yêu cầu dừng; ứng dụng kết nối lại trong vài giây khi máy chủ khởi động lại.

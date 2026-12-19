@@ -21,7 +21,10 @@ import {
   Square,
   Trash2,
   X,
+  MonitorPlay,
+  Share2,
 } from "lucide-react";
+import { useLive } from "@/lib/live";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askConfirm, askText } from "@/components/Prompt";
@@ -612,6 +615,16 @@ export function ProfileDetails({ id }: { id: string }) {
               <Play size={12} className="fill-current" /> {t("profiles.run.open")}
             </Button>
           ))}
+        {(p.run?.state === "running" || p.run?.state === "unresponsive") && (
+          <>
+            <IconButton label={t("live.watch")} className="h-7 w-7" onClick={() => void useLive.getState().watch(p.id, p.name)}>
+              <MonitorPlay size={14} />
+            </IconButton>
+            <IconButton label={t("live.share.menu")} className="h-7 w-7" onClick={() => useLive.setState({ shareFor: p.id })}>
+              <Share2 size={14} />
+            </IconButton>
+          </>
+        )}
         {!readOnly && (
           <Button size="sm" onClick={() => (p.sealed ? openDialog({ kind: "unlock", id: p.id }) : openDialog({ kind: "edit", id: p.id }))}>
             <Pencil size={13} /> {t("profiles.actions.edit")}

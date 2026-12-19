@@ -47,6 +47,8 @@ import {
   Users,
   Zap,
   X,
+  MonitorPlay,
+  Share2,
 } from "lucide-react";
 import {
   type DragEvent,
@@ -103,6 +105,7 @@ import {
   killProfile,
   arrangeWindows,
 } from "@/lib/profiles";
+import { useLive } from "@/lib/live";
 import { syncApi, teamCanEdit, teamCanFile, type TeamInfo, useSync } from "@/lib/sync";
 import { useApp } from "@/lib/store";
 
@@ -777,6 +780,25 @@ function rowMenu(ids: string[]): MenuItem[] {
       label: one ? t("profiles.run.close") : t("profiles.run.closeCount", { count: running.length }),
       icon: <Square size={13} />,
       onSelect: () => void closeProfiles(running.map((p) => p.id)),
+    });
+    const live = running.filter((p) => p.run?.state === "running" || p.run?.state === "unresponsive");
+    if (one && live.length)
+      items.push(
+        {
+          label: t("live.watch"),
+          icon: <MonitorPlay size={13} />,
+          onSelect: () => void useLive.getState().watch(one.id, one.name),
+        },
+        {
+          label: t("live.share.menu"),
+          icon: <Share2 size={13} />,
+          onSelect: () => useLive.setState({ shareFor: one.id }),
+        },
+      );
+    items.push({
+      label: t("live.mirror.menu"),
+      icon: <Copy size={13} />,
+      onSelect: () => useLive.setState({ mirrorOpen: true, mirrorPick: live.map((p) => p.id) }),
     });
     if (one)
       items.push(

@@ -3,12 +3,13 @@
  * server. People, their roles and the folders they reach, what happened,
  * and who used which profile.
  */
-import { Building2, Crown, FolderPlus, LogOut, Pencil, RefreshCw, Trash2, UserPlus, X } from "lucide-react";
+import { Building2, Copy, Crown, Eye, FolderPlus, LogOut, MonitorPlay, Pencil, RefreshCw, Square, Trash2, UserPlus, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { askConfirm, askText } from "@/components/Prompt";
 import { Badge, Button, Card, Checkbox, cx, Dialog, EmptyState, IconButton, Input, PageHeader, Segmented, Select } from "@/components/ui";
 import { errorText, formatDateTime, profilesApi, useProfiles } from "@/lib/profiles";
+import { liveApi, useLive } from "@/lib/live";
 import { useApp } from "@/lib/store";
 import {
   type FoundAccount,
@@ -652,6 +653,129 @@ function TeamView({ info }: { info: TeamInfo }) {
   );
 }
 
+const SHARES = "__shares";
+
+/** Shared sessions: open a link, the ones sent to this account, and this account's own. */
+function SharesView() {
+  const { t } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const mine = useLive((s) => s.mine);
+  const inbox = useLive((s) => s.inbox);
+  const profiles = useProfiles((s) => s.profiles);
+  const [link, setLink] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    void useLive.getState().refreshShares();
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = (at: number) => Math.max(0, Math.round((at * 1000 - now) / 60000));
+  const join = async (url: string, title?: string) => {
+    try {
+      await useLive.getState().join(url.trim(), title);
+      setLink("");
+    } catch {
+      /* said by join */
+    }
+  };
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col gap-4 p-5">
+      <p className="text-sm text-muted">{t("live.sessions.explain")}</p>
+      <Card className="p-4">
+        <h3 className="mb-2 text-sm font-semibold">{t("live.sessions.openLink")}</h3>
+        <div className="flex gap-2">
+          <Input
+            className="min-w-0 flex-1 font-mono text-xs"
+            placeholder="https://…/s/…#k=…"
+            value={link}
+            spellCheck={false}
+            onChange={(e) => setLink(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && link.trim() && void join(link)}
+          />
+          <Button variant="primary" disabled={!link.trim()} onClick={() => void join(link)}>
+            <Eye size={14} />
+            {t("live.sessions.watch")}
+          </Button>
+        </div>
+      </Card>
+      <Card className="p-4">
+        <h3 className="mb-2 text-sm font-semibold">{t("live.sessions.inbox")}</h3>
+        {inbox.length === 0 ? (
+          <p className="text-sm text-muted">{t("live.sessions.inboxEmpty")}</p>
+        ) : (
+          <div className="divide-y divide-line">
+            {inbox.map((it) => (
+              <div key={it.shareId} className="flex items-center gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{it.profileName}</div>
+                  <div className="truncate text-xs text-muted">
+                    {t("live.sessions.from", { name: it.from })} · {t("live.share.left", { count: left(it.expiresAt) })}
+                    {it.control && <> · {t("live.state.control")}</>}
+                  </div>
+                </div>
+                <Button size="sm" variant="primary" onClick={() => void join(it.link, `${it.profileName} · ${it.from}`)}>
+                  <Eye size={13} />
+                  {t("live.sessions.watch")}
+                </Button>
+                <IconButton label={t("live.sessions.dismiss")} onClick={() => void liveApi.shareDismiss(it.shareId).catch((e) => toast("error", errorText(e)))}>
+                  <X size={14} />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card className="p-4">
+        <h3 className="mb-2 text-sm font-semibold">{t("live.sessions.mine")}</h3>
+        {mine.length === 0 ? (
+          <p className="text-sm text-muted">{t("live.sessions.mineEmpty")}</p>
+        ) : (
+          <div className="divide-y divide-line">
+            {mine.map((s) => (
+              <div key={s.id} className="flex items-center gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{(s.profileId && profiles[s.profileId]?.name) || t("live.sessions.elsewhere")}</div>
+                  <div className="truncate text-xs text-muted">
+                    {t("live.share.viewers", { count: s.viewers })} · {t("live.share.left", { count: left(s.expiresAt) })} ·{" "}
+                    {s.control ? t("live.state.control") : t("live.state.viewOnly")}
+                  </div>
+                </div>
+                {s.link && (
+                  <IconButton
+                    label={t("live.share.copy")}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(s.link ?? "");
+                      toast("success", t("live.share.copied"));
+                    }}
+                  >
+                    <Copy size={14} />
+                  </IconButton>
+                )}
+                {s.profileId && (
+                  <Button size="sm" onClick={() => useLive.setState({ shareFor: s.profileId })}>
+                    {t("live.sessions.manage")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={async () => {
+                    await liveApi.shareStop(s.id).catch((e) => toast("error", errorText(e)));
+                    await useLive.getState().refreshShares();
+                  }}
+                >
+                  <Square size={12} />
+                  {t("live.share.stop")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 export function TeamsPage() {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
@@ -660,11 +784,13 @@ export function TeamsPage() {
   const teams = status?.teams ?? [];
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const inboxCount = useLive((s) => s.inbox.length);
   useEffect(() => wireSync(), []);
   useEffect(() => {
     if (status?.account) void syncApi.teams().catch(() => undefined);
   }, [status?.account]);
-  const current = teams.find((x) => x.id === selected) ?? teams[0] ?? null;
+  const sharesOpen = selected === SHARES;
+  const current = sharesOpen ? null : (teams.find((x) => x.id === selected) ?? teams[0] ?? null);
 
   const create = async () => {
     const name = await askText(t("teams.create"), { placeholder: t("teams.namePlaceholder"), body: t("teams.createBody") });
@@ -710,11 +836,21 @@ export function TeamsPage() {
           </>
         }
       />
-      {teams.length === 0 ? (
-        <EmptyState icon={<Building2 size={26} />} title={t("teams.noneTitle")} body={t("teams.noneBody")} />
-      ) : (
-        <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1">
           <div className="w-56 shrink-0 space-y-0.5 overflow-y-auto border-r border-line p-2">
+            <button
+              type="button"
+              onClick={() => setSelected(SHARES)}
+              className={cx(
+                "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm",
+                sharesOpen ? "bg-panel-2 font-medium" : "text-muted hover:bg-panel-2/60 hover:text-fg",
+              )}
+            >
+              <MonitorPlay size={14} className="shrink-0" />
+              <span className="flex-1 truncate">{t("live.sessions.title")}</span>
+              {inboxCount > 0 && <span className="rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">{inboxCount}</span>}
+            </button>
+            <div className="my-1.5 border-t border-line" />
             {teams.map((x) => (
               <button
                 key={x.id}
@@ -731,9 +867,16 @@ export function TeamsPage() {
               </button>
             ))}
           </div>
-          <div className="min-w-0 flex-1 overflow-y-auto">{current && <TeamView key={current.id} info={current} />}</div>
+          <div className="min-w-0 flex-1 overflow-y-auto">
+            {sharesOpen ? (
+              <SharesView />
+            ) : current ? (
+              <TeamView key={current.id} info={current} />
+            ) : (
+              <EmptyState icon={<Building2 size={26} />} title={t("teams.noneTitle")} body={t("teams.noneBody")} />
+            )}
+          </div>
         </div>
-      )}
     </div>
   );
 }

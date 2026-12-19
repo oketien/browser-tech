@@ -170,6 +170,25 @@ CREATE TABLE IF NOT EXISTS usage (
   ended INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS usage_space ON usage(space_id, started_at);
+-- Shared sessions: the line itself is never stored, only who shares until when.
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  host_secret TEXT NOT NULL,
+  control INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  ended INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner_id, ended);
+CREATE TABLE IF NOT EXISTS share_invites (
+  share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  from_user TEXT NOT NULL,
+  sealed TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (share_id, user_id)
+);
 "#;
 
 impl Db {

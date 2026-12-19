@@ -13,6 +13,7 @@ pub mod files;
 pub mod local;
 pub mod merge;
 pub mod state;
+pub mod shares;
 pub mod teams;
 
 use std::collections::{HashMap, HashSet};
@@ -545,6 +546,7 @@ async fn listen(a: &Account, backoff: &mut u64) -> Result<(), api::ApiError> {
             WAKE.notify_one();
           }
         }
+        "share" => shares::on_server_event(),
         "lock" => {
           let id = v["objectId"].as_str().unwrap_or("").to_string();
           match v["lock"].as_object() {

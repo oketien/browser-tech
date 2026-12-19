@@ -11,6 +11,9 @@ máy của bạn.
 - **Có sẵn:** lịch sử phiên bản, điểm khôi phục (tự tạo mỗi ngày, giữ 7 bản),
   khóa profile để mỗi lúc chỉ một máy mở được, nhật ký hoạt động, mã mời và
   hạn mức dung lượng.
+- **Chia sẻ phiên.** Người dùng chia sẻ một profile đang mở bằng link; người
+  nhận xem hoặc điều khiển nó qua trình duyệt, không cần cài gì. Hình và thao
+  tác cũng mã hóa đầu-cuối: máy chủ chỉ chuyển tiếp.
 
 ## Chạy bằng Docker (khuyên dùng)
 
@@ -90,6 +93,19 @@ docker compose start camou-sync
 
 Bản sao lưu vẫn được mã hóa. Không ai, kể cả quản trị viên máy chủ, đọc được
 nó nếu không có mật khẩu hoặc mã khôi phục của từng tài khoản.
+
+## Chia sẻ phiên
+
+Link chia sẻ có dạng `https://máy-chủ/s/<id>#k=<khóa>`. Phần sau dấu `#` là
+khóa giải mã: trình duyệt không bao giờ gửi nó lên máy chủ.
+
+Trang xem trong trình duyệt cần **https** (hoặc `localhost`), vì trình duyệt
+chỉ cho giải mã trên kết nối an toàn. Bản Docker kèm Caddy đã có https sẵn.
+Nếu chạy máy chủ bằng http trong mạng nội bộ, người nhận vẫn xem được bằng
+Camou Manager (**Team → Phiên chia sẻ → Mở link chia sẻ**).
+
+Phiên dùng WebSocket ở `/api/v1/shares/<id>/host` và `/view`. Nếu bạn tự đặt
+reverse proxy khác Caddy, hãy bật chuyển tiếp WebSocket cho các đường dẫn đó.
 
 ## Quên mật khẩu
 

@@ -8,6 +8,9 @@ import * as agent from "./agent.js";
 import * as agentBrowser from "./agentBrowser.js";
 import * as browsers from "./browsers.js";
 import * as fingerprint from "./fingerprint.js";
+import * as mirror from "./mirror.js";
+import * as screen from "./screen.js";
+import * as share from "./share.js";
 import { BROWSERS_DIR, DATA_DIR } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
@@ -126,6 +129,20 @@ serve({
   "extensions.prune": (p) => extensions.prune(p as { entryId?: unknown; keep?: unknown }),
   "robot.browse": (p) => robot.browse(p as robot.BrowseParams),
   "robot.cancel": (p) => robot.cancel(p as { jobId?: unknown }),
+
+  "screen.open": (p) => screen.open(p as { id?: unknown }),
+  "screen.close": (p) => screen.close(p as { view?: unknown }),
+  "screen.input": (p) => screen.input(p as { view?: unknown; events?: unknown }),
+  "screen.closeAll": () => screen.closeAll(),
+  "share.host": (p) => share.host(p as Parameters<typeof share.host>[0]),
+  "share.update": (p) => share.update(p as { share?: unknown; control?: unknown }),
+  "share.stop": (p) => share.stop(p as { share?: unknown }),
+  "share.list": () => share.list(),
+  "share.join": (p) => share.join(p as { url?: unknown; share?: unknown; key?: unknown }),
+  "mirror.start": (p) => mirror.start(p as Parameters<typeof mirror.start>[0]),
+  "mirror.stop": () => mirror.stop(),
+  "mirror.state": () => mirror.state(),
+  "mirror.remove": (p) => mirror.remove(p as { id?: unknown }),
 
   "recipe.recordStart": (p) => recipes.recordStart(p as { id?: unknown; url?: unknown }),
   "recipe.recordStop": (p) => recipes.recordStop(p as { id?: unknown }),

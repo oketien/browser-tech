@@ -99,6 +99,7 @@ pub fn run() {
       profiles::launcher::init();
       profiles::robot::init();
       automation::init();
+      sync::shares::init();
       profiles::extensions::init();
       sync::init(app.handle());
       api::apply();
@@ -248,6 +249,21 @@ pub fn run() {
       sync::commands::sync_activity,
       sync::teams::sync_teams,
       sync::teams::sync_team_create,
+      sync::shares::share_start,
+      sync::shares::share_stop,
+      sync::shares::share_update,
+      sync::shares::share_list,
+      sync::shares::share_inbox,
+      sync::shares::share_dismiss,
+      sync::shares::share_join,
+      profiles::live::screen_open,
+      profiles::live::screen_close,
+      profiles::live::screen_input,
+      profiles::live::screen_close_all,
+      profiles::live::mirror_start,
+      profiles::live::mirror_stop,
+      profiles::live::mirror_status,
+      profiles::live::mirror_remove,
       sync::teams::sync_team_rename,
       sync::teams::sync_team_delete,
       sync::teams::sync_team_members,

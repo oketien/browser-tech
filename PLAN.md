@@ -113,8 +113,13 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 44. Mở link vào profile đang chạy (tab mới)
 45. Xem danh sách tab đang mở của từng profile
 46. Sắp xếp cửa sổ (xếp lưới nhiều profile trên màn hình)
-47. Đồng bộ thao tác: thao tác trên một profile, các profile khác làm theo (F)
-48. Xem trực tiếp màn hình profile ngay trong ứng dụng (F)
+47. Đồng bộ thao tác: thao tác trên một profile, các profile khác làm theo (F) (xong J3: engine/src/mirror.ts, menu "Đồng bộ thao tác…")
+   - Profile chính ghi thao tác bằng bộ ghi của Playwright (ẩn thanh công cụ của bộ ghi), các profile đi theo làm lại bằng bộ chọn phần tử: bấm, gõ (gộp các lần gõ liền nhau), chọn, đánh dấu, phím, mở tab, đổi tab, đi tới link, cuộn theo tỉ lệ trang. Mỗi profile một hàng đợi riêng, trễ ngẫu nhiên trong khoảng chọn được.
+   - Ghép tab lúc bắt đầu theo link rồi theo thứ tự; profile đi theo thiếu tab thì tự mở. Thanh nổi dưới màn hình: số thao tác đã làm, bỏ lỡ của từng profile, bỏ một profile, Dừng. Đóng profile chính hoặc hết profile đi theo thì tự dừng và báo.
+   - Đã thử Camoucat dẫn, Camouwolf theo: gõ, bấm, đánh dấu ô, link sang trang khác, cuộn (lệch 4 px), tab mới và đi tới link trong tab mới: 21 thao tác, bỏ lỡ 0.
+48. Xem trực tiếp màn hình profile ngay trong ứng dụng (F) (xong J3: engine/src/screen.ts, src/components/live/)
+   - Camouwolf qua CDP screencast, Camoucat chụp ảnh định kỳ (chỉ gửi khi hình đổi), tối đa 12 hình/giây, theo tab đang hiện. Nhiều màn hình cùng lúc (thẻ), thu nhỏ thành nút, vừa khung hoặc đúng cỡ.
+   - Điều khiển trong ô xem: chuột, cuộn, bàn phím (kể cả gõ tiếng Việt bằng bộ gõ, dán), lùi, tới, tải lại, thanh địa chỉ (http cho địa chỉ máy và mạng nội bộ), chọn tab, mở và đóng tab.
 49. Giả lập gõ phím và di chuột giống người
 50. Ghi lại các request mạng của profile, thống kê băng thông theo profile (biểu đồ)
 51. Cài đặt tải file: hỏi nơi lưu, thư mục riêng theo profile
@@ -203,7 +208,7 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Đã thử không tốn tiền, bằng máy chủ giả: bài kiểm thử engine cho cả Claude và OpenAI; trong ứng dụng thật chạy đủ một việc 7 bước, dừng giữa chừng, giới hạn profile, lịch chạy trợ lý tự chạy đúng giờ và gửi webhook. Chưa gọi Claude thật.
    - Sửa kèm: SDK Anthropic nạp mất tới 26 giây trên ổ chậm nên chỉ nạp khi dùng Claude (engine khởi động lại còn 1,5 giây); Camouwolf không còn hỏi "khôi phục trang" sau khi đóng bằng ứng dụng.
 
-## J. Đồng bộ và làm việc nhóm (S) (J1: 82–85, J2: 86–87 xong 19/12/2026)
+## J. Đồng bộ và làm việc nhóm (S) (J1: 82–85, J2: 86–87, J3: 88 cùng 47, 48 xong 19/12/2026)
 82. Máy chủ đồng bộ tự dựng: đồng bộ profile, proxy, nhóm, cài đặt giữa nhiều máy (xong: sync-server/ (Camou Sync), src-tauri/src/sync/, Cài đặt → Đồng bộ)
    - Máy chủ: một file Rust (axum, SQLite, thư mục blobs), Dockerfile, docker-compose kèm Caddy lấy HTTPS tự động, lệnh quản trị (mã mời, danh sách tài khoản, chế độ đăng ký, cấp quản trị, khóa tài khoản, health), README tiếng Việt.
    - Đồng bộ: cài đặt, trạng thái, thẻ, nhóm, mẫu, proxy, extension (kèm tệp), profile, ảnh xem trước, dữ liệu trình duyệt, kịch bản, bảng. Không đồng bộ lịch chạy và robot nuôi cookie (để không chạy hai lần), đường dẫn và khóa API. Bật tắt từng loại; từng profile "chỉ giữ trên máy này".
@@ -230,7 +235,11 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Hoạt động: ai mở, đóng, lấy quyền mở, sửa, tạo, xóa profile và thư mục, thêm bớt người, đổi quyền; tải thêm khi kéo xuống.
    - Thống kê 7, 30, 90 ngày: lượt mở, thời gian dùng, số người, đang mở; biểu đồ theo ngày; bảng theo người (lượt mở, thời gian, số profile, lần sửa) và theo profile. Chủ và quản trị xem của mọi người, người khác xem của mình. Lần mở không lên được trình duyệt không tính.
    - Đã thử với 2 tài khoản trên 2 bản ứng dụng: tạo team, thư mục, thêm người giới hạn một thư mục, chuyển profile vào và ra, khóa khi người kia đang mở, đổi sang chỉ xem (sửa bị trả lại kèm thông báo), thống kê và hoạt động, mời ra (máy kia mất profile của team, khóa đổi), xóa team.
-88. Chia sẻ phiên đang mở cho người khác điều khiển từ xa
+88. Chia sẻ phiên đang mở cho người khác điều khiển từ xa (xong J3: engine/src/share.ts, sync-server/src/shares.rs, viewer.html, src-tauri/src/sync/shares.rs)
+   - Link dạng https://máy-chủ/s/<id>#k=<khóa>: khóa nằm sau dấu # nên không bao giờ tới máy chủ. Hình và thao tác mã hóa AES-256-GCM đầu-cuối, máy chủ chỉ chuyển tiếp. Hết hạn sau 15 phút đến 24 giờ, tối đa 20 người xem, mỗi tài khoản 20 phiên cùng lúc.
+   - Cho phép điều khiển hoặc chỉ xem, đổi được trong lúc chia sẻ (máy chủ bỏ thao tác khi chỉ xem). Số người đang xem, thời gian còn lại, dừng chia sẻ. Đóng profile thì phiên kết thúc.
+   - Người xem không cần cài app: mở link bằng trình duyệt (trang xem riêng, chặt CSP, cần https hoặc localhost). Trong app: Team → Phiên chia sẻ → Mở link. Gửi thẳng cho người cùng team (ghi chú bọc bằng khóa công khai của họ), hiện trong "Được gửi cho bạn" kèm thông báo.
+   - Đã thử trên máy chủ thật: chia sẻ Camouwolf, xem và điều khiển bằng trang web trong Camoucat và bằng app cùng lúc (2 người xem), chỉ xem chặn được thao tác, dừng từ hộp thoại, đóng profile, người vào muộn bị từ chối. Mời người trong team có trong kiểm thử máy chủ (chưa thử bằng 2 bản app).
 
 ## K. Bảo mật
 89. Lưu mật khẩu và khóa bí mật vào két mã hóa
