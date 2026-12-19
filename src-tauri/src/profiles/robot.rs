@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, Datelike, Local, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -24,23 +24,7 @@ pub const ROBOT_EVENT: &str = "robot://changed";
 const TICK: Duration = Duration::from_secs(30);
 const LOG_MAX_LINES: usize = 1000;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Schedule {
-  /// "manual", "interval" (every `every_minutes`) or "daily" (at `at`, on `days`).
-  pub kind: String,
-  pub every_minutes: u32,
-  /// "HH:MM", local time.
-  pub at: String,
-  /// 0 = Sunday … 6 = Saturday; empty: every day.
-  pub days: Vec<u8>,
-}
-
-impl Default for Schedule {
-  fn default() -> Self {
-    Self { kind: "manual".into(), every_minutes: 240, at: "09:00".into(), days: vec![] }
-  }
-}
+pub use crate::automation::schedule::{next_run, Schedule};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -157,33 +141,6 @@ fn emit() {
   }
 }
 
-/* ------------------------------------------------------------ schedule */
-
-/// When a task runs next after `from`, or None when it runs only by hand.
-pub fn next_run(s: &Schedule, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
-  match s.kind.as_str() {
-    "interval" => Some(from + chrono::Duration::minutes(i64::from(s.every_minutes.clamp(5, 7 * 24 * 60)))),
-    "daily" => {
-      let at = NaiveTime::parse_from_str(&s.at, "%H:%M").unwrap_or(NaiveTime::from_hms_opt(9, 0, 0)?);
-      let local = from.with_timezone(&Local);
-      for d in 0..=8 {
-        let day = local.date_naive() + chrono::Duration::days(d);
-        if !s.days.is_empty() && !s.days.contains(&(day.weekday().num_days_from_sunday() as u8)) {
-          continue;
-        }
-        // A time skipped by a clock change: the next day that has it.
-        let Some(t) = Local.from_local_datetime(&day.and_time(at)).earliest() else { continue };
-        let t = t.with_timezone(&Utc);
-        if t > from {
-          return Some(t);
-        }
-      }
-      None
-    }
-    _ => None,
-  }
-}
-
 fn clean(mut t: Task) -> Task {
   t.name = t.name.trim().chars().take(100).collect();
   t.urls = t.urls.iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).take(1000).collect();
@@ -191,13 +148,7 @@ fn clean(mut t: Task) -> Task {
   t.dwell_min = t.dwell_min.clamp(3, 3600);
   t.dwell_max = t.dwell_max.clamp(t.dwell_min, 3600);
   t.concurrency = t.concurrency.clamp(1, 20);
-  t.schedule.every_minutes = t.schedule.every_minutes.clamp(5, 7 * 24 * 60);
-  t.schedule.days.retain(|d| *d < 7);
-  t.schedule.days.sort();
-  t.schedule.days.dedup();
-  if !matches!(t.schedule.kind.as_str(), "manual" | "interval" | "daily") {
-    t.schedule.kind = "manual".into();
-  }
+  t.schedule.clean(&["manual", "interval", "daily"]);
   t
 }
 
@@ -518,24 +469,6 @@ pub fn clear_log() -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  fn at(s: &str) -> DateTime<Utc> {
-    Local.from_local_datetime(&chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()).earliest().unwrap().with_timezone(&Utc)
-  }
-
-  #[test]
-  fn schedules() {
-    let manual = Schedule::default();
-    assert_eq!(next_run(&manual, Utc::now()), None);
-    let every = Schedule { kind: "interval".into(), every_minutes: 90, ..Default::default() };
-    assert_eq!(next_run(&every, at("2026-12-18 10:00")), Some(at("2026-12-18 11:30")));
-    let daily = Schedule { kind: "daily".into(), at: "09:30".into(), ..Default::default() };
-    assert_eq!(next_run(&daily, at("2026-12-18 08:00")), Some(at("2026-12-18 09:30")));
-    assert_eq!(next_run(&daily, at("2026-12-18 09:30")), Some(at("2026-12-19 09:30")));
-    // 2026-12-18 is a Friday; Monday and Wednesday only.
-    let weekdays = Schedule { kind: "daily".into(), at: "07:00".into(), days: vec![1, 3], ..Default::default() };
-    assert_eq!(next_run(&weekdays, at("2026-12-18 08:00")), Some(at("2026-12-21 07:00")));
-  }
 
   #[test]
   fn tasks_are_clamped() {

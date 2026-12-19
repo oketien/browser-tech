@@ -72,6 +72,11 @@ await cm.stop(shop.id);
 | `groups()`, `create_group(name)` | `groups()`, `createGroup(name)` | `/api/v1/groups` |
 | `proxies()`, `add_proxy(line, name)` | `proxies()`, `addProxy(line, {name})` | `/api/v1/proxies` |
 | `extensions()` | `extensions()` | `/api/v1/extensions` |
+| `recipes()`, `recipe(id_or_name)`, `create_recipe(recipe)`, `update_recipe(id, **patch)`, `delete_recipe(id)` | `recipes()`, `recipe(idOrName)`, `createRecipe(recipe)`, `updateRecipe(id, patch)`, `deleteRecipe(id)` | `/api/v1/recipes` |
+| `run_recipe(recipe, profiles, groups, tags, vars, wait=True, poll=60, **options)` (ví dụ `data_table=`, `concurrency=`) | `runRecipe(recipe, {profiles, groups, tags, vars, wait, poll, ...})` | `POST /api/v1/recipes/{id}/run` |
+| `runs(recipe, limit)`, `run(id)`, `wait_run(id, poll)`, `cancel_run(id)` | `runs({...})`, `run(id)`, `waitRun(id, {poll})`, `cancelRun(id)` | `/api/v1/runs` |
+| `tables()`, `table_rows(id, offset, limit, search)`, `append_rows(id, rows)`, `delete_table(id)` | `tables()`, `tableRows(id, {...})`, `appendRows(id, rows)`, `deleteTable(id)` | `/api/v1/tables` |
+| `tasks()`, `run_task(id)` | `tasks()`, `runTask(id)` | `/api/v1/tasks` |
 | `connect(playwright, id)`, `connect_async(...)` | `connect(playwright, id)`, `connectPuppeteer(puppeteer, id)` | |
 
 Cài đặt khi tạo hoặc sửa profile giống trong ứng dụng (`name`, `engine`, `os`, `tags`, `notes`, `startUrls`, `fingerprintOptions`, …), thêm hai cách viết tắt: `proxy` là một dòng (`socks5://user:pass@host:port`, `host:port:user:pass`, link `vless://…`, hoặc `"none"`), `group` là tên nhóm.

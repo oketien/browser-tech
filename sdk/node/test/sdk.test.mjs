@@ -32,6 +32,8 @@ before(async () => {
         const cdp = body.remoteDebugging ? { url: "http://127.0.0.1:2", wsEndpoint: "ws://127.0.0.1:2/devtools/browser/x" } : null;
         return send(200, { started: true, profile: { id: "a" }, automation: { playwright: { wsEndpoint: "ws://127.0.0.1:1/x", browserType: "chromium", version: "1.62.1" }, cdp } });
       }
+      if (p.startsWith("/api/v1/recipes/") && p.endsWith("/run")) return send(200, { id: "r1", state: "running" });
+      if (p === "/api/v1/runs/r1") return send(200, { id: "r1", state: seen.filter((x) => x.url.startsWith("/api/v1/runs/r1")).length < 2 ? "running" : "done" });
       send(404, { error: { code: "not_found", message: "no profile x" } });
     });
   });
@@ -92,4 +94,16 @@ test("connect picks the engine's browser type; Puppeteer asks for the DevTools p
   assert.equal(seen.at(-1).body.remoteDebugging, true);
   await assert.rejects(cm.connect({}, "a"), /no chromium/);
   await assert.rejects(cm.connectPuppeteer({ connect: async () => "x" }, "b"), (e) => e.code === "unsupported");
+});
+
+test("runRecipe sends names as they are and waits for the end", async () => {
+  const cm = new CamouManager({ url, token: TOKEN });
+  const run = await cm.runRecipe("Đăng nhập", { profiles: ["Shop 1"], dataTable: "Tài khoản", poll: 1 });
+  assert.equal(run.state, "done");
+  assert.equal(seen[0].url, "/api/v1/recipes/%C4%90%C4%83ng%20nh%E1%BA%ADp/run");
+  assert.deepEqual(seen[0].body, { profiles: ["Shop 1"], groups: [], tags: [], vars: {}, dataTable: "Tài khoản" });
+  assert.deepEqual(
+    seen.slice(1).map((x) => x.url),
+    ["/api/v1/runs/r1?wait=1", "/api/v1/runs/r1?wait=1"],
+  );
 });

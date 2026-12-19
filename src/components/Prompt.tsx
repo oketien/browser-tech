@@ -16,12 +16,14 @@ interface Ask {
   confirmLabel?: string;
   danger?: boolean;
   password?: boolean;
+  /** OK works with the box empty. */
+  allowEmpty?: boolean;
   resolve: (v: string | boolean | null) => void;
 }
 
 const useAsk = create<{ current: Ask | null }>(() => ({ current: null }));
 
-export function askText(title: ReactNode, opts: { initial?: string; placeholder?: string; body?: ReactNode; confirmLabel?: string; password?: boolean } = {}): Promise<string | null> {
+export function askText(title: ReactNode, opts: { initial?: string; placeholder?: string; body?: ReactNode; confirmLabel?: string; password?: boolean; allowEmpty?: boolean } = {}): Promise<string | null> {
   return new Promise((resolve) => {
     useAsk.setState({ current: { kind: "text", title, ...opts, resolve: (v) => resolve(typeof v === "string" ? v : null) } });
   });
@@ -53,7 +55,7 @@ export function PromptHost() {
       footer={
         <>
           <Button onClick={() => finish(null)}>{t("common.cancel")}</Button>
-          <Button variant={current.danger ? "danger" : "primary"} onClick={ok} disabled={current.kind === "text" && !value.trim()}>
+          <Button variant={current.danger ? "danger" : "primary"} onClick={ok} disabled={current.kind === "text" && !current.allowEmpty && !value.trim()}>
             {current.confirmLabel ?? t("common.ok")}
           </Button>
         </>
@@ -69,7 +71,7 @@ export function PromptHost() {
           placeholder={current.placeholder}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && value.trim()) ok();
+            if (e.key === "Enter" && (value.trim() || current.allowEmpty)) ok();
           }}
         />
       )}

@@ -14,6 +14,7 @@ import * as profileData from "./profileData.js";
 import * as cookies from "./cookies.js";
 import * as extensions from "./extensions.js";
 import * as storage from "./storage.js";
+import * as recipes from "./recipes.js";
 import * as robot from "./robot.js";
 import * as proxycheck from "./proxycheck.js";
 import * as tools from "./tools.js";
@@ -105,6 +106,14 @@ serve({
   "extensions.prune": (p) => extensions.prune(p as { entryId?: unknown; keep?: unknown }),
   "robot.browse": (p) => robot.browse(p as robot.BrowseParams),
   "robot.cancel": (p) => robot.cancel(p as { jobId?: unknown }),
+
+  "recipe.recordStart": (p) => recipes.recordStart(p as { id?: unknown; url?: unknown }),
+  "recipe.recordStop": (p) => recipes.recordStop(p as { id?: unknown }),
+  "recipe.recording": (p) => recipes.recording(p as { id?: unknown }),
+  "recipe.run": (p) => recipes.run(p as recipes.RunParams),
+  "recipe.cancel": (p) => recipes.cancel(p as { jobId?: unknown }),
+  "recipe.probe": (p) => recipes.probe(p as { id?: unknown; selector?: unknown; highlight?: unknown }),
+  "recipe.actions": () => [...recipes.ACTIONS],
   "profileData.clear": (p) => profileData.clear(p),
   "profileData.usage": (p) => profileData.usage(p),
   "transfer.readProfile": (p) => transfer.readProfile(p as { engine?: unknown; dir?: unknown }),

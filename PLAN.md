@@ -164,7 +164,7 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 72. Tự cập nhật extension (xong: 2 phút sau khi mở ứng dụng rồi mỗi 6 giờ, hoặc bấm tay; tắt được từng extension; bản trước được giữ cho profile đang mở và dọn ở lần mở ứng dụng sau; bản mới xin thêm quyền nguy hiểm thì báo ngay; extension từ file cập nhật bằng "Thay bằng file mới…")
 73. Phát hiện extension VPN hoặc proxy có thể làm lộ IP (xong: đọc manifest: quyền proxy hoặc vpnProvider (cao), privacy tức đổi được WebRTC (vừa), nativeMessaging (vừa), tên hoặc mô tả giống VPN (vừa); hiện trên danh sách, khi gán, trong chi tiết, và trong "Kiểm tra" vân tay của profile có proxy. Đã thử với Browsec VPN)
 
-## I. Tự động hóa và API (I1 xong 18/12/2026: mục 74 đến 77)
+## I. Tự động hóa và API (I1 xong 18/12/2026: mục 74 đến 77; I2a xong 19/12/2026: mục 78, 79)
 74. API cục bộ (REST): tạo, sửa, mở, đóng profile, lấy địa chỉ điều khiển (xong: src-tauri/src/api; 23 đường dẫn /api/v1, trang Tự động hóa → API)
    - Tắt sẵn; bật trong ứng dụng. Chỉ nghe 127.0.0.1, cần mã khóa (Bearer, X-Api-Key hoặc ?token=), so mã không lộ thời gian; từ chối yêu cầu từ trang web (có Origin) và Host lạ (chống DNS rebinding). Đổi cổng, tạo mã mới ngay trong ứng dụng.
    - Khi bật, ghi api.json (quyền 0600) cho SDK tự tìm; tắt hoặc thoát thì xóa.
@@ -176,8 +176,16 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Đã thử: Playwright nối cả hai nhân, Puppeteer 26 và connectOverCDP nối Camouwolf; navigator.webdriver vẫn false.
 76. Ví dụ code (Python, Node.js) hiện ngay trong ứng dụng (xong: Python, Python SDK, Node.js, Node.js SDK, Puppeteer, cURL; điền sẵn địa chỉ, mã khóa, profile; "Kết nối bằng code…" trên menu profile hiện địa chỉ nối đang dùng)
 77. SDK Python và Node.js (xong: sdk/, mỗi SDK một file không cần thư viện ngoài, có hàm cho mọi đường dẫn và connect() nối Playwright/Puppeteer trong một dòng; nút "Lưu SDK…" trong ứng dụng; bài thử chạy với máy chủ giả, và đã chạy với ứng dụng thật)
-78. Ghi lại thao tác thành kịch bản (recipe), chạy lại kịch bản
-79. Lập lịch chạy kịch bản
+78. Ghi lại thao tác thành kịch bản (recipe), chạy lại kịch bản (xong: engine/src/recipes.ts, src-tauri/src/automation, Tự động hóa → Kịch bản, Lịch sử chạy, Bảng dữ liệu)
+   - Ghi bằng bộ ghi của Playwright (context._enableRecorder, chế độ api) ngay trong profile, cả hai nhân; bước hiện dần trong ứng dụng. Gõ nối nhau gộp thành một bước điền; đổi tab thì chèn bước chuyển tab.
+   - Bộ ghi để lại biến toàn cục __pw_* và __playwright__binding__ trên trang của Camouwolf cho tới khi đóng trình duyệt (Camoucat cách ly, trang không thấy gì). Vì vậy ghi xong trên Camouwolf thì ứng dụng tự đóng profile nếu chính nó mở, hoặc hỏi đóng nếu profile đã mở sẵn. Lúc chạy lại không dùng bộ ghi nên không có dấu vết này.
+   - 31 loại bước: mở trang, bấm, điền, gõ từng phím, phím tắt, chọn, tích, rê chuột, tải file lên, cuộn, chờ (thời gian, phần tử, địa chỉ), kiểm tra (hiện, chữ, giá trị, tích, địa chỉ), lấy dữ liệu (một dòng hoặc mỗi phần tử một dòng), đặt biến, chụp màn hình, chạy JS, tab mới, chuyển tab, đóng tab, lùi, tới, tải lại, hộp thoại, dừng nếu.
+   - Biến {{tên}}: biến của kịch bản (có thể đánh dấu bí mật, khi chia sẻ file thì xóa giá trị), biến sẵn có (profile.*, totp, date, time, now, timestamp, uuid, random:a-b, url, title, row.index) và cột của bảng dữ liệu đầu vào. Biến không có là lỗi rõ ràng chứ không thay bằng chuỗi rỗng. Mã 2FA do ứng dụng tính trước rồi gửi cho engine, engine không thấy secret.
+   - Chạy trên nhiều profile, nhóm, thẻ; số chạy cùng lúc, thử lại, nghỉ ngẫu nhiên giữa các bước, thời gian chờ tối đa; bước tùy chọn hỏng thì chạy tiếp; bước hỏng thì chụp màn hình lỗi. Bảng đầu vào: theo tên profile, lần lượt, hoặc mỗi dòng một lượt.
+   - Dữ liệu lấy được ghi vào bảng (thêm cột _profile, _time, _run); bảng xem, sửa ô, tìm, nhập CSV (tự nhận dấu phân cách), xuất CSV, JSON, JSONL.
+   - Lịch sử 300 lượt chạy, kết quả từng profile, ảnh chụp. API: /recipes, /recipes/{id}/run (chờ xong được), /runs, /tables, /tasks; SDK có hàm tương ứng.
+   - Đã thử: ghi và chạy lại cả hai nhân, chạy 2 profile cùng lúc ghi 8 dòng vào 2 bảng, thử lại khi hỏng, ghi qua giao diện thật.
+79. Lập lịch chạy kịch bản (xong: Tự động hóa → Lịch chạy: bấm tay, lặp lại mỗi N phút, hằng ngày theo giờ và thứ, một lần, cron 5 trường, khi mở ứng dụng; chạy bù khi lỡ giờ; lượt trước chưa xong thì bỏ qua lần hẹn; robot nuôi cookie dùng chung bộ tính lịch. Đã thử: cron mỗi phút tự chạy đúng giờ)
 80. Máy chủ MCP: cho AI agent (Claude và các agent khác) điều khiển profile
 81. AI agent tích hợp sẵn: chat ra lệnh, chạy tác vụ, lưu kết quả thành bảng, lập lịch, báo về Slack hoặc webhook
 

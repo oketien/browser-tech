@@ -373,6 +373,7 @@ export const api = {
   showWindow: () => invoke<void>("show_window"),
   hideWindow: () => invoke<void>("hide_window"),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  openAppFile: (path: string) => invoke<void>("open_app_file", { path }),
 };
 
 export const events = {

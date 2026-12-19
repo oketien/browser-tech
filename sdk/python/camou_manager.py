@@ -74,6 +74,15 @@ def discover():
                    "or set CAMOU_API_URL and CAMOU_API_TOKEN")
 
 
+def _q(s):
+    return urllib.parse.quote(str(s), safe="")
+
+
+def _camel(name):
+    head, *rest = name.split("_")
+    return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
 def _bool(v):
     return None if v is None else ("true" if v else "false")
 
@@ -224,6 +233,79 @@ class CamouManager:
 
     def extensions(self):
         return self.request("GET", "/extensions")["items"]
+
+    # ------------------------------------------------------------ recipes
+
+    def recipes(self):
+        return self.request("GET", "/recipes")["items"]
+
+    def recipe(self, recipe):
+        """A recipe with its steps, by id or name."""
+        return self.request("GET", "/recipes/" + _q(recipe))
+
+    def create_recipe(self, recipe):
+        """A recipe exported from the app (the parsed file), or {"name", "steps", "variables"}."""
+        return self.request("POST", "/recipes", recipe)
+
+    def update_recipe(self, recipe, **patch):
+        return self.request("PATCH", "/recipes/" + _q(recipe), patch)
+
+    def delete_recipe(self, recipe):
+        return self.request("DELETE", "/recipes/" + _q(recipe))
+
+    def run_recipe(self, recipe, profiles=None, groups=None, tags=None, vars=None, wait=True, poll=60, **options):
+        """Runs a recipe in profiles (ids or names), groups and tags.
+
+        Other options: data_table, data_mode ("byProfile", "inOrder",
+        "eachRow"), concurrency, headless, keep_open, retries, tab,
+        step_delay_min, step_delay_max, step_timeout_ms, output_table.
+        With wait (the default) this returns the finished run.
+        """
+        body = {"profiles": profiles or [], "groups": groups or [], "tags": tags or [], "vars": vars or {}}
+        for k, v in options.items():
+            body[_camel(k)] = v
+        run = self.request("POST", "/recipes/{}/run".format(_q(recipe)), body)
+        return self.wait_run(run["id"], poll=poll) if wait else run
+
+    def runs(self, recipe=None, limit=50):
+        return self.request("GET", "/runs", query={"recipe": recipe, "limit": limit})["items"]
+
+    def run(self, run_id, wait=0):
+        """One run; with wait (seconds) the answer comes when it ends or the time is up."""
+        return self.request("GET", "/runs/" + _q(run_id), query={"wait": wait or None})
+
+    def wait_run(self, run_id, poll=60):
+        while True:
+            r = self.run(run_id, wait=min(poll, max(1, int(self.timeout) - 5)))
+            if r["state"] != "running":
+                return r
+
+    def cancel_run(self, run_id):
+        return self.request("POST", "/runs/{}/cancel".format(_q(run_id)))
+
+    # ------------------------------------------------------------ tables
+
+    def tables(self):
+        return self.request("GET", "/tables")["items"]
+
+    def table_rows(self, table, offset=0, limit=1000, search=None):
+        """Rows of a table (by id or name) as a list of dicts."""
+        return self.request("GET", "/tables/{}/rows".format(_q(table)), query={"offset": offset, "limit": limit, "search": search})["rows"]
+
+    def append_rows(self, table, rows):
+        """Adds rows (dicts) to a table, made when no table has the name."""
+        return self.request("POST", "/tables/{}/rows".format(_q(table)), {"rows": list(rows)})
+
+    def delete_table(self, table):
+        return self.request("DELETE", "/tables/" + _q(table))
+
+    # ------------------------------------------------------------ schedules
+
+    def tasks(self):
+        return self.request("GET", "/tasks")["tasks"]
+
+    def run_task(self, task_id):
+        return self.request("POST", "/tasks/{}/run".format(_q(task_id)))
 
     # ------------------------------------------------------------ Playwright
 

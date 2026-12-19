@@ -1,26 +1,63 @@
 /**
- * Automation (group I): the local API and code samples now; recipes,
- * schedules, the MCP server and the AI agent join as tabs.
+ * Automation (group I): recipes and their runs, scheduled tasks, data
+ * tables, and the local API with code samples.
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiView } from "@/components/automation/ApiView";
+import { RecipesView } from "@/components/automation/RecipesView";
+import { RunsView } from "@/components/automation/RunsView";
+import { TablesView } from "@/components/automation/TablesView";
+import { TasksView } from "@/components/automation/TasksView";
 import { PageHeader, Segmented } from "@/components/ui";
+import type { RunRequest } from "@/lib/recipes";
 
-type Tab = "api";
-let lastTab: Tab = "api";
+type Tab = "recipes" | "tasks" | "runs" | "tables" | "api";
+let lastTab: Tab = "recipes";
 
 export function AutomationPage() {
   const { t } = useTranslation();
   const [tab, setTabState] = useState<Tab>(lastTab);
+  const [prefill, setPrefill] = useState<RunRequest | null>(null);
+  const [table, setTable] = useState<string | null>(null);
   const setTab = (x: Tab) => {
     lastTab = x;
     setTabState(x);
   };
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title={t("nav.automation")} actions={<Segmented<Tab> value={tab} onChange={setTab} options={[{ value: "api", label: t("automation.tabs.api") }]} />} />
-      <div className="flex min-h-0 flex-1">{tab === "api" && <ApiView />}</div>
+      <PageHeader
+        title={t("nav.automation")}
+        actions={
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={(["recipes", "tasks", "runs", "tables", "api"] as Tab[]).map((value) => ({ value, label: t(`automation.tabs.${value}`) }))}
+          />
+        }
+      />
+      <div className="flex min-h-0 flex-1">
+        {tab === "recipes" && (
+          <RecipesView
+            onShowRuns={() => setTab("runs")}
+            onSchedule={(r) => {
+              setPrefill(r);
+              setTab("tasks");
+            }}
+          />
+        )}
+        {tab === "tasks" && <TasksView prefill={prefill} onPrefillUsed={() => setPrefill(null)} onShowRuns={() => setTab("runs")} />}
+        {tab === "runs" && (
+          <RunsView
+            onOpenTable={(name) => {
+              setTable(name);
+              setTab("tables");
+            }}
+          />
+        )}
+        {tab === "tables" && <TablesView focus={table} />}
+        {tab === "api" && <ApiView />}
+      </div>
     </div>
   );
 }

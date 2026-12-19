@@ -1,4 +1,5 @@
 mod api;
+mod automation;
 mod browser_updates;
 mod commands;
 mod default_browser;
@@ -95,6 +96,7 @@ pub fn run() {
       profiles::init(app.handle());
       profiles::launcher::init();
       profiles::robot::init();
+      automation::init();
       profiles::extensions::init();
       api::apply();
       browser_updates::start(app.handle().clone());
@@ -157,6 +159,7 @@ pub fn run() {
       commands::engine_restart,
       commands::browsers_check_updates,
       commands::reveal_path,
+      commands::open_app_file,
       profiles::commands::profiles_list,
       profiles::commands::profile_launch,
       profiles::commands::profiles_launch_many,
@@ -196,6 +199,41 @@ pub fn run() {
       profiles::commands::robot_stop,
       profiles::commands::robot_log,
       profiles::commands::robot_clear_log,
+      automation::commands::recipes_list,
+      automation::commands::recipe_save,
+      automation::commands::recipe_delete,
+      automation::commands::recipe_used_by,
+      automation::commands::recipe_duplicate,
+      automation::commands::recipe_export,
+      automation::commands::recipe_import,
+      automation::commands::recipe_record_start,
+      automation::commands::recipe_record_stop,
+      automation::commands::recipe_recording,
+      automation::commands::recipe_probe,
+      automation::commands::recipe_run,
+      automation::commands::runs_list,
+      automation::commands::run_get,
+      automation::commands::run_cancel,
+      automation::commands::runs_clear,
+      automation::commands::tables_list,
+      automation::commands::table_rows,
+      automation::commands::table_create,
+      automation::commands::table_rename,
+      automation::commands::table_delete,
+      automation::commands::table_clear,
+      automation::commands::table_delete_rows,
+      automation::commands::table_add_row,
+      automation::commands::table_set_cell,
+      automation::commands::table_set_columns,
+      automation::commands::table_import_csv,
+      automation::commands::table_export,
+      automation::commands::tasks_list,
+      automation::commands::task_save,
+      automation::commands::task_delete,
+      automation::commands::task_set_enabled,
+      automation::commands::task_run,
+      automation::commands::task_stop,
+      automation::commands::cron_preview,
       profiles::commands::profiles_lock,
       profiles::commands::profiles_lock_all,
       profiles::commands::profiles_import_sources,

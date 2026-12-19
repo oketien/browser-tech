@@ -108,6 +108,25 @@ export declare class CamouManager {
   addProxy(line: string, options?: { name?: string }): Promise<Record<string, unknown>>;
   extensions(): Promise<Record<string, unknown>[]>;
 
+  recipes(): Promise<RecipeSummary[]>;
+  recipe(recipe: string): Promise<Recipe>;
+  createRecipe(recipe: Partial<Recipe> | { format: "camou-recipe"; version: number; recipe: Partial<Recipe> }): Promise<Recipe>;
+  updateRecipe(recipe: string, patch: Partial<Pick<Recipe, "name" | "description" | "variables" | "steps">>): Promise<Recipe>;
+  deleteRecipe(recipe: string): Promise<{ deleted: string }>;
+  runRecipe(recipe: string, options?: RunOptions & { wait?: boolean; poll?: number }): Promise<Run>;
+  runs(options?: { recipe?: string; limit?: number }): Promise<Run[]>;
+  run(id: string, options?: { wait?: number }): Promise<Run>;
+  waitRun(id: string, options?: { poll?: number }): Promise<Run>;
+  cancelRun(id: string): Promise<{ cancelled: string }>;
+
+  tables(): Promise<TableInfo[]>;
+  tableRows(table: string, options?: { offset?: number; limit?: number; search?: string }): Promise<Record<string, string>[]>;
+  appendRows(table: string, rows: Record<string, unknown>[]): Promise<{ table: TableInfo; added: number }>;
+  deleteTable(table: string): Promise<{ deleted: string }>;
+
+  tasks(): Promise<Record<string, unknown>[]>;
+  runTask(id: string): Promise<Run>;
+
   /** Pass the playwright module (or { chromium, firefox }). */
   connect<B extends { contexts(): C[] }, C = unknown>(
     playwright: { chromium?: { connect(ws: string): Promise<B> }; firefox?: { connect(ws: string): Promise<B> } },
@@ -117,3 +136,96 @@ export declare class CamouManager {
   /** Camouwolf only: opens the profile with its DevTools port and connects. */
   connectPuppeteer<B>(puppeteer: { connect(o: { browserWSEndpoint: string; defaultViewport: null }): Promise<B> }, id: string, options?: StartOptions): Promise<B>;
 }
+
+export interface RecipeStep {
+  action: string;
+  [key: string]: unknown;
+}
+
+export interface RecipeVariable {
+  name: string;
+  value: string;
+  description: string;
+  secret: boolean;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  description: string;
+  variables: RecipeVariable[];
+  steps: RecipeStep[];
+  createdAt: string | null;
+  updatedAt: string | null;
+  lastRunAt: string | null;
+}
+
+export interface RecipeSummary extends Omit<Recipe, "steps" | "createdAt"> {
+  steps: number;
+}
+
+export interface RunOptions {
+  /** Profile ids or names. */
+  profiles?: string[];
+  /** Group ids or names. */
+  groups?: string[];
+  tags?: string[];
+  vars?: Record<string, string>;
+  dataTable?: string;
+  dataMode?: "byProfile" | "inOrder" | "eachRow";
+  concurrency?: number;
+  headless?: boolean;
+  keepOpen?: boolean;
+  retries?: number;
+  tab?: "new" | "current";
+  stepDelayMin?: number;
+  stepDelayMax?: number;
+  stepTimeoutMs?: number;
+  outputTable?: string;
+}
+
+export interface ProfileRun {
+  profileId: string;
+  profileName: string;
+  state: "waiting" | "opening" | "running" | "closing" | "done";
+  ok: boolean | null;
+  error: string | null;
+  failedStep: number | null;
+  stoppedAt: number | null;
+  passes: number;
+  attempts: number;
+  rows: number;
+  steps: { index: number; action: string; ok: boolean; skipped?: boolean; ms: number; error?: string }[];
+  screenshots: string[];
+  url: string;
+  cancelled: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface Run {
+  id: string;
+  recipeId: string;
+  recipeName: string;
+  source: "manual" | "schedule" | "startup" | "api";
+  taskId: string | null;
+  taskName: string;
+  state: "running" | "done" | "cancelled";
+  profiles: ProfileRun[];
+  ok: number;
+  failed: number;
+  rows: number;
+  tables: string[];
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface TableInfo {
+  id: string;
+  name: string;
+  columns: string[];
+  rows: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+

@@ -44,6 +44,21 @@ pub const ROUTES: &[(&str, &str)] = &[
   ("GET", "/api/v1/proxies"),
   ("POST", "/api/v1/proxies"),
   ("GET", "/api/v1/extensions"),
+  ("GET", "/api/v1/recipes"),
+  ("POST", "/api/v1/recipes"),
+  ("GET", "/api/v1/recipes/{id}"),
+  ("PATCH", "/api/v1/recipes/{id}"),
+  ("DELETE", "/api/v1/recipes/{id}"),
+  ("POST", "/api/v1/recipes/{id}/run"),
+  ("GET", "/api/v1/runs"),
+  ("GET", "/api/v1/runs/{id}"),
+  ("POST", "/api/v1/runs/{id}/cancel"),
+  ("GET", "/api/v1/tables"),
+  ("GET", "/api/v1/tables/{id}/rows"),
+  ("POST", "/api/v1/tables/{id}/rows"),
+  ("DELETE", "/api/v1/tables/{id}"),
+  ("GET", "/api/v1/tasks"),
+  ("POST", "/api/v1/tasks/{id}/run"),
 ];
 
 pub fn router(ctx: Arc<Ctx>) -> Router {
@@ -66,6 +81,17 @@ pub fn router(ctx: Arc<Ctx>) -> Router {
     .route("/api/v1/groups", get(groups).post(create_group))
     .route("/api/v1/proxies", get(list_proxies).post(create_proxy))
     .route("/api/v1/extensions", get(list_extensions))
+    .route("/api/v1/recipes", get(list_recipes).post(create_recipe))
+    .route("/api/v1/recipes/{id}", get(get_recipe).patch(patch_recipe).delete(delete_recipe))
+    .route("/api/v1/recipes/{id}/run", post(run_recipe))
+    .route("/api/v1/runs", get(list_runs))
+    .route("/api/v1/runs/{id}", get(get_run))
+    .route("/api/v1/runs/{id}/cancel", post(cancel_run))
+    .route("/api/v1/tables", get(list_tables))
+    .route("/api/v1/tables/{id}/rows", get(table_rows).post(append_rows))
+    .route("/api/v1/tables/{id}", axum::routing::delete(delete_table))
+    .route("/api/v1/tasks", get(list_tasks))
+    .route("/api/v1/tasks/{id}/run", post(run_task))
     .fallback(not_found)
     .with_state(ctx)
 }
@@ -377,6 +403,171 @@ async fn create_proxy(b: Bytes) -> ApiResult {
 
 async fn list_extensions() -> ApiResult {
   Ok(Json(json!({ "items": extensions::list() })))
+}
+
+
+/* ------------------------------------------------------------ automation */
+
+use crate::automation::{recipes, runs, tables, tasks};
+
+fn recipe_summary(r: &recipes::Recipe) -> Value {
+  json!({
+    "id": r.id, "name": r.name, "description": r.description, "variables": r.variables,
+    "steps": r.steps.len(), "updatedAt": r.updated_at, "lastRunAt": r.last_run_at,
+  })
+}
+
+async fn list_recipes() -> ApiResult {
+  Ok(Json(json!({ "items": recipes::list().iter().map(recipe_summary).collect::<Vec<_>>() })))
+}
+
+/// A recipe as exported from the app, or a bare {name, steps, …}.
+async fn create_recipe(b: Bytes) -> ApiResult {
+  let r = recipes::import_value(body(&b)?)?;
+  Ok(Json(serde_json::to_value(r).unwrap_or_default()))
+}
+
+async fn get_recipe(Path(id): Path<String>) -> ApiResult {
+  Ok(Json(serde_json::to_value(recipes::find(&id)?).unwrap_or_default()))
+}
+
+async fn patch_recipe(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let patch = body(&b)?;
+  let mut r = serde_json::to_value(recipes::find(&id)?).unwrap_or_default();
+  for k in ["name", "description", "variables", "steps"] {
+    if let Some(v) = patch.get(k) {
+      r[k] = v.clone();
+    }
+  }
+  let r: recipes::Recipe = serde_json::from_value(r).map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", e.to_string()))?;
+  Ok(Json(serde_json::to_value(recipes::save(r)?).unwrap_or_default()))
+}
+
+async fn delete_recipe(Path(id): Path<String>) -> ApiResult {
+  let r = recipes::find(&id)?;
+  recipes::delete(&r.id)?;
+  Ok(Json(json!({ "deleted": r.id })))
+}
+
+/// Profiles by id or name; groups by id or name.
+fn resolve(list: &Value, groups: bool) -> Result<Vec<String>, ApiError> {
+  let items: Vec<String> = match list {
+    Value::Null => vec![],
+    Value::String(s) => vec![s.clone()],
+    Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+    _ => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", "give a list of ids or names")),
+  };
+  let store = profiles::STORE.read();
+  items
+    .into_iter()
+    .map(|key| {
+      let lower = key.trim().to_lowercase();
+      let found = if groups {
+        store.library.groups.iter().find(|g| g.id == key || g.name.to_lowercase() == lower).map(|g| g.id.clone())
+      } else {
+        store
+          .profiles
+          .get(&key)
+          .filter(|p| p.deleted_at.is_none())
+          .map(|p| p.id.clone())
+          .or_else(|| store.profiles.values().find(|p| p.deleted_at.is_none() && p.name.to_lowercase() == lower).map(|p| p.id.clone()))
+      };
+      found.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", format!("no {} \"{key}\"", if groups { "group" } else { "profile" })))
+    })
+    .collect()
+}
+
+/// Waits up to `secs` for a run to end; the run as it is then.
+async fn wait_run(id: &str, secs: u64) -> Result<runs::Run, ApiError> {
+  let end = std::time::Instant::now() + Duration::from_secs(secs.min(3600));
+  loop {
+    let r = runs::get(id)?;
+    if r.state != "running" || std::time::Instant::now() >= end {
+      return Ok(r);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+  }
+}
+
+/// Body: {profiles, groups, tags, vars, dataTable, dataMode, concurrency,
+/// headless, keepOpen, retries, outputTable, wait (seconds)} and the other
+/// RunRequest fields. With `wait` the answer is the finished run.
+async fn run_recipe(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let mut b = body(&b)?;
+  let recipe = recipes::find(&id)?;
+  let profile_ids = resolve(&b["profiles"], false)?;
+  let group_ids = resolve(&b["groups"], true)?;
+  let wait = b["wait"].as_u64().unwrap_or(0);
+  if let Value::Object(o) = &mut b {
+    for k in ["profiles", "groups", "wait"] {
+      o.remove(k);
+    }
+  }
+  let mut req: runs::RunRequest = serde_json::from_value(b).map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", e.to_string()))?;
+  req.recipe_id = recipe.id;
+  req.profile_ids.extend(profile_ids);
+  req.group_ids.extend(group_ids);
+  req.source = "api".into();
+  let run = runs::start(req)?;
+  let r = if wait > 0 { wait_run(&run, wait).await? } else { runs::get(&run)? };
+  Ok(Json(serde_json::to_value(r).unwrap_or_default()))
+}
+
+async fn list_runs(Query(q): Q) -> ApiResult {
+  let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50);
+  let recipe = match q.get("recipe") {
+    Some(k) => Some(recipes::find(k)?.id),
+    None => None,
+  };
+  Ok(Json(json!({ "items": runs::list(limit, recipe.as_deref()) })))
+}
+
+/// `?wait=seconds` holds the answer until the run ends.
+async fn get_run(Path(id): Path<String>, Query(q): Q) -> ApiResult {
+  let wait = q.get("wait").and_then(|v| v.parse().ok()).unwrap_or(0);
+  Ok(Json(serde_json::to_value(wait_run(&id, wait).await?).unwrap_or_default()))
+}
+
+async fn cancel_run(Path(id): Path<String>) -> ApiResult {
+  runs::cancel(&id)?;
+  Ok(Json(json!({ "cancelled": id })))
+}
+
+async fn list_tables() -> ApiResult {
+  Ok(Json(json!({ "items": tables::list() })))
+}
+
+async fn table_rows(Path(id): Path<String>, Query(q): Q) -> ApiResult {
+  let offset = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
+  let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(1000);
+  let page = tables::rows(&id, offset, limit, q.get("search").map(String::as_str).unwrap_or(""))?;
+  let rows: Vec<Value> = page.rows.into_iter().map(|(_, r)| Value::Object(r)).collect();
+  Ok(Json(json!({ "table": page.table, "total": page.total, "offset": offset, "rows": rows })))
+}
+
+/// Rows as an array of objects, or {rows: [...]}; the table is made when no table has the name.
+async fn append_rows(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let b = body(&b)?;
+  let list = b.get("rows").cloned().unwrap_or(b);
+  let Value::Array(items) = list else { return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", "give rows: an array of objects")) };
+  let rows: Vec<tables::Row> = items.into_iter().filter_map(|v| v.as_object().cloned()).collect();
+  let added = rows.len();
+  let t = tables::append(&id, rows)?;
+  Ok(Json(json!({ "table": t, "added": added })))
+}
+
+async fn delete_table(Path(id): Path<String>) -> ApiResult {
+  tables::delete(&id)?;
+  Ok(Json(json!({ "deleted": id })))
+}
+
+async fn list_tasks() -> ApiResult {
+  Ok(Json(tasks::list()))
+}
+
+async fn run_task(Path(id): Path<String>) -> ApiResult {
+  let run = tasks::start(&id, "api")?;
+  Ok(Json(serde_json::to_value(runs::get(&run)?).unwrap_or_default()))
 }
 
 #[cfg(test)]

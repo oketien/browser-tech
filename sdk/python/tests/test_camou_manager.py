@@ -41,6 +41,11 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/api/v1/profiles/a/start":
             return self.answer(200, {"started": True, "profile": {"id": "a"}, "automation": {
                 "playwright": {"wsEndpoint": "ws://127.0.0.1:1/x", "browserType": "firefox", "version": "1.62.1"}, "cdp": None}})
+        if self.path.startswith("/api/v1/recipes/") and self.path.endswith("/run"):
+            return self.answer(200, {"id": "r1", "state": "running"})
+        if self.path.split("?")[0] == "/api/v1/runs/r1":
+            polls = sum(1 for m, p, _ in SEEN if p.startswith("/api/v1/runs/r1"))
+            return self.answer(200, {"id": "r1", "state": "running" if polls < 2 else "done", "ok": 1})
         return self.answer(404, {"error": {"code": "not_found", "message": "no profile x"}})
 
     def do_GET(self):
@@ -135,6 +140,16 @@ class SdkTest(unittest.TestCase):
         with self.assertRaises(camou_manager.ApiError) as e:
             camou_manager._check_version("0.1.0")
         self.assertIn('playwright==0.1.*', str(e.exception))
+
+
+    def test_run_recipe_waits_for_the_end(self):
+        cm = CamouManager(self.url, TOKEN)
+        run = cm.run_recipe("Đăng nhập", profiles=["Shop 1"], vars={"email": "a@b"}, data_table="Tài khoản", keep_open=True, poll=1)
+        self.assertEqual(run["state"], "done")
+        method, path, body = SEEN[0]
+        self.assertEqual(path, "/api/v1/recipes/%C4%90%C4%83ng%20nh%E1%BA%ADp/run")
+        self.assertEqual(body, {"profiles": ["Shop 1"], "groups": [], "tags": [], "vars": {"email": "a@b"}, "dataTable": "Tài khoản", "keepOpen": True})
+        self.assertEqual([p for _, p, _ in SEEN[1:]], ["/api/v1/runs/r1?wait=1", "/api/v1/runs/r1?wait=1"])
 
 
 if __name__ == "__main__":

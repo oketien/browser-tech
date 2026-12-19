@@ -74,6 +74,21 @@ export const ROUTES: { method: string; path: string; key: string }[] = [
   { method: "GET", path: "/api/v1/proxies", key: "proxies" },
   { method: "POST", path: "/api/v1/proxies", key: "addProxy" },
   { method: "GET", path: "/api/v1/extensions", key: "extensions" },
+  { method: "GET", path: "/api/v1/recipes", key: "recipes" },
+  { method: "POST", path: "/api/v1/recipes", key: "createRecipe" },
+  { method: "GET", path: "/api/v1/recipes/{id}", key: "getRecipe" },
+  { method: "PATCH", path: "/api/v1/recipes/{id}", key: "updateRecipe" },
+  { method: "DELETE", path: "/api/v1/recipes/{id}", key: "deleteRecipe" },
+  { method: "POST", path: "/api/v1/recipes/{id}/run", key: "runRecipe" },
+  { method: "GET", path: "/api/v1/runs", key: "runs" },
+  { method: "GET", path: "/api/v1/runs/{id}", key: "getRun" },
+  { method: "POST", path: "/api/v1/runs/{id}/cancel", key: "cancelRun" },
+  { method: "GET", path: "/api/v1/tables", key: "tables" },
+  { method: "GET", path: "/api/v1/tables/{id}/rows", key: "tableRows" },
+  { method: "POST", path: "/api/v1/tables/{id}/rows", key: "appendRows" },
+  { method: "DELETE", path: "/api/v1/tables/{id}", key: "deleteTable" },
+  { method: "GET", path: "/api/v1/tasks", key: "tasks" },
+  { method: "POST", path: "/api/v1/tasks/{id}/run", key: "runTask" },
 ];
 
 export type SampleLang = "python" | "pythonSdk" | "node" | "nodeSdk" | "puppeteer" | "curl";

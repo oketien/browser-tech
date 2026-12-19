@@ -24,6 +24,8 @@ import path from "node:path";
 export const VERSION = "1.0.0";
 const APP_ID = "dev.camoumanager.desktop";
 
+const q = (s) => encodeURIComponent(String(s));
+
 export class ApiError extends Error {
   constructor(status, code, message) {
     super(`[${code}] ${message}`);
@@ -227,6 +229,92 @@ export class CamouManager {
 
   async extensions() {
     return (await this.request("GET", "/extensions")).items;
+  }
+
+  /* ------------------------------------------------------------ recipes */
+
+  async recipes() {
+    return (await this.request("GET", "/recipes")).items;
+  }
+
+  /** A recipe with its steps, by id or name. */
+  recipe(recipe) {
+    return this.request("GET", `/recipes/${q(recipe)}`);
+  }
+
+  /** A recipe exported from the app (the parsed file), or { name, steps, variables }. */
+  createRecipe(recipe) {
+    return this.request("POST", "/recipes", recipe);
+  }
+
+  updateRecipe(recipe, patch) {
+    return this.request("PATCH", `/recipes/${q(recipe)}`, patch);
+  }
+
+  deleteRecipe(recipe) {
+    return this.request("DELETE", `/recipes/${q(recipe)}`);
+  }
+
+  /**
+   * Runs a recipe in profiles (ids or names), groups and tags. Other options
+   * are the run's: dataTable, dataMode, concurrency, headless, keepOpen,
+   * retries, tab, stepDelayMin, stepDelayMax, stepTimeoutMs, outputTable.
+   * Unless wait is false, resolves with the finished run.
+   */
+  async runRecipe(recipe, { profiles = [], groups = [], tags = [], vars = {}, wait = true, poll = 60, ...options } = {}) {
+    const run = await this.request("POST", `/recipes/${q(recipe)}/run`, { profiles, groups, tags, vars, ...options });
+    return wait ? this.waitRun(run.id, { poll }) : run;
+  }
+
+  async runs({ recipe, limit = 50 } = {}) {
+    return (await this.request("GET", "/runs", undefined, { recipe, limit })).items;
+  }
+
+  /** One run; with wait (seconds) the answer comes when it ends or the time is up. */
+  run(id, { wait } = {}) {
+    return this.request("GET", `/runs/${q(id)}`, undefined, { wait });
+  }
+
+  async waitRun(id, { poll = 60 } = {}) {
+    const step = Math.max(1, Math.min(poll, Math.floor(this.timeoutMs / 1000) - 5));
+    for (;;) {
+      const r = await this.run(id, { wait: step });
+      if (r.state !== "running") return r;
+    }
+  }
+
+  cancelRun(id) {
+    return this.request("POST", `/runs/${q(id)}/cancel`);
+  }
+
+  /* ------------------------------------------------------------ tables */
+
+  async tables() {
+    return (await this.request("GET", "/tables")).items;
+  }
+
+  /** Rows of a table (by id or name). */
+  async tableRows(table, { offset = 0, limit = 1000, search } = {}) {
+    return (await this.request("GET", `/tables/${q(table)}/rows`, undefined, { offset, limit, search })).rows;
+  }
+
+  /** Adds rows to a table, made when no table has the name. */
+  appendRows(table, rows) {
+    return this.request("POST", `/tables/${q(table)}/rows`, { rows });
+  }
+
+  deleteTable(table) {
+    return this.request("DELETE", `/tables/${q(table)}`);
+  }
+
+  /* ------------------------------------------------------------ schedules */
+
+  async tasks() {
+    return (await this.request("GET", "/tasks")).tasks;
+  }
+
+  runTask(id) {
+    return this.request("POST", `/tasks/${q(id)}/run`);
   }
 
   /* ------------------------------------------------------------ drivers */

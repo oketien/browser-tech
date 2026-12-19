@@ -66,3 +66,9 @@
 - Nối Playwright vào profile đang chạy, cả Camouwolf và Camoucat; Puppeteer với Camouwolf khi bật cổng CDP.
 - Ví dụ code Python, Node.js, Puppeteer, cURL điền sẵn; "Kết nối bằng code…" trên menu profile.
 - SDK Python và Node.js (mỗi cái một file), tự tìm ứng dụng.
+- Kịch bản tự động: bấm Ghi rồi thao tác trong profile, các bước hiện dần và đọc được ("Điền "…" vào ô nhập "Email""); sửa, thêm, đổi thứ tự bước, thử chọn phần tử, biến thành biến chỉ với một nút. 31 loại bước, gồm lấy dữ liệu, kiểm tra, chụp màn hình, mã 2FA của profile.
+- Chạy kịch bản trên nhiều profile, nhóm hoặc thẻ cùng lúc, với bảng dữ liệu đầu vào (mỗi profile một tài khoản), thử lại khi lỗi, nghỉ ngẫu nhiên giữa các bước; xem tiến độ từng bước khi chạy thử.
+- Bảng dữ liệu: kết quả lấy được tự ghi vào bảng; xem, sửa, tìm, nhập CSV, xuất CSV và JSON.
+- Lịch sử chạy với kết quả từng profile và ảnh chụp lúc lỗi.
+- Lịch chạy: lặp lại, hằng ngày, một lần, cron, khi mở ứng dụng; chạy bù khi lỡ giờ.
+- Chia sẻ kịch bản bằng file (giá trị biến bí mật được xóa); API và SDK chạy kịch bản, đọc bảng, chạy lịch.

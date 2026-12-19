@@ -320,3 +320,15 @@ pub fn reveal_path(app: AppHandle, path: String) -> CmdResult<()> {
   }
   app.opener().reveal_item_in_dir(&target).map_err(err)
 }
+
+/// Opens a file of this app (a run's screenshot) in the program the system uses for it.
+#[tauri::command]
+pub fn open_app_file(app: AppHandle, path: String) -> CmdResult<()> {
+  let target = std::path::PathBuf::from(&path);
+  let root = &paths::get().root;
+  let inside = target.canonicalize().ok().zip(root.canonicalize().ok()).is_some_and(|(t, r)| t.starts_with(r));
+  if !inside || !target.is_file() {
+    return Err(err("only files of this app can be opened"));
+  }
+  app.opener().open_path(target.display().to_string(), None::<&str>).map_err(err)
+}

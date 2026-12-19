@@ -403,7 +403,7 @@ impl Drop for BusyGuard {
 
 /* ------------------------------------------------------------ helpers */
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
   uuid::Uuid::new_v4().to_string()
 }
 
