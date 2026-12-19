@@ -10,6 +10,7 @@ mod mcp_stdio;
 mod paths;
 mod profiles;
 mod settings;
+mod sync;
 mod tray;
 mod updater;
 
@@ -99,6 +100,7 @@ pub fn run() {
       profiles::robot::init();
       automation::init();
       profiles::extensions::init();
+      sync::init(app.handle());
       api::apply();
       browser_updates::start(app.handle().clone());
       // The OS entry follows the setting, also when it was changed elsewhere.
@@ -212,6 +214,39 @@ pub fn run() {
       automation::commands::agent_stop,
       automation::commands::task_test_notice,
       automation::commands::mcp_command,
+      sync::commands::sync_status,
+      sync::commands::sync_server_info,
+      sync::commands::sync_register,
+      sync::commands::sync_login,
+      sync::commands::sync_device_start,
+      sync::commands::sync_device_cancel,
+      sync::commands::sync_device_lookup,
+      sync::commands::sync_device_approve,
+      sync::commands::sync_device_deny,
+      sync::commands::sync_recover,
+      sync::commands::sync_change_password,
+      sync::commands::sync_logout,
+      sync::commands::sync_delete_account,
+      sync::commands::sync_devices,
+      sync::commands::sync_revoke_device,
+      sync::commands::sync_rename,
+      sync::commands::sync_config_save,
+      sync::commands::sync_first_choice,
+      sync::commands::sync_now,
+      sync::commands::sync_skip_profiles,
+      sync::commands::sync_locks,
+      sync::commands::sync_force_unlock,
+      sync::commands::sync_conflicts,
+      sync::commands::sync_conflicts_clear,
+      sync::commands::sync_versions,
+      sync::commands::sync_restore_version,
+      sync::commands::sync_snapshots,
+      sync::commands::sync_snapshot_create,
+      sync::commands::sync_snapshot_delete,
+      sync::commands::sync_snapshot_restore,
+      sync::commands::sync_usage,
+      sync::commands::sync_activity,
+      sync::commands::sync_admin,
       automation::commands::recipes_list,
       automation::commands::recipe_save,
       automation::commands::recipe_delete,

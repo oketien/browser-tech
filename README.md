@@ -9,7 +9,8 @@ Kế hoạch đầy đủ: [PLAN.md](PLAN.md). Thay đổi theo phiên bản: [C
 
 - `src/`: giao diện (React, TypeScript, Tailwind).
 - `src-tauri/`: lõi Rust (Tauri 2): cài đặt, nhật ký, khay hệ thống, trình duyệt mặc định, cập nhật.
-- `engine/` (sắp có, nhóm B): chương trình phụ Node.js chạy `camoucore` để tải và mở trình duyệt.
+- `engine/`: chương trình phụ Node.js chạy `camoucore` để tải và mở trình duyệt.
+- `sync-server/`: máy chủ đồng bộ Camou Sync, tự chạy bằng một file hoặc Docker. Xem [sync-server/README.md](sync-server/README.md).
 
 ## Chạy khi phát triển
 

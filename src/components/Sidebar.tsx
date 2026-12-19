@@ -12,7 +12,10 @@ import {
   Network,
   Users,
 } from "lucide-react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { SyncIcon } from "@/components/sync/SyncSettings";
+import { useSync, wireSync } from "@/lib/sync";
 import { type PageId, useApp } from "@/lib/store";
 import { cx } from "./ui";
 
@@ -54,6 +57,35 @@ function NavItem({ id, icon: Icon, collapsed }: { id: PageId; icon: LucideIcon; 
   );
 }
 
+/** Sync state at a glance; opens Settings → Sync. */
+function SyncStatus({ collapsed }: { collapsed: boolean }) {
+  const { t } = useTranslation();
+  const status = useSync((s) => s.status);
+  const navigate = useApp((s) => s.navigate);
+  useEffect(() => wireSync(), []);
+  if (!status?.account && status?.state !== "signed_out") return null;
+  const state = status.state;
+  const label = t(`sync.state.${state}`);
+  const conflicts = status.conflicts > 0 ? ` · ${t("sync.conflicts.short", { count: status.conflicts })}` : "";
+  return (
+    <button
+      type="button"
+      onClick={() => navigate("settings", "sync")}
+      title={`${t("settings.sections.sync")}: ${label}${conflicts}`}
+      className={cx(
+        "flex h-8 w-full items-center gap-3 rounded-lg px-2.5 text-xs text-muted hover:bg-panel-2 hover:text-fg",
+        collapsed && "justify-center px-0",
+      )}
+    >
+      <span className="relative shrink-0">
+        <SyncIcon state={state} size={16} />
+        {status.conflicts > 0 && <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-warning" />}
+      </span>
+      {!collapsed && <span className="truncate">{label}</span>}
+    </button>
+  );
+}
+
 export function Sidebar() {
   const { t } = useTranslation();
   const collapsed = useApp((s) => s.settings?.sidebarCollapsed ?? false);
@@ -67,6 +99,7 @@ export function Sidebar() {
         ))}
       </div>
       <div className="mt-auto flex flex-col gap-0.5">
+        <SyncStatus collapsed={collapsed} />
         {BOTTOM_PAGES.map((p) => (
           <NavItem key={p.id} {...p} collapsed={collapsed} />
         ))}

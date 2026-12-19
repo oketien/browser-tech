@@ -538,7 +538,34 @@
       "http": "The server answered with an error: {{message}}",
       "no_model": "No model picked: choose one in Agent settings.",
       "agent_busy": "The agent is working in this chat; wait for it or press Stop.",
-      "provider_changed": "This chat used a different provider than the current settings: start a new chat."
+      "provider_changed": "This chat used a different provider than the current settings: start a new chat.",
+      "sync_wrong_login": "Wrong email or password.",
+      "sync_wrong_password": "Wrong password.",
+      "sync_wrong_recovery": "Wrong email or recovery code.",
+      "sync_email_taken": "That email already has an account.",
+      "sync_account_disabled": "The account was disabled by an admin.",
+      "sync_invite_required": "This server needs an invite code to make an account.",
+      "sync_invite_invalid": "The invite code is wrong, used or expired.",
+      "sync_signup_closed": "This server is closed to sign-ups.",
+      "sync_rate_limited": "Too many attempts. Wait a few minutes and try again.",
+      "sync_code_expired": "The code expired. Get a new one.",
+      "sync_code_denied": "The other device said no.",
+      "sync_code_unknown": "No such code.",
+      "sync_quota": "The sync server is out of space for you.",
+      "sync_locked": "The profile is open on {{message}}. Close it there, or choose “Take over” if that device is off.",
+      "sync_unauthorized": "The sync session ended. Sign in again.",
+      "sync_offline": "Cannot reach the sync server ({{message}}).",
+      "sync_not_sync_server": "That address is not a Camou Sync server.",
+      "sync_version_conflict": "It just changed on another device. Try again after the sync.",
+      "sync_forbidden": "You are not allowed to do that.",
+      "sync_not_found": "Not found on the server.",
+      "sync_bad_request": "Bad request: {{message}}",
+      "sync_missing_blobs": "Parts are missing on the server. Sync again.",
+      "sync_no_key": "This device cannot open the data key. Sign in again.",
+      "sync_signed_out": "Sign in to sync first.",
+      "sync_weak_password": "The password is too short.",
+      "sync_owns_teams": "Hand over or delete the teams you own first.",
+      "sync_internal": "The sync server failed: {{message}}"
     },
     "run": {
       "open": "Open",
@@ -723,7 +750,8 @@
       "data": "Data",
       "about": "About",
       "browsers": "Browsers and GeoIP",
-      "backup": "Profiles, backup and restore"
+      "backup": "Profiles, backup and restore",
+      "sync": "Sync"
     },
     "language": "Language",
     "languageHint": "Language of the interface and the tray menu.",
@@ -2163,6 +2191,255 @@
       "stopped_max_steps": "Stopped at the step limit (see Agent settings).",
       "stopped_refusal": "The model declined this request.",
       "unknownError": "Unknown error."
+    }
+  },
+  "sync": {
+    "intro": "Sync profiles, browser data, proxies, extensions, recipes and settings between your devices through a Camou Sync server you run. Everything is encrypted on this device before it leaves: the server cannot read any of it.",
+    "server": "Sync server",
+    "check": "Check",
+    "serverOk": "Camou Sync server {{version}}",
+    "firstUser": "no accounts yet, the first one becomes the admin",
+    "insecure": "Unencrypted connection (http) to another machine: use only on a trusted local network.",
+    "modes": {
+      "login": "Sign in",
+      "register": "Create account",
+      "device": "From another device",
+      "recover": "Recover"
+    },
+    "submit": {
+      "login": "Sign in",
+      "register": "Create account",
+      "device": "Get a code",
+      "recover": "Set new password"
+    },
+    "name": "Display name",
+    "email": "Email",
+    "password": "Password",
+    "passwordAgain": "Repeat password",
+    "newPassword": "New password",
+    "currentPassword": "Current password",
+    "invite": "Invite code",
+    "recoveryCode": "Recovery code (XXXX-XXXX-…)",
+    "passwordHint": "At least {{count}} characters. The password is the key to your data: if you forget it, only the recovery code is left.",
+    "recoverHint": "The recovery code was given when the account was made. After recovering, other devices must sign in again and you get a new recovery code.",
+    "signupClosed": "This server is closed to sign-ups. Ask its admin for an invite.",
+    "signedIn": "Signed in to sync: {{email}}",
+    "signedOutRemotely": "This device was signed out of sync (removed, or the password changed). Sign in again to continue.",
+    "errors": {
+      "short": "The password needs at least {{count}} characters."
+    },
+    "recovery": {
+      "title": "Recovery code",
+      "done": "I saved it, continue",
+      "explain": "This is the only way back to your data if you forget the password. Keep it somewhere safe off this device (a password manager, paper).",
+      "warning": "It is shown only once. Without both the password and this code nobody, not even the server's admin, can decrypt the data.",
+      "saved": "I saved the recovery code somewhere safe"
+    },
+    "device": {
+      "explain": "Sign this device in from one that is already signed in, without typing the password. The other device hands over the key safely.",
+      "typeThere": "On the signed-in device, open Settings → Sync → Sign in another device and enter:",
+      "compare": "The other device will show the check code {{code}}: approve only if both match.",
+      "waiting": "Waiting for the other device…",
+      "approveTitle": "Sign in another device",
+      "approveExplain": "A new device that picks “From another device” shows a code. Enter it here to let it sync.",
+      "lookup": "Find",
+      "asks": "{{name}} ({{os}}) asks to sign in to your account.",
+      "check": "Compare the check code with the other screen:",
+      "approve": "Approve",
+      "deny": "Deny",
+      "approved": "{{name}} approved",
+      "denied": "Denied"
+    },
+    "state": {
+      "off": "Sync is off",
+      "idle": "Synced",
+      "syncing": "Syncing…",
+      "offline": "Server unreachable",
+      "error": "Sync error",
+      "paused": "Paused",
+      "signed_out": "Signed out",
+      "setup": "Waiting for the first-sync choice"
+    },
+    "activity": {
+      "transfer": "Transferring",
+      "upload": "Sending browser data",
+      "download": "Fetching browser data"
+    },
+    "lastSync": "last {{at}}",
+    "fingerprint": "Key check code",
+    "fingerprintHint": "It is the same on all your devices. If it differs, something is wrong.",
+    "rename": "Change display name",
+    "now": "Sync now",
+    "full": "Rescan everything",
+    "fullHint": "Check the browser data of every profile, not only the ones that just changed.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "logout": "Sign out",
+    "logoutConfirm": "Sign out of sync?",
+    "logoutBody": "Profiles and their data stay on this device. They just stop syncing.",
+    "what": "What to sync",
+    "kinds": {
+      "profiles": "Profiles",
+      "profilesHint": "Settings, fingerprints, groups, tags, statuses, templates and previews.",
+      "browserData": "Browser data",
+      "browserDataHint": "Cookies, logins, history, site storage. Only changes are sent, caches skipped. One device at a time may open a profile.",
+      "proxies": "Proxies",
+      "proxiesHint": "The proxy list and proxy groups.",
+      "extensions": "Extensions",
+      "extensionsHint": "Installed extensions and their files.",
+      "automation": "Recipes and tables",
+      "automationHint": "Not schedules or the cookie robot (so nothing runs twice).",
+      "settings": "Settings",
+      "settingsHint": "Language, look, shortcuts and a few other choices. Not paths or API keys."
+    },
+    "skipped": "Profiles kept on this device only",
+    "skippedHint": "{{count}} profile(s) not synced. Change it from a profile's right-click menu.",
+    "syncAll": "Sync them all",
+    "usage": {
+      "title": "Space on the server",
+      "of": "{{used}} / {{quota}} · {{count}} items",
+      "noQuota": "{{used}} · {{count}} items"
+    },
+    "devices": {
+      "title": "Devices",
+      "this": "This device",
+      "seen": "active {{at}}",
+      "revoke": "Remove",
+      "revokeConfirm": "Remove “{{name}}”?",
+      "revokeBody": "It is signed out of sync at once. If you think it was compromised, change the password too."
+    },
+    "conflicts": {
+      "title": "Conflicts ({{count}})",
+      "short": "{{count}} conflict(s)",
+      "none": "No conflicts.",
+      "fields": "Both devices changed: {{fields}}",
+      "whole": "Both devices changed it",
+      "keptLocal": "kept this device's (the one from {{by}} is in the history)",
+      "keptRemote": "took the one from {{by}} (this device's is in the history)",
+      "useOther": "Use the other",
+      "useOtherHint": "Restore the version that was set aside",
+      "dismiss": "Dismiss",
+      "dismissAll": "Dismiss all",
+      "useOtherConfirm": "Use the other version of “{{name}}”?",
+      "useOtherBody": "The current one stays in the version history."
+    },
+    "snapshots": {
+      "title": "Restore points",
+      "explain": "A picture of everything on the server at one moment. The server makes one daily and keeps the last 7.",
+      "create": "Create restore point",
+      "labelPlaceholder": "Name (optional)",
+      "none": "No restore points yet.",
+      "auto": "Automatic",
+      "autoTag": "auto",
+      "manual": "Restore point",
+      "objects": "{{count}} items",
+      "restore": "Restore",
+      "restoreConfirm": "Put everything back as it was at {{at}}?",
+      "restoreBody": "Every device gets this state. What was made after it is deleted but stays in the version history.",
+      "restored": "Restored {{count}} items"
+    },
+    "activityLog": {
+      "title": "Recent activity",
+      "none": "No activity yet.",
+      "actions": {
+        "create": "Created",
+        "update": "Changed",
+        "delete": "Deleted",
+        "open": "Opened",
+        "close": "Closed",
+        "snapshot": "Created",
+        "force-close": "Took over",
+        "restore": "Restored"
+      }
+    },
+    "objectKinds": {
+      "settings": "settings",
+      "status": "status",
+      "tag": "tag",
+      "group": "group",
+      "template": "template",
+      "proxy": "proxy",
+      "extension": "extension",
+      "profile": "profile",
+      "preview": "preview",
+      "data": "browser data",
+      "recipe": "recipe",
+      "table": "table",
+      "snapshot": "restore point"
+    },
+    "security": "Security",
+    "changePassword": "Change password",
+    "changePasswordHint": "Nothing is re-encrypted; only the main key is wrapped again.",
+    "passwordChangeHint": "The old recovery code keeps working.",
+    "signOutOthers": "Sign out all other devices",
+    "passwordChanged": "Password changed",
+    "deleteAccount": "Delete account",
+    "deleteAccountHint": "Deletes the account and all its data on the server. Profiles on your devices stay.",
+    "deleteAccountBody": "All synced data on the server is deleted for good. Profiles on this device are kept. Enter the password to confirm.",
+    "setup": {
+      "title": "First sync",
+      "body": "Signed in as {{email}}. What about the profiles already on this device?",
+      "upload": "Send them to the server",
+      "uploadHint": "This device's profiles are merged with what the server already has.",
+      "keep": "Keep them on this device only",
+      "keepHint": "Existing profiles are not synced; new ones are. You can change this any time."
+    },
+    "profile": {
+      "skip": "Keep on this device only",
+      "sync": "Sync this profile",
+      "takeOver": "Take over",
+      "takeOverConfirm": "Take the profile over from {{device}}?",
+      "takeOverBody": "Only when that device is off or stuck. If it still has the profile open, what it changes afterwards may be lost.",
+      "openOn": "Open on {{device}} ({{user}}) since {{at}}"
+    },
+    "versions": {
+      "title": "Sync history",
+      "kinds": {
+        "profile": "Settings",
+        "data": "Browser data"
+      },
+      "none": "No versions on the server yet.",
+      "current": "current",
+      "deleted": "deleted",
+      "files": "{{count}} file chunks",
+      "restore": "Restore",
+      "restoreConfirm": "Restore the version from {{at}}?",
+      "restoreBody": {
+        "profile": "Settings and fingerprint go back to that moment on every device. The current version stays in the history.",
+        "data": "Cookies, logins and site data go back to that moment. The current version stays in the history."
+      },
+      "restored": "Version restored"
+    },
+    "admin": {
+      "title": "Server admin",
+      "badge": "Admin",
+      "signup": "New accounts",
+      "signupModes": {
+        "open": "Anyone can sign up",
+        "invite": "Invite code needed",
+        "closed": "Closed"
+      },
+      "signupHint": {
+        "open": "Anyone who knows the server's address can make an account.",
+        "invite": "Only people with an invite code can make an account.",
+        "closed": "No more accounts can be made."
+      },
+      "invites": "Invite codes",
+      "newInvite": "New invite",
+      "inviteNote": "A note, such as who it is for",
+      "inviteOnce": "Shown once · expires in 7 days",
+      "noInvites": "No invites yet.",
+      "usedBy": "used by {{email}}",
+      "expired": "expired",
+      "until": "until {{at}}",
+      "users": "Accounts ({{count}})",
+      "devices": "{{count}} device(s)",
+      "makeAdmin": "Make admin",
+      "unmakeAdmin": "Remove admin",
+      "disable": "Disable",
+      "enable": "Enable",
+      "deleteConfirm": "Delete the account {{email}}?",
+      "deleteBody": "The account and all its synced data are deleted for good."
     }
   }
 }

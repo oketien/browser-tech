@@ -273,12 +273,15 @@ pub(crate) fn emit_changed(upserted: &[String], removed: &[String]) {
   let store = STORE.read();
   let views: Vec<Value> = upserted.iter().filter_map(|id| store.profiles.get(id)).map(view).collect();
   let _ = app.emit(CHANGED_EVENT, json!({ "upserted": views, "removed": removed }));
+  drop(store);
+  crate::sync::changed();
 }
 
 fn emit_library() {
   if let Some(app) = app() {
     let _ = app.emit(LIBRARY_EVENT, &STORE.read().library);
   }
+  crate::sync::changed();
 }
 
 fn emit_job(payload: Value) {
@@ -301,6 +304,11 @@ pub struct HistoryEntry {
 const HISTORY_MAX_BYTES: u64 = 1 << 20;
 
 pub fn log_history(id: &str, kind: &str, detail: Value) {
+  // Browser data changed while closed: sync looks at it on the next pass.
+  if matches!(kind, "cookies_changed" | "site_data_changed" | "data_cleared" | "imported" | "imported_from" | "robot" | "recipe" | "cloned") {
+    crate::sync::mark_dirty(id);
+    crate::sync::changed();
+  }
   let file = profile_dir(id).join("history.jsonl");
   let entry = HistoryEntry { at: Utc::now(), kind: kind.into(), detail };
   let write = || -> std::io::Result<()> {
@@ -1582,6 +1590,129 @@ pub(crate) fn replace_library(lib: Library) -> Result<()> {
   store.library = lib;
   store.library.sanitize();
   save_library(&store.library)
+}
+
+/* ------------------------------------------------------------ sync */
+
+/// path -> (size, modified, parsed).
+type JsonCache = HashMap<String, (u64, std::time::SystemTime, Value)>;
+static FP_CACHE: Lazy<Mutex<JsonCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// A small JSON file, read again only when it changed.
+fn cached_json(path: &Path) -> Value {
+  let key = path.to_string_lossy().into_owned();
+  let Ok(meta) = std::fs::metadata(path) else {
+    FP_CACHE.lock().remove(&key);
+    return Value::Null;
+  };
+  let stamp = (meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH));
+  if let Some((len, at, v)) = FP_CACHE.lock().get(&key) {
+    if (*len, *at) == stamp {
+      return v.clone();
+    }
+  }
+  let v: Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+  FP_CACHE.lock().insert(key, (stamp.0, stamp.1, v.clone()));
+  v
+}
+
+/// Every profile as it is on disk (a locked one without its secrets, which
+/// go as secrets.enc, still encrypted with the profile's password): id,
+/// group, body.
+pub fn sync_list() -> Vec<(String, String, Value)> {
+  let store = STORE.read();
+  store
+    .profiles
+    .values()
+    .map(|p| {
+      let mut disk = p.clone();
+      if disk.lock.is_some() {
+        disk.take_secrets();
+      }
+      let dir = profile_dir(&p.id);
+      let secrets = if p.lock.is_some() { std::fs::read(dir.join("secrets.enc")).ok().map(|b| secure::b64(&b)) } else { None };
+      let body = json!({ "profile": disk, "fingerprint": cached_json(&dir.join("fingerprint.json")), "secrets": secrets });
+      (p.id.clone(), p.group_id.clone().unwrap_or_default(), body)
+    })
+    .collect()
+}
+
+/// Profiles from another device. Returns ids that wait (deleting one that
+/// is open here happens after it closes).
+pub fn sync_apply(upserts: Vec<(String, Value)>, removes: &[String]) -> Result<Vec<String>> {
+  let mut changed = Vec::new();
+  for (id, body) in upserts {
+    if check_id(&id).is_err() {
+      continue;
+    }
+    let mut p: Profile = match serde_json::from_value(body["profile"].clone()) {
+      Ok(p) => p,
+      Err(e) => {
+        tracing::warn!(profile = %id, "skipped a synced profile that does not read: {e}");
+        continue;
+      }
+    };
+    p.id = id.clone();
+    sanitize_profile(&mut p);
+    let dir = profile_dir(&id);
+    std::fs::create_dir_all(&dir)?;
+    if body["fingerprint"].is_object() {
+      paths::write_atomic(&dir.join("fingerprint.json"), &serde_json::to_vec_pretty(&body["fingerprint"])?)?;
+    }
+    match body["secrets"].as_str().and_then(|s| secure::unb64(s).ok()) {
+      Some(bytes) => paths::write_atomic(&dir.join("secrets.enc"), &bytes)?,
+      None => {
+        let _ = std::fs::remove_file(dir.join("secrets.enc"));
+      }
+    }
+    if p.lock.is_some() {
+      p.take_secrets();
+      // Unlocked here: keep it unlocked with the secrets from the other side.
+      let key = KEYS.lock().get(&id).cloned();
+      if let Some(key) = key {
+        match read_secrets(&id, &key) {
+          Ok(s) => p.put_secrets(s),
+          // The password changed elsewhere: lock it here too.
+          Err(_) => {
+            KEYS.lock().remove(&id);
+          }
+        }
+      }
+    } else {
+      KEYS.lock().remove(&id);
+    }
+    {
+      let mut store = STORE.write();
+      if store.library.learn_tags(&p.tags) {
+        save_library(&store.library)?;
+      }
+      let disk = {
+        let mut d = p.clone();
+        if d.lock.is_some() {
+          d.take_secrets();
+        }
+        d
+      };
+      paths::write_atomic(&dir.join("profile.json"), &serde_json::to_vec_pretty(&disk)?)?;
+      store.profiles.insert(id.clone(), p);
+    }
+    changed.push(id);
+  }
+  let mut waiting = Vec::new();
+  let mut gone = Vec::new();
+  for id in removes {
+    if is_running(id) || BUSY.lock().contains(id) {
+      waiting.push(id.clone());
+    } else if STORE.read().profiles.contains_key(id) {
+      gone.push(id.clone());
+    }
+  }
+  if !gone.is_empty() {
+    let r = delete_permanently(&gone)?;
+    waiting.extend(r.skipped);
+  }
+  emit_changed(&changed, &[]);
+  Ok(waiting)
 }
 
 #[cfg(test)]

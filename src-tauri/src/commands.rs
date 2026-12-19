@@ -106,6 +106,17 @@ pub fn update_settings(app: AppHandle, patch: Value) -> CmdResult<settings::Sett
   let (before, after) = settings::update(patch).map_err(err)?;
   apply_side_effects(&app, &before, &after);
   let _ = app.emit(SETTINGS_EVENT, &after);
+  crate::sync::changed();
+  Ok(after)
+}
+
+/// Settings from sync: the same as a change made in the window.
+pub fn apply_settings_patch(patch: Value) -> anyhow::Result<settings::Settings> {
+  let (before, after) = settings::update(patch)?;
+  if let Some(app) = crate::profiles::app() {
+    apply_side_effects(app, &before, &after);
+    let _ = app.emit(SETTINGS_EVENT, &after);
+  }
   Ok(after)
 }
 

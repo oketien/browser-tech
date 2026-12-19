@@ -7,6 +7,8 @@ import {
   ArrowDownUp,
   Check,
   ChevronDown,
+  Cloud,
+  CloudOff,
   Columns3,
   Blocks,
   Code2,
@@ -20,6 +22,7 @@ import {
   GripVertical,
   Inbox,
   KeyRound,
+  Laptop,
   Globe,
   Layers,
   LayoutGrid,
@@ -77,6 +80,7 @@ import {
   EMPTY_FILTERS,
   errorText,
   type Filters,
+  formatDateTime,
   inScope,
   matches,
   type Profile,
@@ -98,6 +102,7 @@ import {
   killProfile,
   arrangeWindows,
 } from "@/lib/profiles";
+import { syncApi, useSync } from "@/lib/sync";
 import { useApp } from "@/lib/store";
 
 const ROW_H = 44;
@@ -588,6 +593,58 @@ function ViewMenu({ prefs }: { prefs: ReturnType<typeof tablePrefs> }) {
 
 /* ------------------------------------------------------------ menu for rows */
 
+/** Sync entries: keep on this device only, or take over from a device that
+ *  left the profile open. */
+function syncMenu(ids: string[]): MenuItem[] {
+  const t = (k: string, o: Record<string, unknown> = {}) => i18n.t(k, o) as string;
+  const { status, locks } = useSync.getState();
+  if (!status?.account || !status.config.profiles) return [];
+  const skipped = ids.filter((id) => status.config.skipProfiles.includes(id));
+  const items: MenuItem[] = [
+    skipped.length === ids.length
+      ? {
+          label: t("sync.profile.sync"),
+          icon: <Cloud size={13} />,
+          onSelect: () => void syncApi.skipProfiles(ids, false).catch((e) => useApp.getState().toast("error", errorText(e))),
+        }
+      : {
+          label: t("sync.profile.skip"),
+          icon: <CloudOff size={13} />,
+          onSelect: () => void syncApi.skipProfiles(ids, true).catch((e) => useApp.getState().toast("error", errorText(e))),
+        },
+  ];
+  const held = ids.length === 1 ? locks[ids[0]] : undefined;
+  if (held)
+    items.push({
+      label: t("sync.profile.takeOver"),
+      icon: <LockOpen size={13} />,
+      onSelect: async () => {
+        if (!(await askConfirm(t("sync.profile.takeOverConfirm", { device: held.deviceName }), t("sync.profile.takeOverBody"), { danger: true }))) return;
+        try {
+          await syncApi.forceUnlock(ids[0]);
+        } catch (e) {
+          useApp.getState().toast("error", errorText(e));
+        }
+      },
+    });
+  return items;
+}
+
+/** Shown on a row when the profile is open on another device. */
+function RemoteLockBadge({ id }: { id: string }) {
+  const { t } = useTranslation();
+  const lock = useSync((s) => s.locks[id]);
+  if (!lock) return null;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+      title={t("sync.profile.openOn", { device: lock.deviceName, user: lock.userName, at: formatDateTime(lock.since) })}
+    >
+      <Laptop size={10} /> {lock.deviceName}
+    </span>
+  );
+}
+
 function rowMenu(ids: string[]): MenuItem[] {
   const t = (k: string, o: Record<string, unknown> = {}) =>
     i18n.t(k, o) as string;
@@ -871,6 +928,7 @@ function rowMenu(ids: string[]): MenuItem[] {
       icon: <Download size={13} />,
       onSelect: () => open({ kind: "export", ids }),
     },
+    ...syncMenu(list.map((p) => p.id)),
     {
       label: t("profiles.actions.copyId"),
       icon: <Copy size={13} />,
@@ -958,6 +1016,7 @@ function Cell({ col, p }: { col: ColumnId; p: Profile }) {
             ))}
           {p.run && <RunDot state={p.run.state} />}
           <span className="truncate font-medium">{p.name}</span>
+          <RemoteLockBadge id={p.id} />
           {p.ephemeral && <Badge color="#8b5cf6">RAM</Badge>}
           {p.notes && !p.sealed && (
             <StickyNote size={12} className="shrink-0 text-muted" />

@@ -76,3 +76,9 @@
 - Trợ lý AI trong ứng dụng: giao việc bằng lời, xem từng bước, dừng bất cứ lúc nào, giới hạn profile được dùng. Dùng Claude (tự nhập khóa API) hoặc mô hình chạy trên máy qua Ollama, LM Studio, OpenRouter.
 - Lịch chạy giao việc cho trợ lý AI; lịch chạy báo kết quả về Slack, Discord, Telegram hoặc webhook.
 - Engine khởi động nhanh hơn; Camouwolf không còn hỏi khôi phục trang sau khi đóng bằng ứng dụng.
+- Đồng bộ (Cài đặt → Đồng bộ) qua máy chủ Camou Sync bạn tự chạy (một file hoặc Docker kèm HTTPS tự động): profile, dữ liệu trình duyệt (cookie, đăng nhập), proxy, extension, kịch bản, bảng và cài đặt giữa các máy. Chỉ gửi phần dữ liệu thay đổi.
+- Mã hóa đầu-cuối: máy chủ không đọc được gì. Mã kiểm tra khóa để so giữa các máy, mã khôi phục khi quên mật khẩu.
+- Đăng nhập máy mới bằng mã từ máy cũ, không phải gõ mật khẩu.
+- Mỗi lúc chỉ một máy mở được một profile đã đồng bộ; biết profile đang mở ở máy nào, lấy quyền mở khi máy kia đã tắt.
+- Xung đột được gộp theo từng trường; lịch sử phiên bản từng profile, điểm khôi phục toàn bộ, nhật ký hoạt động, trạng thái đồng bộ ở thanh bên.
+- Quản trị máy chủ ngay trong ứng dụng: chế độ đăng ký, mã mời, tài khoản, thiết bị.

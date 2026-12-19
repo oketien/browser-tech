@@ -150,6 +150,7 @@ fn emit() {
   if let Some(app) = app() {
     let _ = app.emit(CHANGED_EVENT, json!({}));
   }
+  crate::sync::changed();
 }
 
 pub fn get(id: &str) -> Option<ProxyEntry> {
@@ -706,6 +707,24 @@ pub fn resolve(ps: &ProxySettings) -> Result<Option<(Value, Option<Value>)>> {
     None
   };
   Ok(Some((upstream, rotation)))
+}
+
+/* ------------------------------------------------------------ sync */
+
+/// Every proxy as stored, for sync.
+pub fn sync_list() -> Vec<Value> {
+  PROXIES.read().iter().filter_map(|p| serde_json::to_value(p).ok()).collect()
+}
+
+/// Proxies added, changed or removed on another device.
+pub fn sync_apply(upserts: Vec<Value>, removes: &[String]) -> Result<()> {
+  {
+    let mut list = PROXIES.write();
+    crate::sync::local::merge_list(&mut list, |p: &ProxyEntry| p.id.clone(), upserts, removes);
+    save(&list)?;
+  }
+  emit();
+  Ok(())
 }
 
 #[cfg(test)]

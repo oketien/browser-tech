@@ -68,6 +68,7 @@ fn emit() {
   if let Some(app) = app() {
     let _ = app.emit(TABLES_EVENT, json!({}));
   }
+  crate::sync::changed();
 }
 
 fn clean_name(name: &str) -> String {
@@ -476,6 +477,29 @@ pub fn export(key: &str, path: &Path, format: &str) -> Result<usize> {
   };
   std::fs::write(path, bytes).with_context(|| format!("could not write {}", path.display()))?;
   Ok(rows.len())
+}
+
+/* ------------------------------------------------------------ sync */
+
+/// Every table's info, for sync (its rows go as tables/<id>.jsonl).
+pub fn sync_list() -> Vec<Value> {
+  let _g = LOCK.lock();
+  load().tables.iter().filter_map(|t| serde_json::to_value(t).ok()).collect()
+}
+
+/// Tables from another device; their rows files are already in place.
+pub fn sync_apply(upserts: Vec<Value>, removes: &[String]) -> Result<()> {
+  {
+    let _g = LOCK.lock();
+    let mut ix = load();
+    crate::sync::local::merge_list(&mut ix.tables, |t: &TableInfo| t.id.clone(), upserts, removes);
+    store(&ix)?;
+    for id in removes {
+      let _ = std::fs::remove_file(rows_file(id));
+    }
+  }
+  emit();
+  Ok(())
 }
 
 #[cfg(test)]

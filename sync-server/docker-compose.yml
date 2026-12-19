@@ -1,0 +1,35 @@
+# docker compose up -d   (set SYNC_DOMAIN in .env first, see README.md)
+services:
+  camou-sync:
+    build: .
+    image: camou-sync:latest
+    restart: unless-stopped
+    environment:
+      CAMOU_SYNC_SIGNUP: ${CAMOU_SYNC_SIGNUP:-invite}
+      CAMOU_SYNC_QUOTA_GB: ${CAMOU_SYNC_QUOTA_GB:-0}
+      CAMOU_SYNC_TRUST_PROXY: "1"
+    volumes:
+      - camou-data:/data
+    # Not published: only Caddy talks to it.
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - camou-sync
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SYNC_DOMAIN: ${SYNC_DOMAIN:?set SYNC_DOMAIN in .env, e.g. sync.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  camou-data:
+  caddy-data:
+  caddy-config:

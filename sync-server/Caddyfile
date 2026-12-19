@@ -1,0 +1,9 @@
+# HTTPS in front of Camou Sync. Caddy gets the certificate by itself: point
+# the domain's DNS at this machine and open ports 80 and 443.
+{$SYNC_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy camou-sync:8787 {
+		# Live changes arrive as a stream: send each event at once.
+		flush_interval -1
+	}
+}

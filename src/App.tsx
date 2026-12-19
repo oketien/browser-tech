@@ -5,6 +5,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { PromptHost } from "@/components/Prompt";
 import { BugReportDialog, ErrorBoundary, Onboarding, OpenLinkDialog, TipBanner, Toasts, WhatsNew } from "@/components/Overlays";
 import { Sidebar } from "@/components/Sidebar";
+import { SyncSetupDialog } from "@/components/sync/SyncSettings";
 import { Button, EmptyState } from "@/components/ui";
 import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
@@ -181,6 +182,7 @@ export default function App() {
       </div>
       <CommandPalette />
       <Onboarding />
+      <SyncSetupDialog />
       <WhatsNew />
       <BugReportDialog />
       <OpenLinkDialog />

@@ -534,7 +534,34 @@
       "http": "Máy chủ trả lỗi: {{message}}",
       "no_model": "Chưa chọn mô hình: chọn trong Cài đặt trợ lý.",
       "agent_busy": "Trợ lý đang làm việc trong cuộc trò chuyện này; chờ xong hoặc bấm Dừng.",
-      "provider_changed": "Cuộc trò chuyện này dùng nhà cung cấp khác với cài đặt hiện tại: hãy mở cuộc trò chuyện mới."
+      "provider_changed": "Cuộc trò chuyện này dùng nhà cung cấp khác với cài đặt hiện tại: hãy mở cuộc trò chuyện mới.",
+      "sync_wrong_login": "Sai email hoặc mật khẩu.",
+      "sync_wrong_password": "Sai mật khẩu.",
+      "sync_wrong_recovery": "Sai email hoặc mã khôi phục.",
+      "sync_email_taken": "Email này đã có tài khoản.",
+      "sync_account_disabled": "Tài khoản đã bị quản trị viên khóa.",
+      "sync_invite_required": "Máy chủ này cần mã mời để tạo tài khoản.",
+      "sync_invite_invalid": "Mã mời sai, đã dùng hoặc hết hạn.",
+      "sync_signup_closed": "Máy chủ này đã đóng đăng ký.",
+      "sync_rate_limited": "Thử quá nhiều lần. Đợi vài phút rồi thử lại.",
+      "sync_code_expired": "Mã đã hết hạn. Hãy lấy mã mới.",
+      "sync_code_denied": "Máy kia đã từ chối.",
+      "sync_code_unknown": "Không tìm thấy mã này.",
+      "sync_quota": "Hết dung lượng trên máy chủ đồng bộ.",
+      "sync_locked": "Profile đang mở trên {{message}}. Đóng nó ở máy đó, hoặc chọn “Lấy quyền mở” nếu máy đó đã tắt.",
+      "sync_unauthorized": "Phiên đồng bộ đã hết. Hãy đăng nhập lại.",
+      "sync_offline": "Không kết nối được máy chủ đồng bộ ({{message}}).",
+      "sync_not_sync_server": "Địa chỉ này không phải máy chủ Camou Sync.",
+      "sync_version_conflict": "Dữ liệu vừa đổi ở máy khác. Thử lại sau khi đồng bộ xong.",
+      "sync_forbidden": "Bạn không có quyền làm việc này.",
+      "sync_not_found": "Không tìm thấy trên máy chủ.",
+      "sync_bad_request": "Yêu cầu không hợp lệ: {{message}}",
+      "sync_missing_blobs": "Thiếu phần dữ liệu trên máy chủ. Thử đồng bộ lại.",
+      "sync_no_key": "Máy này không mở được khóa dữ liệu. Hãy đăng nhập lại.",
+      "sync_signed_out": "Hãy đăng nhập đồng bộ trước.",
+      "sync_weak_password": "Mật khẩu quá ngắn.",
+      "sync_owns_teams": "Hãy chuyển hoặc xóa các nhóm bạn sở hữu trước.",
+      "sync_internal": "Máy chủ đồng bộ gặp lỗi: {{message}}"
     },
     "run": {
       "open": "Mở",
@@ -719,7 +746,8 @@
       "data": "Dữ liệu",
       "about": "Giới thiệu",
       "browsers": "Trình duyệt và GeoIP",
-      "backup": "Profile, sao lưu và khôi phục"
+      "backup": "Profile, sao lưu và khôi phục",
+      "sync": "Đồng bộ"
     },
     "language": "Ngôn ngữ",
     "languageHint": "Ngôn ngữ của giao diện và menu khay hệ thống.",
@@ -2143,6 +2171,255 @@
       "stopped_max_steps": "Đã dừng vì chạm giới hạn số bước (xem Cài đặt trợ lý).",
       "stopped_refusal": "Mô hình từ chối yêu cầu này.",
       "unknownError": "Lỗi không rõ."
+    }
+  },
+  "sync": {
+    "intro": "Đồng bộ profile, dữ liệu trình duyệt, proxy, extension, kịch bản và cài đặt giữa các máy của bạn qua máy chủ Camou Sync bạn tự chạy. Mọi thứ được mã hóa trên máy này trước khi gửi đi: máy chủ không đọc được gì.",
+    "server": "Máy chủ đồng bộ",
+    "check": "Kiểm tra",
+    "serverOk": "Máy chủ Camou Sync {{version}}",
+    "firstUser": "chưa có tài khoản nào, tài khoản đầu tiên sẽ là quản trị",
+    "insecure": "Kết nối không mã hóa (http) tới máy khác: chỉ dùng trong mạng nội bộ tin cậy.",
+    "modes": {
+      "login": "Đăng nhập",
+      "register": "Tạo tài khoản",
+      "device": "Từ máy khác",
+      "recover": "Khôi phục"
+    },
+    "submit": {
+      "login": "Đăng nhập",
+      "register": "Tạo tài khoản",
+      "device": "Lấy mã",
+      "recover": "Đặt mật khẩu mới"
+    },
+    "name": "Tên hiển thị",
+    "email": "Email",
+    "password": "Mật khẩu",
+    "passwordAgain": "Nhập lại mật khẩu",
+    "newPassword": "Mật khẩu mới",
+    "currentPassword": "Mật khẩu hiện tại",
+    "invite": "Mã mời",
+    "recoveryCode": "Mã khôi phục (XXXX-XXXX-…)",
+    "passwordHint": "Ít nhất {{count}} ký tự. Mật khẩu là chìa khóa giải mã dữ liệu: quên nó thì chỉ còn mã khôi phục.",
+    "recoverHint": "Mã khôi phục được cho lúc tạo tài khoản. Sau khi khôi phục, các máy khác phải đăng nhập lại và bạn sẽ nhận mã khôi phục mới.",
+    "signupClosed": "Máy chủ này đã đóng đăng ký. Hỏi quản trị viên để được mời.",
+    "signedIn": "Đã đăng nhập đồng bộ: {{email}}",
+    "signedOutRemotely": "Máy này đã bị đăng xuất khỏi đồng bộ (thiết bị bị gỡ hoặc mật khẩu đã đổi). Đăng nhập lại để tiếp tục.",
+    "errors": {
+      "short": "Mật khẩu cần ít nhất {{count}} ký tự."
+    },
+    "recovery": {
+      "title": "Mã khôi phục",
+      "done": "Tôi đã lưu, tiếp tục",
+      "explain": "Đây là cách duy nhất lấy lại dữ liệu nếu bạn quên mật khẩu. Hãy lưu nó ở nơi an toàn ngoài máy này (trình quản lý mật khẩu, giấy).",
+      "warning": "Mã chỉ hiện một lần. Mất cả mật khẩu lẫn mã khôi phục thì không ai, kể cả quản trị máy chủ, giải mã được dữ liệu.",
+      "saved": "Tôi đã lưu mã khôi phục ở nơi an toàn"
+    },
+    "device": {
+      "explain": "Đăng nhập máy này bằng một máy đã đăng nhập sẵn, không cần gõ mật khẩu. Máy kia sẽ chuyển khóa giải mã sang đây một cách an toàn.",
+      "typeThere": "Trên máy đã đăng nhập, mở Cài đặt → Đồng bộ → Đăng nhập máy khác và nhập mã:",
+      "compare": "Máy kia sẽ hiện mã kiểm tra {{code}}: chỉ đồng ý khi hai mã giống nhau.",
+      "waiting": "Đang chờ máy kia đồng ý…",
+      "approveTitle": "Đăng nhập máy khác",
+      "approveExplain": "Máy mới chọn “Từ máy khác” sẽ hiện một mã. Nhập mã đó vào đây để cho phép nó đồng bộ.",
+      "lookup": "Tìm",
+      "asks": "{{name}} ({{os}}) xin đăng nhập vào tài khoản của bạn.",
+      "check": "So mã kiểm tra với màn hình máy kia:",
+      "approve": "Đồng ý",
+      "deny": "Từ chối",
+      "approved": "Đã cho phép {{name}}",
+      "denied": "Đã từ chối"
+    },
+    "state": {
+      "off": "Chưa bật đồng bộ",
+      "idle": "Đã đồng bộ",
+      "syncing": "Đang đồng bộ…",
+      "offline": "Không kết nối được máy chủ",
+      "error": "Đồng bộ lỗi",
+      "paused": "Đang tạm dừng",
+      "signed_out": "Đã bị đăng xuất",
+      "setup": "Chờ chọn cách đồng bộ lần đầu"
+    },
+    "activity": {
+      "transfer": "Đang truyền dữ liệu",
+      "upload": "Đang gửi dữ liệu trình duyệt",
+      "download": "Đang tải dữ liệu trình duyệt"
+    },
+    "lastSync": "lần cuối {{at}}",
+    "fingerprint": "Mã kiểm tra khóa",
+    "fingerprintHint": "Mã này giống nhau trên mọi máy của bạn. Khác nhau nghĩa là có gì đó sai.",
+    "rename": "Đổi tên hiển thị",
+    "now": "Đồng bộ ngay",
+    "full": "Quét lại toàn bộ",
+    "fullHint": "Kiểm tra lại dữ liệu trình duyệt của mọi profile, không chỉ những cái vừa đổi.",
+    "pause": "Tạm dừng",
+    "resume": "Tiếp tục",
+    "logout": "Đăng xuất",
+    "logoutConfirm": "Đăng xuất khỏi đồng bộ?",
+    "logoutBody": "Profile và dữ liệu vẫn ở lại máy này. Chúng chỉ không được đồng bộ nữa.",
+    "what": "Đồng bộ những gì",
+    "kinds": {
+      "profiles": "Profile",
+      "profilesHint": "Cấu hình, vân tay, nhóm, nhãn, trạng thái, mẫu và ảnh xem trước.",
+      "browserData": "Dữ liệu trình duyệt",
+      "browserDataHint": "Cookie, đăng nhập, lịch sử, bộ nhớ trang. Chỉ gửi phần thay đổi, bỏ bộ nhớ đệm. Mỗi lúc chỉ một máy được mở profile.",
+      "proxies": "Proxy",
+      "proxiesHint": "Danh sách proxy và nhóm proxy.",
+      "extensions": "Extension",
+      "extensionsHint": "Extension đã cài và tệp của chúng.",
+      "automation": "Kịch bản và bảng dữ liệu",
+      "automationHint": "Không gồm lịch chạy và robot cookie (để không chạy hai lần).",
+      "settings": "Cài đặt",
+      "settingsHint": "Ngôn ngữ, giao diện, phím tắt và vài lựa chọn khác. Không gồm đường dẫn và khóa API."
+    },
+    "skipped": "Profile chỉ giữ trên máy này",
+    "skippedHint": "{{count}} profile không được đồng bộ. Đổi trong menu chuột phải của profile.",
+    "syncAll": "Đồng bộ tất cả",
+    "usage": {
+      "title": "Dung lượng trên máy chủ",
+      "of": "{{used}} / {{quota}} · {{count}} mục",
+      "noQuota": "{{used}} · {{count}} mục"
+    },
+    "devices": {
+      "title": "Thiết bị",
+      "this": "Máy này",
+      "seen": "hoạt động {{at}}",
+      "revoke": "Gỡ",
+      "revokeConfirm": "Gỡ “{{name}}”?",
+      "revokeBody": "Máy đó bị đăng xuất khỏi đồng bộ ngay. Nếu nghi bị lộ, hãy đổi mật khẩu luôn."
+    },
+    "conflicts": {
+      "title": "Xung đột ({{count}})",
+      "short": "{{count}} xung đột",
+      "none": "Không có xung đột nào.",
+      "fields": "Cả hai máy cùng sửa: {{fields}}",
+      "whole": "Cả hai máy cùng thay đổi",
+      "keptLocal": "đã giữ bản của máy này (bản kia của {{by}} nằm trong lịch sử)",
+      "keptRemote": "đã lấy bản của {{by}} (bản của máy này nằm trong lịch sử)",
+      "useOther": "Dùng bản kia",
+      "useOtherHint": "Khôi phục phiên bản bị bỏ qua",
+      "dismiss": "Bỏ qua",
+      "dismissAll": "Bỏ qua tất cả",
+      "useOtherConfirm": "Dùng bản kia cho “{{name}}”?",
+      "useOtherBody": "Bản hiện tại vẫn được giữ trong lịch sử phiên bản."
+    },
+    "snapshots": {
+      "title": "Điểm khôi phục",
+      "explain": "Ảnh chụp mọi thứ trên máy chủ tại một thời điểm. Máy chủ tự tạo mỗi ngày và giữ 7 bản gần nhất.",
+      "create": "Tạo điểm khôi phục",
+      "labelPlaceholder": "Tên (không bắt buộc)",
+      "none": "Chưa có điểm khôi phục.",
+      "auto": "Tự động",
+      "autoTag": "tự động",
+      "manual": "Điểm khôi phục",
+      "objects": "{{count}} mục",
+      "restore": "Khôi phục",
+      "restoreConfirm": "Đưa mọi thứ về như lúc {{at}}?",
+      "restoreBody": "Mọi máy sẽ nhận trạng thái này. Những gì tạo sau thời điểm đó bị xóa nhưng vẫn nằm trong lịch sử phiên bản.",
+      "restored": "Đã khôi phục {{count}} mục"
+    },
+    "activityLog": {
+      "title": "Hoạt động gần đây",
+      "none": "Chưa có hoạt động.",
+      "actions": {
+        "create": "Tạo",
+        "update": "Sửa",
+        "delete": "Xóa",
+        "open": "Mở",
+        "close": "Đóng",
+        "snapshot": "Tạo",
+        "force-close": "Lấy quyền mở",
+        "restore": "Khôi phục"
+      }
+    },
+    "objectKinds": {
+      "settings": "cài đặt",
+      "status": "trạng thái",
+      "tag": "nhãn",
+      "group": "nhóm",
+      "template": "mẫu",
+      "proxy": "proxy",
+      "extension": "extension",
+      "profile": "profile",
+      "preview": "ảnh xem trước",
+      "data": "dữ liệu trình duyệt",
+      "recipe": "kịch bản",
+      "table": "bảng",
+      "snapshot": "điểm khôi phục"
+    },
+    "security": "Bảo mật",
+    "changePassword": "Đổi mật khẩu",
+    "changePasswordHint": "Dữ liệu không phải mã hóa lại; chỉ khóa chính được bọc lại.",
+    "passwordChangeHint": "Mã khôi phục cũ vẫn dùng được.",
+    "signOutOthers": "Đăng xuất mọi máy khác",
+    "passwordChanged": "Đã đổi mật khẩu",
+    "deleteAccount": "Xóa tài khoản",
+    "deleteAccountHint": "Xóa tài khoản và mọi dữ liệu trên máy chủ. Profile trên các máy vẫn còn.",
+    "deleteAccountBody": "Mọi dữ liệu đồng bộ trên máy chủ sẽ bị xóa vĩnh viễn. Profile trên máy này vẫn giữ nguyên. Nhập mật khẩu để xác nhận.",
+    "setup": {
+      "title": "Đồng bộ lần đầu",
+      "body": "Đã đăng nhập {{email}}. Làm gì với các profile đang có trên máy này?",
+      "upload": "Đưa lên máy chủ",
+      "uploadHint": "Profile của máy này được gộp với những gì đã có trên máy chủ.",
+      "keep": "Chỉ giữ trên máy này",
+      "keepHint": "Profile hiện có không được đồng bộ; profile tạo mới sau này thì có. Đổi lại được bất cứ lúc nào."
+    },
+    "profile": {
+      "skip": "Chỉ giữ trên máy này",
+      "sync": "Đồng bộ profile này",
+      "takeOver": "Lấy quyền mở",
+      "takeOverConfirm": "Lấy quyền mở từ {{device}}?",
+      "takeOverBody": "Chỉ làm khi máy kia đã tắt hoặc bị treo. Nếu nó vẫn đang mở profile, những gì nó đổi sau đó có thể bị mất.",
+      "openOn": "Đang mở trên {{device}} ({{user}}) từ {{at}}"
+    },
+    "versions": {
+      "title": "Lịch sử đồng bộ",
+      "kinds": {
+        "profile": "Cấu hình",
+        "data": "Dữ liệu trình duyệt"
+      },
+      "none": "Chưa có phiên bản nào trên máy chủ.",
+      "current": "hiện tại",
+      "deleted": "đã xóa",
+      "files": "{{count}} phần tệp",
+      "restore": "Khôi phục",
+      "restoreConfirm": "Khôi phục phiên bản lúc {{at}}?",
+      "restoreBody": {
+        "profile": "Cấu hình và vân tay trở lại như lúc đó trên mọi máy. Phiên bản hiện tại vẫn được giữ trong lịch sử.",
+        "data": "Cookie, đăng nhập và dữ liệu trang trở lại như lúc đó. Phiên bản hiện tại vẫn được giữ trong lịch sử."
+      },
+      "restored": "Đã khôi phục phiên bản"
+    },
+    "admin": {
+      "title": "Quản trị máy chủ",
+      "badge": "Quản trị",
+      "signup": "Đăng ký tài khoản mới",
+      "signupModes": {
+        "open": "Ai cũng đăng ký được",
+        "invite": "Cần mã mời",
+        "closed": "Đóng"
+      },
+      "signupHint": {
+        "open": "Bất kỳ ai biết địa chỉ máy chủ đều tạo được tài khoản.",
+        "invite": "Chỉ người có mã mời mới tạo được tài khoản.",
+        "closed": "Không ai tạo thêm tài khoản được."
+      },
+      "invites": "Mã mời",
+      "newInvite": "Tạo mã mời",
+      "inviteNote": "Ghi chú, ví dụ tên người được mời",
+      "inviteOnce": "Chỉ hiện một lần · hết hạn sau 7 ngày",
+      "noInvites": "Chưa có mã mời.",
+      "usedBy": "đã dùng: {{email}}",
+      "expired": "hết hạn",
+      "until": "đến {{at}}",
+      "users": "Tài khoản ({{count}})",
+      "devices": "{{count}} thiết bị",
+      "makeAdmin": "Cho làm quản trị",
+      "unmakeAdmin": "Bỏ quản trị",
+      "disable": "Khóa",
+      "enable": "Mở khóa",
+      "deleteConfirm": "Xóa tài khoản {{email}}?",
+      "deleteBody": "Tài khoản và mọi dữ liệu đồng bộ của người đó bị xóa vĩnh viễn."
     }
   }
 }

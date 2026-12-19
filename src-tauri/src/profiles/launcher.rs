@@ -163,6 +163,7 @@ async fn after_close(id: &str, secs: u64, crashed: bool, reason: Option<String>)
   }
   RUNS.lock().remove(id);
   set_running(id, false);
+  crate::sync::after_close(id);
   if crashed {
     notify_window(id, "crashed", reason.as_deref());
   }
@@ -367,12 +368,19 @@ pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
     runs.insert(id.to_string(), RunInfo { state: "starting".into(), started_at: Utc::now().timestamp_millis(), finishing: false });
   }
   set_running(id, true);
+  // Synced: take the lock and the newest browser data first.
+  if let Err(e) = crate::sync::before_launch(id).await {
+    RUNS.lock().remove(id);
+    set_running(id, false);
+    return Err(e);
+  }
   match open(&p, opts).await {
     Ok(v) => Ok(v),
     Err(e) => {
       RUNS.lock().remove(id);
       let _ = reseal(id).await;
       set_running(id, false);
+      crate::sync::after_close(id);
       log_history(id, "launch_failed", json!({ "error": format!("{e:#}") }));
       Err(e)
     }

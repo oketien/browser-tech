@@ -3,6 +3,7 @@
  * notes, data and history.
  */
 import {
+  Cloud,
   Copy,
   Dices,
   FolderOpen,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { askText } from "@/components/Prompt";
+import { askConfirm, askText } from "@/components/Prompt";
 import { RichTextEditor } from "@/components/profiles/RichText";
 import { Badge, Button, Checkbox, IconButton, Input, cx } from "@/components/ui";
 import { formatBytes } from "@/lib/browsers";
@@ -44,6 +45,7 @@ import {
   withUnlock,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
+import { profileSynced, syncApi, type SyncVersion, useSync } from "@/lib/sync";
 import { ExtIcon, RiskBadge } from "@/components/extensions/ExtIcon";
 import { useExtensions, wireExtensions } from "@/lib/extensions";
 
@@ -302,6 +304,69 @@ function HistoryList({ p }: { p: Profile }) {
   );
 }
 
+/** The profile's versions on the sync server (settings and browser data). */
+function SyncVersions({ p }: { p: Profile }) {
+  const { t, i18n } = useTranslation();
+  const toast = useApp((s) => s.toast);
+  const lastSync = useSync((s) => s.status?.lastSync);
+  const [kind, setKind] = useState<"profile" | "data">("profile");
+  const [items, setItems] = useState<SyncVersion[] | null>(null);
+  useEffect(() => {
+    setItems(null);
+    syncApi.versions(kind, p.id).then((r) => setItems(r.versions), () => setItems([]));
+  }, [p.id, kind, lastSync]);
+  const restore = async (v: SyncVersion) => {
+    if (!(await askConfirm(t("sync.versions.restoreConfirm", { at: dateTime(v.updatedAt, i18n.language) }), t(`sync.versions.restoreBody.${kind}`)))) return;
+    try {
+      await syncApi.restoreVersion(kind, p.id, v.version);
+      toast("success", t("sync.versions.restored"));
+    } catch (e) {
+      toast("error", errorText(e));
+    }
+  };
+  const who = (v: SyncVersion) => [typeof v.updatedBy === "string" ? v.updatedBy : v.updatedBy?.name, v.device].filter(Boolean).join(" · ");
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex gap-1">
+        {(["profile", "data"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setKind(k)}
+            className={cx("rounded-md px-2 py-0.5 text-xs", kind === k ? "bg-accent/15 font-medium text-accent" : "text-muted hover:bg-panel-2")}
+          >
+            {t(`sync.versions.kinds.${k}`)}
+          </button>
+        ))}
+      </div>
+      {!items ? (
+        <p className="text-sm text-muted">{t("common.loading")}</p>
+      ) : !items.length ? (
+        <p className="text-sm text-muted">{t("sync.versions.none")}</p>
+      ) : (
+        <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto text-sm">
+          {items.map((v, i) => (
+            <li key={v.version} className="flex items-center gap-2">
+              <span className="w-32 shrink-0 text-xs text-muted">{dateTime(v.updatedAt, i18n.language)}</span>
+              <span className="min-w-0 flex-1 truncate text-xs">
+                {v.deleted ? t("sync.versions.deleted") : kind === "data" ? t("sync.versions.files", { count: v.files }) : `v${v.version}`}
+                <span className="text-muted"> · {who(v)}</span>
+              </span>
+              {i === 0 ? (
+                <Badge color="#10b981">{t("sync.versions.current")}</Badge>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => void restore(v)} disabled={!!p.run}>
+                  {t("sync.versions.restore")}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 interface TabInfo {
   index: number;
   url: string;
@@ -481,6 +546,7 @@ export function ProfileDetails({ id }: { id: string }) {
   const library = useProfiles((s) => s.library);
   const openDialog = useProfiles((s) => s.openDialog);
   const toast = useApp((s) => s.toast);
+  const synced = useSync((s) => profileSynced(s.status, id));
   if (!p) return null;
   const group = library.groups.find((g) => g.id === p.groupId);
   const status = library.statuses.find((s) => s.id === p.statusId);
@@ -668,6 +734,12 @@ export function ProfileDetails({ id }: { id: string }) {
         <Section title={t("profiles.details.history")} icon={<History size={13} />}>
           <HistoryList p={p} />
         </Section>
+
+        {synced && (
+          <Section title={t("sync.versions.title")} icon={<Cloud size={13} />}>
+            <SyncVersions key={p.id} p={p} />
+          </Section>
+        )}
       </div>
     </aside>
   );

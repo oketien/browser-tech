@@ -125,6 +125,7 @@ fn emit() {
   if let Some(app) = app() {
     let _ = app.emit(CHANGED_EVENT, json!({}));
   }
+  crate::sync::changed();
 }
 
 fn mutate<T>(f: impl FnOnce(&mut Vec<ExtensionEntry>) -> Result<T>) -> Result<T> {
@@ -630,6 +631,56 @@ pub fn init() {
 pub async fn search(query: &str, page: u32) -> Result<Value> {
   let params = json!({ "query": query, "page": page, "lang": settings::get().language });
   engine::get().call("extensions.search", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))
+}
+
+/* ------------------------------------------------------------ sync */
+
+/// Every extension as stored, for sync (its files go by `dir`).
+/// What each device keeps for itself: its own update checks and rollback.
+const LOCAL_FIELDS: [&str; 4] = ["checkedAt", "checkError", "latestVersion", "previousDir"];
+
+pub fn sync_list() -> Vec<Value> {
+  EXTS
+    .read()
+    .iter()
+    .filter_map(|e| serde_json::to_value(e).ok())
+    .map(|mut v| {
+      if let Some(o) = v.as_object_mut() {
+        for f in LOCAL_FIELDS {
+          o.remove(f);
+        }
+      }
+      v
+    })
+    .collect()
+}
+
+/// Extensions from another device; their files are already in place.
+pub fn sync_apply(mut upserts: Vec<Value>, removes: &[String]) -> Result<()> {
+  {
+    let mut list = EXTS.write();
+    for u in upserts.iter_mut() {
+      let id = u["id"].as_str().unwrap_or("");
+      let Some(here) = list.iter().find(|e| e.id == id).and_then(|e| serde_json::to_value(e).ok()) else { continue };
+      if here["version"] != u["version"] {
+        // A new version came in: this device's check is out of date.
+        continue;
+      }
+      for f in ["checkedAt", "checkError", "latestVersion"] {
+        u[f] = here[f].clone();
+      }
+    }
+    crate::sync::local::merge_list(&mut list, |e: &ExtensionEntry| e.id.clone(), upserts, removes);
+    for e in list.iter_mut() {
+      e.previous_dir = None;
+    }
+    save(&list)?;
+  }
+  for id in removes {
+    let _ = std::fs::remove_dir_all(root_dir().join(id));
+  }
+  emit();
+  Ok(())
 }
 
 #[cfg(test)]

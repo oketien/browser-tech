@@ -203,11 +203,23 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
    - Đã thử không tốn tiền, bằng máy chủ giả: bài kiểm thử engine cho cả Claude và OpenAI; trong ứng dụng thật chạy đủ một việc 7 bước, dừng giữa chừng, giới hạn profile, lịch chạy trợ lý tự chạy đúng giờ và gửi webhook. Chưa gọi Claude thật.
    - Sửa kèm: SDK Anthropic nạp mất tới 26 giây trên ổ chậm nên chỉ nạp khi dùng Claude (engine khởi động lại còn 1,5 giây); Camouwolf không còn hỏi "khôi phục trang" sau khi đóng bằng ứng dụng.
 
-## J. Đồng bộ và làm việc nhóm (S)
-82. Máy chủ đồng bộ tự dựng: đồng bộ profile, proxy, nhóm, cài đặt giữa nhiều máy
-83. Mã hóa đầu cuối dữ liệu đồng bộ
-84. Giải quyết xung đột, điểm khôi phục, theo dõi tình trạng đồng bộ
-85. Tài khoản, đăng nhập (kèm đăng nhập bằng mã thiết bị)
+## J. Đồng bộ và làm việc nhóm (S) (J1: 82–85 xong 19/12/2026)
+82. Máy chủ đồng bộ tự dựng: đồng bộ profile, proxy, nhóm, cài đặt giữa nhiều máy (xong: sync-server/ (Camou Sync), src-tauri/src/sync/, Cài đặt → Đồng bộ)
+   - Máy chủ: một file Rust (axum, SQLite, thư mục blobs), Dockerfile, docker-compose kèm Caddy lấy HTTPS tự động, lệnh quản trị (mã mời, danh sách tài khoản, chế độ đăng ký, cấp quản trị, khóa tài khoản, health), README tiếng Việt.
+   - Đồng bộ: cài đặt, trạng thái, thẻ, nhóm, mẫu, proxy, extension (kèm tệp), profile, ảnh xem trước, dữ liệu trình duyệt, kịch bản, bảng. Không đồng bộ lịch chạy và robot nuôi cookie (để không chạy hai lần), đường dẫn và khóa API. Bật tắt từng loại; từng profile "chỉ giữ trên máy này".
+   - Dữ liệu trình duyệt chia khối 4 MiB, nén, chỉ gửi khối đổi, bỏ bộ nhớ đệm. Mỗi lúc chỉ một máy mở được profile đã đồng bộ (khóa trên máy chủ, gia hạn 45 giây, hết hạn 120 giây): máy khác bấm Mở thì báo đang mở ở máy nào, có "Lấy quyền mở" khi máy kia đã tắt. Mở thì tải bản mới về trước, đóng thì gửi lên rồi nhả khóa; mất mạng vẫn mở được.
+   - Thay đổi tới máy khác sau vài giây (luồng sự kiện SSE), còn lại đồng bộ mỗi 60 giây, lùi dần khi lỗi.
+83. Mã hóa đầu cuối dữ liệu đồng bộ (xong: src-tauri/src/sync/crypto.rs)
+   - Kiểu Bitwarden: Argon2id từ mật khẩu ra khóa chính, HKDF tách khóa đăng nhập và khóa mã hóa; máy chủ chỉ giữ băm của khóa đăng nhập. Khóa riêng X25519 của tài khoản bọc bằng khóa mã hóa; khóa không gian bọc bằng khóa công khai. Nội dung mã hóa XChaCha20-Poly1305, khối tệp có khóa xác định để khử trùng lặp.
+   - Mã kiểm tra khóa 6 số hiện trên mọi máy để so. Mã khôi phục 160 bit (base32, nhận cả 0/1/8 gõ nhầm cho O/I/B), mỗi lần dùng thì đổi mã mới. Quên cả mật khẩu lẫn mã khôi phục thì mất dữ liệu trên máy chủ.
+84. Giải quyết xung đột, điểm khôi phục, theo dõi tình trạng đồng bộ (xong: src-tauri/src/sync/merge.rs, engine.rs)
+   - Gộp 3 bên theo từng trường: hai máy sửa hai trường khác nhau thì giữ cả hai; cùng trường thì bản sửa sau thắng, bản thua giữ làm phiên bản và ghi vào danh sách xung đột. Máy mới tham gia nhận dữ liệu của tài khoản, không đè lên.
+   - Lịch sử phiên bản từng mục (khôi phục ngay trong chi tiết profile), điểm khôi phục toàn bộ (máy chủ tự tạo mỗi ngày, giữ 7; tạo tay, xóa, khôi phục: mục tạo sau bị bỏ, mục sửa trở về như cũ).
+   - Trạng thái ở thanh bên (đã đồng bộ, đang đồng bộ, mất mạng, lỗi, tạm dừng, bị đăng xuất), số việc chờ, dung lượng dùng, nhật ký hoạt động có tên profile và tên máy, huy hiệu "đang mở ở máy khác" trên danh sách profile.
+85. Tài khoản, đăng nhập (kèm đăng nhập bằng mã thiết bị) (xong: src-tauri/src/sync/account.rs, sync-server/src/auth.rs)
+   - Tạo tài khoản (tài khoản đầu tiên là quản trị), đăng nhập, đăng nhập từ máy khác bằng mã XXXX-XXXX (máy cũ duyệt, hai bên so mã kiểm tra, khóa được chuyển qua kênh mã hóa), khôi phục bằng mã, đổi mật khẩu (tùy chọn đăng xuất máy khác), xóa tài khoản, danh sách thiết bị và gỡ thiết bị, đổi tên.
+   - Lần đầu đồng bộ chọn đưa profile của máy lên hay chỉ giữ trên máy này. Quản trị trong ứng dụng: chế độ đăng ký (mở, cần mã mời, đóng), mã mời (chỉ hiện một lần, hết hạn), tài khoản và dung lượng.
+   - Đã thử với 2 bản ứng dụng và máy chủ thật trên cùng máy: tải lên ban đầu 44 mục (~108 MB), đăng nhập bằng mã thiết bị, cookie sang máy kia 4–6 giây, khóa profile, sửa đồng thời khác trường và cùng trường, tạo, xóa, thùng rác, khôi phục phiên bản và điểm khôi phục, đổi mật khẩu (mật khẩu cũ bị từ chối ở máy kia), gỡ thiết bị (máy bị gỡ tự đăng xuất, đăng nhập lại thì gửi nốt thay đổi còn dở), mã mời, khôi phục bằng mã. Image Docker build và chạy được (122 MB, healthy).
 86. Nhóm làm việc: thành viên, vai trò và quyền, khóa profile khi người khác đang dùng
 87. Nhật ký hoạt động của nhóm, thống kê sử dụng
 88. Chia sẻ phiên đang mở cho người khác điều khiển từ xa

@@ -1,0 +1,6 @@
+target
+data
+tests
+*.md
+docker-compose.yml
+Caddyfile

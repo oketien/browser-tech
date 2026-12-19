@@ -6,6 +6,7 @@ import { Button, Card, cx, Dialog, Field, Input, PageHeader, Segmented, Select, 
 import { ProfileSettingsFields } from "@/components/profiles/BackupSettings";
 import { checkForUpdates } from "@/lib/actions";
 import { api, type DefaultBrowserStatus, type Diagnostics, errorMessage, events, on, type Settings, type Theme, type UpdateProgress } from "@/lib/ipc";
+import { SyncSettings } from "@/components/sync/SyncSettings";
 import { useApp } from "@/lib/store";
 
 const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
@@ -409,6 +410,8 @@ export function SettingsPage() {
           <Section id="backup" title={t("settings.sections.backup")}>
             <ProfileSettingsFields settings={settings} set={set} />
           </Section>
+
+          <SyncSettings />
 
           <Section id="logs" title={t("settings.sections.logs")}>
             <Field label={t("settings.logLevel")}>

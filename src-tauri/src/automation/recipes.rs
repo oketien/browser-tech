@@ -104,6 +104,7 @@ fn emit() {
   if let Some(app) = app() {
     let _ = app.emit(RECIPES_EVENT, json!({}));
   }
+  crate::sync::changed();
 }
 
 pub fn init() {
@@ -379,6 +380,22 @@ pub async fn probe(profile_id: &str, selector: &str) -> Result<Value> {
     .call_coded("recipe.probe", json!({ "id": profile_id, "selector": selector }), Duration::from_secs(20))
     .await
     .map_err(|(code, message)| coded(&code, message))
+}
+
+/* ------------------------------------------------------------ sync */
+
+pub fn sync_list() -> Vec<Value> {
+  RECIPES.lock().recipes.iter().filter_map(|r| serde_json::to_value(r).ok()).collect()
+}
+
+pub fn sync_apply(upserts: Vec<Value>, removes: &[String]) -> Result<()> {
+  {
+    let mut r = RECIPES.lock();
+    crate::sync::local::merge_list(&mut r.recipes, |x: &Recipe| x.id.clone(), upserts, removes);
+    save_all(&r)?;
+  }
+  emit();
+  Ok(())
 }
 
 #[cfg(test)]

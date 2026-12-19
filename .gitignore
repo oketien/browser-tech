@@ -6,3 +6,5 @@ src-tauri/gen/schemas/
 .DS_Store
 __pycache__/
 *.pyc
+sync-server/.env
+sync-server/data/
