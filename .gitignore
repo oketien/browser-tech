@@ -8,3 +8,5 @@ __pycache__/
 *.pyc
 sync-server/.env
 sync-server/data/
+src-tauri/resources/
+src-tauri/binaries/

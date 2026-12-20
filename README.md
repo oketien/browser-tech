@@ -19,6 +19,7 @@ Cần Node.js 22.15 trở lên, Rust (rustup) và, trên Linux:
 
 ```
 npm install
+(cd engine && npm ci && npm run build)
 npm run tauri dev
 ```
 
@@ -27,13 +28,29 @@ npm run tauri dev
 ```
 npx tsc --noEmit                         # kiểu dữ liệu giao diện
 cd src-tauri && cargo test               # kiểm thử lõi Rust
+cd engine && npm test                    # kiểm thử engine
 ```
 
 ## Build
 
 ```
-npm run tauri build                      # bộ cài cho hệ điều hành hiện tại
+npm run release                          # bộ cài cho hệ điều hành hiện tại
 ```
+
+`npm run release` dùng thêm `src-tauri/tauri.release.conf.json`: trước khi đóng
+gói, `scripts/bundle-engine.mjs`
+- gộp engine bằng esbuild vào `src-tauri/resources/engine/` (chỉ camoucore,
+  playwright-core, impit và các gói chúng cần được chép nguyên, vì chúng đọc file
+  của chính mình khi chạy);
+- tải Node.js (phiên bản ghi trong script, đối chiếu SHA-256 với SHASUMS256.txt
+  của nodejs.org) thành `src-tauri/binaries/camou-node-<target>`. Ứng dụng dùng
+  bản này trước Node.js của máy. Bộ nhớ đệm ở `~/.cache/camou-manager-build`
+  (đổi bằng `CAMOU_NODE_CACHE`).
+
+Linux cho ra AppImage, .deb và .rpm. Gói .deb kèm hồ sơ AppArmor để Camouwolf
+dùng được sandbox trên Ubuntu 23.10 trở lên (cài khi hệ thống có AppArmor abi
+4.0); AppImage và .rpm thì Camouwolf chạy không sandbox nếu hệ thống chặn user
+namespace, ứng dụng tự nhận ra và ghi cảnh báo.
 
 ## Chế độ cầm tay
 

@@ -1,0 +1,12 @@
+# Camou Manager: lets Camouwolf (Chromium) use its own sandbox on systems
+# that limit unprivileged user namespaces (Ubuntu 23.10 and later). Without
+# it Camou Manager runs Camouwolf without the sandbox. Installed by the .deb
+# package when the system's AppArmor knows abi 4.0.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile camou-manager-camouwolf @{HOME}/.local/share/dev.camoumanager.desktop/browsers/camouwolf/*/camouwolf flags=(unconfined) {
+  userns,
+
+  include if exists <local/camou-manager-camouwolf>
+}

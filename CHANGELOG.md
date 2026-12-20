@@ -92,3 +92,5 @@
 - Két mã hóa: mật khẩu proxy, mã 2FA, ghi chú, token, khóa AI và khóa đồng bộ được mã hóa trước khi ghi ra đĩa, khóa giữ trong két của hệ điều hành. Dữ liệu cũ được mã hóa ở lần mở đầu. Cài đặt → Bảo mật cho biết khóa ở đâu và xử lý khi két khóa hoặc mất.
 - Nhật ký ẩn mọi mật khẩu, token và khóa đã lưu, link proxy và link chia sẻ; log cũ được quét lại.
 - Thư mục dữ liệu và file mới (cả của trình duyệt) chỉ tài khoản của bạn đọc được.
+- Bộ cài Linux: AppImage, .deb và .rpm, kèm sẵn Node.js nên không cần cài thêm. Gói .deb cho Camouwolf dùng được sandbox trên Ubuntu 23.10 trở lên.
+- Engine khởi động nhanh hơn nhiều trong bản cài (gộp thành ít file).

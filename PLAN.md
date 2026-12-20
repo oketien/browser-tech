@@ -270,10 +270,14 @@ Ghi chú từ nhóm E:
 - Khi thử trên Xvfb phải bỏ WAYLAND_DISPLAY, nếu không cửa sổ trình duyệt mở lên màn hình thật.
 
 92. Kiểm thử tự động cho lõi (unit test) và giao diện (e2e test)
-93. Đóng gói Linux: AppImage, .deb, .rpm
+93. Đóng gói Linux: AppImage, .deb, .rpm (xong L1: scripts/bundle-engine.mjs, src-tauri/tauri.release.conf.json, src-tauri/linux/)
+   - `npm run release`: engine gộp bằng esbuild (10.500 file còn 2.980, phần SDK Anthropic tách riêng, chỉ nạp khi dùng); camoucore, playwright-core, impit và các gói chúng cần được chép nguyên, chỉ lấy bản native hợp với hệ điều hành, CPU và glibc. Node.js 24.24.0 LTS tải từ nodejs.org, đối chiếu SHA-256, đi kèm thành `camou-node` cạnh file chạy (không đặt tên `node` để khỏi đè Node của máy trong /usr/bin); ứng dụng dùng bản này trước Node của máy.
+   - .deb (66 MB) kèm hồ sơ AppArmor cho Camouwolf: postinst cài và nạp khi hệ thống có AppArmor abi 4.0, prerm gỡ. Khai báo các thư viện trình duyệt cần (nss, gbm, alsa, cups…, cả tên t64 của Ubuntu 24.04). .rpm (66 MB) cùng các gói tương ứng của Fedora. AppImage 145 MB.
+   - Đã thử: AppImage chạy trên Xvfb với dữ liệu thử (két mở bằng Keyring, engine chạy bằng Node 24 đi kèm, sẵn sàng 0,5 giây; mở profile Camouwolf và Camoucat vào được web). Cài .deb trên Ubuntu 24.04 sạch và .rpm trên Fedora 45 sạch trong Docker: đủ thư viện, engine chạy; hồ sơ AppArmor được cài và gỡ đúng. 99 test engine đạt trên Node 24.
+   - Chưa thử: hồ sơ AppArmor nạp thật trên Ubuntu (cần quyền root trên máy thật); hồ sơ chỉ nhận trình duyệt ở thư mục dữ liệu mặc định (~/.local/share/dev.camoumanager.desktop), bản portable hoặc XDG_DATA_HOME khác vẫn chạy không sandbox.
 94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ)
 95. Đóng gói macOS: .dmg, ký số và notarize (cần tài khoản Apple Developer, cần máy Mac để test)
-- Ghi chú từ nhóm I: nên gộp engine thành một file (esbuild) khi đóng gói; lần đầu dùng Claude hiện phải nạp SDK Anthropic từ nhiều file, chậm trên ổ cứng chậm.
+- Ghi chú từ nhóm I: nên gộp engine thành một file (esbuild) khi đóng gói; lần đầu dùng Claude hiện phải nạp SDK Anthropic từ nhiều file, chậm trên ổ cứng chậm. (Đã làm ở mục 93.)
 96. CI build tự động cả 3 hệ điều hành (GitHub Actions)
 97. Tài liệu hướng dẫn sử dụng
 

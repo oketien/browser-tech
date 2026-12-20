@@ -109,6 +109,10 @@ fn node_candidates(app: &AppHandle) -> Vec<PathBuf> {
   if !custom.trim().is_empty() {
     out.push(PathBuf::from(custom.trim()));
   }
+  // Packaged builds: camou-node sits next to the app (tauri.release.conf.json).
+  if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    out.push(dir.join(if cfg!(windows) { "camou-node.exe" } else { "camou-node" }));
+  }
   if let Ok(res) = app.path().resource_dir() {
     out.push(res.join("engine").join("node").join(node_file_name()));
   }

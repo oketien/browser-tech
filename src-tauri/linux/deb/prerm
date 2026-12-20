@@ -1,0 +1,13 @@
+#!/bin/sh
+# Camou Manager: unload and remove the AppArmor profile postinst installed.
+set -e
+DST=/etc/apparmor.d/camou-manager-camouwolf
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+  if [ -f "$DST" ]; then
+    if command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+      apparmor_parser -R "$DST" >/dev/null 2>&1 || true
+    fi
+    rm -f "$DST"
+  fi
+fi
+exit 0
