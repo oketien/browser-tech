@@ -275,10 +275,22 @@ Ghi chú từ nhóm E:
    - .deb (66 MB) kèm hồ sơ AppArmor cho Camouwolf: postinst cài và nạp khi hệ thống có AppArmor abi 4.0, prerm gỡ. Khai báo các thư viện trình duyệt cần (nss, gbm, alsa, cups…, cả tên t64 của Ubuntu 24.04). .rpm (66 MB) cùng các gói tương ứng của Fedora. AppImage 145 MB.
    - Đã thử: AppImage chạy trên Xvfb với dữ liệu thử (két mở bằng Keyring, engine chạy bằng Node 24 đi kèm, sẵn sàng 0,5 giây; mở profile Camouwolf và Camoucat vào được web). Cài .deb trên Ubuntu 24.04 sạch và .rpm trên Fedora 45 sạch trong Docker: đủ thư viện, engine chạy; hồ sơ AppArmor được cài và gỡ đúng. 99 test engine đạt trên Node 24.
    - Chưa thử: hồ sơ AppArmor nạp thật trên Ubuntu (cần quyền root trên máy thật); hồ sơ chỉ nhận trình duyệt ở thư mục dữ liệu mặc định (~/.local/share/dev.camoumanager.desktop), bản portable hoặc XDG_DATA_HOME khác vẫn chạy không sandbox.
-94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ)
-95. Đóng gói macOS: .dmg, ký số và notarize (cần tài khoản Apple Developer, cần máy Mac để test)
+94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ) (L2: cấu hình xong, build trên GitHub Actions)
+   - Bộ cài NSIS cài cho người dùng hiện tại (không cần quyền quản trị), chọn tiếng Việt hoặc tiếng Anh; thêm .msi. Node.js đi kèm thành camou-node.exe, engine chạy không hiện cửa sổ console.
+   - Ký số: cấu hình sẵn hai cách, bật khi có secret. Cách 1 là lệnh ký (WINDOWS_SIGN_COMMAND, ví dụ Azure Artifact Signing). Cách 2 là file .pfx (WINDOWS_CERTIFICATE). Chứng chỉ mới từ 2023 phải giữ khóa trên phần cứng nên thường phải dùng cách 1. docs/RELEASING.md.
+   - Chưa thử: cài và chạy trên máy Windows thật; ký số thật (chưa có chứng chỉ); Tauri có ký cả camou-node.exe hay không.
+95. Đóng gói macOS: .dmg, ký số và notarize (cần tài khoản Apple Developer, cần máy Mac để test) (L2: cấu hình xong, build trên GitHub Actions)
+   - .dmg riêng cho Apple Silicon và Intel; cần macOS 13.5 trở lên (Node.js 24 đi kèm cần, trước là 11.0).
+   - Hardened runtime với quyền trong src-tauri/macos/entitlements.plist (JIT cho Node.js, nạp addon native). bundle-engine.mjs ký trước các file Mach-O trong resources (Tauri không ký resources, Apple từ chối notarize nếu còn file chưa ký). Workflow nạp chứng chỉ Developer ID vào keychain riêng, notarize bằng Apple ID hoặc khóa App Store Connect API. Không có chứng chỉ thì ký ad-hoc.
+   - Chưa thử: chạy trên máy Mac thật; ký số và notarize thật (chưa có tài khoản Apple Developer).
 - Ghi chú từ nhóm I: nên gộp engine thành một file (esbuild) khi đóng gói; lần đầu dùng Claude hiện phải nạp SDK Anthropic từ nhiều file, chậm trên ổ cứng chậm. (Đã làm ở mục 93.)
-96. CI build tự động cả 3 hệ điều hành (GitHub Actions)
+96. CI build tự động cả 3 hệ điều hành (GitHub Actions) (L2: .github/workflows/ci.yml, release.yml, scripts/release-files.mjs)
+   - CI: mỗi lần đẩy lên main hoặc mở pull request, kiểm tra kiểu, build giao diện, test engine, test Rust, clippy, test hai SDK và script phát hành trên Ubuntu, Windows và macOS; test máy chủ đồng bộ trên Ubuntu.
+   - Release: đẩy tag v<phiên bản> (hoặc chạy tay) thì build 4 nền (Linux trên Ubuntu 22.04 cho glibc cũ, Windows, macOS arm64 và Intel), kiểm tra tag khớp phiên bản ở 3 file, tạo bản nháp trên GitHub Releases kèm SHA256SUMS.txt.
+   - Cập nhật tự động: có khóa ký (UPDATER_PUBKEY, TAURI_SIGNING_PRIVATE_KEY) thì mọi bộ cài có chữ ký, bản phát hành có latest.json, và ứng dụng mang sẵn nguồn cập nhật là bản phát hành mới nhất của repo (Cài đặt để trống thì dùng nguồn này).
+   - Các action bên thứ ba được ghim theo mã commit.
+   - Đã thử trên máy: build có ký bản cập nhật, gom file, tạo latest.json; chữ ký của cả 4 mục đối chiếu đúng với khóa công khai (sửa 1 byte thì sai); nguồn cập nhật và khóa nằm trong file chạy. actionlint không báo lỗi.
+   - Chưa thử: chạy thật trên GitHub Actions; ứng dụng tải và cài bản cập nhật từ bản phát hành thật.
 97. Tài liệu hướng dẫn sử dụng
 
 ---

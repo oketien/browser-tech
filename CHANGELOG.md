@@ -94,3 +94,5 @@
 - Thư mục dữ liệu và file mới (cả của trình duyệt) chỉ tài khoản của bạn đọc được.
 - Bộ cài Linux: AppImage, .deb và .rpm, kèm sẵn Node.js nên không cần cài thêm. Gói .deb cho Camouwolf dùng được sandbox trên Ubuntu 23.10 trở lên.
 - Engine khởi động nhanh hơn nhiều trong bản cài (gộp thành ít file).
+- Bộ cài Windows (.exe và .msi, có tiếng Việt) và macOS (.dmg cho Apple Silicon và Intel, cần macOS 13.5 trở lên).
+- Bản phát hành chính thức tự tìm bản cập nhật mà không cần nhập gì trong Cài đặt; bản cập nhật có chữ ký và được kiểm tra trước khi cài.

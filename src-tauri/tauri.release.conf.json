@@ -4,6 +4,7 @@
     "beforeBuildCommand": "npm run build && node scripts/bundle-engine.mjs"
   },
   "bundle": {
+    "targets": ["appimage", "deb", "rpm", "nsis", "msi", "app", "dmg"],
     "externalBin": ["binaries/camou-node"],
     "resources": {
       "resources/engine/": "engine/"
@@ -22,6 +23,16 @@
         "desktopTemplate": "linux/camou-manager.desktop",
         "depends": ["nss", "mesa-libgbm", "alsa-lib", "libxkbcommon", "libdrm", "cups-libs", "libXcomposite", "libXdamage", "libXrandr"]
       }
+    },
+    "windows": {
+      "nsis": { "installMode": "currentUser", "languages": ["Vietnamese", "English"], "displayLanguageSelector": true },
+      "wix": { "language": ["en-US"] }
+    },
+    "macOS": {
+      "entitlements": "macos/entitlements.plist",
+      "hardenedRuntime": true,
+      "signingIdentity": "-",
+      "minimumSystemVersion": "13.5"
     }
   }
 }

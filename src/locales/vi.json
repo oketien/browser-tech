@@ -794,7 +794,7 @@
     "askProfileForLinks": "Hỏi chọn profile mỗi khi mở link",
     "checkUpdatesOnStart": "Tự kiểm tra cập nhật khi mở ứng dụng",
     "updateEndpoint": "Địa chỉ máy chủ cập nhật",
-    "updateEndpointHint": "File JSON theo chuẩn Tauri updater. Để trống để tắt cập nhật.",
+    "updateEndpointHint": "File JSON theo chuẩn Tauri updater. Để trống thì dùng nguồn cập nhật có sẵn trong bản cài chính thức; bản tự build không có nguồn sẵn nên cập nhật tắt.",
     "updatePubkey": "Khóa công khai ký bản cập nhật",
     "checkNow": "Kiểm tra ngay",
     "updateNotConfigured": "Chưa cấu hình máy chủ cập nhật.",

@@ -30,11 +30,24 @@ pub struct Progress {
   pub done: bool,
 }
 
+/// The feed and key a release build carries (release.yml sets them from the
+/// repository), used while the settings name no feed of their own.
+const BUILT_ENDPOINT: Option<&str> = option_env!("CAMOU_UPDATE_ENDPOINT");
+const BUILT_PUBKEY: Option<&str> = option_env!("CAMOU_UPDATE_PUBKEY");
+
+/// The feed and key to use: the settings' pair when they name a feed (a key
+/// from elsewhere could never check it), otherwise the built-in pair.
+fn feed(own_endpoint: &str, own_pubkey: &str, built: (Option<&str>, Option<&str>)) -> (String, String) {
+  if !own_endpoint.trim().is_empty() {
+    return (own_endpoint.trim().to_string(), own_pubkey.trim().to_string());
+  }
+  (built.0.unwrap_or("").trim().to_string(), built.1.unwrap_or("").trim().to_string())
+}
+
 pub async fn check(app: &AppHandle) -> anyhow::Result<UpdateInfo> {
   let current_version = app.package_info().version.to_string();
   let s = settings::get();
-  let endpoint = s.update_endpoint.trim().to_string();
-  let pubkey = s.update_pubkey.trim().to_string();
+  let (endpoint, pubkey) = feed(&s.update_endpoint, &s.update_pubkey, (BUILT_ENDPOINT, BUILT_PUBKEY));
   if endpoint.is_empty() || pubkey.is_empty() {
     return Ok(UpdateInfo {
       configured: false,
@@ -83,4 +96,23 @@ pub async fn install(app: &AppHandle) -> anyhow::Result<()> {
     .await?;
   tracing::info!("update installed");
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::feed;
+
+  #[test]
+  fn own_feed_wins_and_keeps_its_own_key() {
+    let built = (Some("https://built/latest.json"), Some("BUILTKEY"));
+    assert_eq!(feed(" https://mine/latest.json ", "MYKEY", built), ("https://mine/latest.json".into(), "MYKEY".into()));
+    // A feed of one's own with no key stays unusable rather than borrowing ours.
+    assert_eq!(feed("https://mine/latest.json", "", built), ("https://mine/latest.json".into(), String::new()));
+  }
+
+  #[test]
+  fn built_feed_fills_in_when_settings_are_empty() {
+    assert_eq!(feed("", "", (Some("https://built/latest.json"), Some("BUILTKEY"))), ("https://built/latest.json".into(), "BUILTKEY".into()));
+    assert_eq!(feed("  ", "MYKEY", (None, None)), (String::new(), String::new()));
+  }
 }

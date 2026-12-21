@@ -7,7 +7,10 @@
 //                                 Node.js for the target, checked against the
 //                                 release's SHASUMS256.txt.
 // The target is TAURI_ENV_TARGET_TRIPLE (set by `tauri build`), --target, or
-// this machine. CAMOU_NODE_CACHE moves the download cache.
+// this machine. CAMOU_NODE_CACHE moves the download cache. On macOS, with
+// APPLE_SIGNING_IDENTITY set, the native files among the resources are signed
+// here: Tauri signs the app and camou-node but not resources, and
+// notarization refuses an unsigned Mach-O anywhere in the bundle.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -198,6 +201,41 @@ async function fetchNode(triple) {
   step(`→ ${path.relative(root, target)}`);
 }
 
+/* -------------------------------------------------------- macOS signing */
+
+/** Mach-O files (thin or universal) start with one of these. */
+const MACHO = new Set(["feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca"]);
+
+function machO(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(8);
+    if (fs.readSync(fd, head, 0, 8, 0) < 8 || !MACHO.has(head.toString("hex", 0, 4))) return false;
+    // Java class files share the universal magic; there the next word is a
+    // class file version (45 or more), here a count of architectures.
+    return !head.toString("hex", 0, 4).startsWith("cafe") || head.readUInt32BE(4) < 30;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function filesUnder(dir) {
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+}
+
+/** Sign the native files among the resources with the identity Tauri signs
+ *  the app with, under the hardened runtime and with a secure timestamp. */
+function signResources(triple) {
+  const identity = process.env.APPLE_SIGNING_IDENTITY?.trim();
+  if (!triple.includes("apple-darwin") || !identity || identity === "-") return;
+  if (process.platform !== "darwin") throw new Error("signing for macOS needs a Mac");
+  const natives = filesUnder(out).filter(machO);
+  for (const file of natives) {
+    execFileSync("codesign", ["--force", "--timestamp", "--options", "runtime", "--sign", identity, file], { stdio: "inherit" });
+  }
+  step(`${natives.length} native files signed`);
+}
+
 /* ------------------------------------------------------------------- main */
 
 /** Tauri copies resources into the cargo target folder but never removes
@@ -225,5 +263,6 @@ const triple = arg("--target") || process.env.TAURI_ENV_TARGET_TRIPLE || hostTri
 clearStaleCopies(triple);
 await bundle();
 copyPackages(nodeTarget(triple));
+signResources(triple);
 if (!process.argv.includes("--no-node")) await fetchNode(triple);
 step("done");

@@ -29,7 +29,11 @@ npm run tauri dev
 npx tsc --noEmit                         # kiểu dữ liệu giao diện
 cd src-tauri && cargo test               # kiểm thử lõi Rust
 cd engine && npm test                    # kiểm thử engine
+npm run test:scripts                     # kiểm thử script phát hành
 ```
+
+GitHub Actions chạy các kiểm tra này (cùng test SDK và máy chủ đồng bộ) trên
+Linux, Windows và macOS mỗi lần đẩy lên `main`.
 
 ## Build
 
@@ -51,6 +55,11 @@ Linux cho ra AppImage, .deb và .rpm. Gói .deb kèm hồ sơ AppArmor để Cam
 dùng được sandbox trên Ubuntu 23.10 trở lên (cài khi hệ thống có AppArmor abi
 4.0); AppImage và .rpm thì Camouwolf chạy không sandbox nếu hệ thống chặn user
 namespace, ứng dụng tự nhận ra và ghi cảnh báo.
+
+Windows cho ra bộ cài NSIS (`-setup.exe`) và `.msi`, macOS cho ra `.dmg`. Mỗi hệ
+điều hành chỉ build được bộ cài của chính nó. GitHub Actions build cả 4 nền
+(Linux, Windows, macOS Apple Silicon và Intel) khi đẩy tag `v<phiên bản>`; cách
+phát hành, khóa cập nhật và chứng chỉ ký số xem [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Chế độ cầm tay
 

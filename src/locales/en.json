@@ -798,7 +798,7 @@
     "askProfileForLinks": "Ask for a profile every time a link opens",
     "checkUpdatesOnStart": "Check for updates when the app starts",
     "updateEndpoint": "Update server URL",
-    "updateEndpointHint": "A Tauri updater JSON feed. Leave empty to turn updates off.",
+    "updateEndpointHint": "A Tauri updater JSON file. Leave empty to use the feed built into official releases; a build of your own has none, so updates stay off.",
     "updatePubkey": "Update signing public key",
     "checkNow": "Check now",
     "updateNotConfigured": "No update server is set.",

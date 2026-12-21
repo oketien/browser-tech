@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "bundle-engine": "node scripts/bundle-engine.mjs",
-    "release": "tauri build --config src-tauri/tauri.release.conf.json"
+    "release": "tauri build --config src-tauri/tauri.release.conf.json",
+    "test:scripts": "node --test \"scripts/*.test.mjs\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
