@@ -174,7 +174,24 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-        run: npm run release -- --target ${{ matrix.target }} --config "$RUNNER_TEMP/signing.conf.json"
+        # On GitHub's macOS runners hdiutil now and then fails making the .dmg
+        # with "Resource busy" (XProtect holds the image): try again, at most
+        # twice. A second run only bundles again: Cargo's output is cached.
+        run: |
+          log="$RUNNER_TEMP/build.log"
+          for attempt in 1 2 3; do
+            set +e
+            npm run release -- --target ${{ matrix.target }} --config "$RUNNER_TEMP/signing.conf.json" 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            [ "$status" -eq 0 ] && exit 0
+            if [ "$RUNNER_OS" != macOS ] || [ "$attempt" -eq 3 ] || ! grep -q 'hdiutil: create failed' "$log"; then
+              exit "$status"
+            fi
+            echo "::warning::hdiutil failed to create the .dmg; trying again ($attempt/3)"
+            rm -f src-tauri/target/${{ matrix.target }}/release/bundle/{macos,dmg}/rw.*.dmg
+            sleep 20
+          done
 
       - name: Collect
         shell: bash
