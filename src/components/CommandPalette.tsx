@@ -19,17 +19,19 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { type ActionId, runAction } from "@/lib/actions";
 import { formatCombo, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
-import { useApp } from "@/lib/store";
+import { type PageId, useApp } from "@/lib/store";
 import { BOTTOM_PAGES, MAIN_PAGES } from "./Sidebar";
 import { Kbd } from "./ui";
 
-const NAV_ACTION: Record<string, ShortcutAction> = {
+/** Every page of the side bar has its action (a page without one would do nothing here). */
+const NAV_ACTION: Record<PageId, ShortcutAction> = {
   profiles: "goProfiles",
   proxies: "goProxies",
   extensions: "goExtensions",
   cookies: "goCookies",
   automation: "goAutomation",
   browsers: "goBrowsers",
+  teams: "goTeams",
   logs: "goLogs",
   settings: "goSettings",
   shortcuts: "goShortcuts",

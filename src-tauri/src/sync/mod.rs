@@ -84,6 +84,9 @@ static DIRTY: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::ne
 static DATA_GUARDS: Lazy<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 /// Profiles this device holds the lock of (open here).
 static HELD: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+/// When the first local change since edits were last noted was made: the
+/// edit time of what the next look finds changed (engine::note_edits).
+static EDIT_MOMENT: Lazy<Mutex<Option<DateTime<Utc>>>> = Lazy::new(|| Mutex::new(None));
 /// Profiles open on other devices: id -> who.
 static REMOTE_LOCKS: Lazy<Mutex<HashMap<String, Value>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -245,6 +248,7 @@ pub fn changed() {
   if local::APPLYING.load(Ordering::SeqCst) || !STARTED.load(Ordering::SeqCst) {
     return;
   }
+  EDIT_MOMENT.lock().get_or_insert_with(Utc::now);
   if ACCOUNT.read().is_some() && !CONFIG.read().paused {
     WAKE.notify_one();
   }
@@ -267,6 +271,19 @@ pub fn held(id: &str, on: bool) {
     HELD.lock().insert(id.to_string());
   } else {
     HELD.lock().remove(id);
+  }
+}
+
+pub fn is_held(id: &str) -> bool {
+  HELD.lock().contains(id)
+}
+
+/// Give what changed here since the last look its time, before the server
+/// is asked (it may be out of reach). The caller holds the pass lock.
+fn note_edits() {
+  let at = EDIT_MOMENT.lock().take();
+  if let Some(at) = at {
+    engine::note_edits(at);
   }
 }
 
@@ -410,6 +427,12 @@ async fn one_pass(manual: bool) -> anyhow::Result<()> {
     set_state("error", Some("[vault_locked] the vault is shut; sync waits until it opens".into()));
     return Ok(());
   }
+  // First, while nothing else changes the sync state: an edit made offline
+  // or while paused keeps the time it was made.
+  {
+    let _guard = PASS.lock().await;
+    note_edits();
+  }
   if config().paused && !manual {
     set_state("paused", None);
     return Ok(());
@@ -430,6 +453,7 @@ async fn one_pass(manual: bool) -> anyhow::Result<()> {
   set_state("syncing", None);
   let mut tries = 0;
   loop {
+    note_edits();
     match engine::pass(&a, false).await {
       Ok(o) => {
         if o.pulled + o.pushed > 0 {
@@ -500,11 +524,16 @@ async fn run_loop() {
   }
 }
 
-/// Keep the locks of open profiles alive.
+/// Keep the locks of open profiles alive. Only while the profile is open
+/// here, or its data is on its way up: one closed with its data unsent
+/// (offline) keeps its lock only for the lock's own life, until a pass
+/// sends the data and frees it. A renewal also takes a lock again that
+/// another device took over and let go, so it must not outlive the browser.
 async fn renew_loop() {
   loop {
     tokio::time::sleep(Duration::from_secs(45)).await;
     let ids: Vec<String> = HELD.lock().iter().cloned().collect();
+    let ids: Vec<String> = ids.into_iter().filter(|id| crate::profiles::is_running(id) || data_guard(id).try_lock().is_err()).collect();
     let Some(a) = account() else { continue };
     if ids.is_empty() {
       continue;

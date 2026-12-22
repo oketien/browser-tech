@@ -288,13 +288,43 @@ export interface ArchiveInfo {
   includesSettings: boolean;
   profiles: { id: string; name: string; engine: EngineId; locked: boolean }[];
   encrypted: boolean;
+  /** The libraries a backup holds: key ("proxies", "extensions", ...) -> items. */
+  appData: Record<string, number>;
 }
 
 export interface ExportResult {
   path: string;
   profiles: number;
   bytes: number;
+  /** Secrets still sealed with this computer's key (the key store was locked): only this computer reads them. */
+  sealed: number;
 }
+
+/** Secrets that did not come along from a file (sealed by another computer's key). */
+export interface Unopened {
+  /** A profile's name, or a library's key ("proxies"). */
+  name: string;
+  /** "notes", "proxy", "totp" for a profile; "secrets" for a library. */
+  fields: string[];
+}
+
+export interface ImportResult {
+  ids: string[];
+  failed: string[];
+  skipped: string[];
+  unopened: Unopened[];
+}
+
+export interface RestoreResult extends ImportResult {
+  movedAside: string | null;
+  settingsRestored: boolean;
+  /** The libraries restored: key -> items brought in. */
+  appData: Record<string, number>;
+  appDataFailed: string[];
+}
+
+/** Keys of the libraries a backup carries besides the profiles, in the order shown. */
+export const APP_DATA_KEYS = ["proxies", "extensions", "recipes", "tables", "tasks", "robots"] as const;
 
 export interface DataUsage {
   total: number;
@@ -378,6 +408,18 @@ export function errorText(e: unknown): string {
   const message = raw.slice(m[0].length);
   const key = `profiles.errors.${m[1]}`;
   return i18n.exists(key) ? (i18n.t(key, { message }) as string) : message;
+}
+
+/** What an import or restore could not bring along, in a sentence:
+ *  "Shop 1 (notes, proxy login); proxy library (passwords and keys)". */
+export function unopenedText(list: Unopened[]): string {
+  return list
+    .map((u) => {
+      const name = u.fields.includes("secrets") ? (i18n.t(`profiles.backup.data.${u.name}`, { defaultValue: u.name }) as string) : u.name;
+      const what = u.fields.map((f) => i18n.t(`profiles.import.unopenedField.${f}`, { defaultValue: f }) as string).join(", ");
+      return `${name} (${what})`;
+    })
+    .join("; ");
 }
 
 /* ------------------------------------------------------------ api */
@@ -478,9 +520,9 @@ export const profilesApi = {
   importList: (input: { path: string; engine: string; groupId: string | null; tags: string[] }) =>
     invoke<{ ids: string[]; failed: { row: number; error: string }[]; total: number }>("profiles_import_file", { input }),
   importFile: (input: { path: string; password?: string | null; only?: string[]; groupId?: string | null }) =>
-    invoke<{ ids: string[]; failed: string[] }>("profiles_import", { input }),
+    invoke<ImportResult>("profiles_import", { input }),
   restoreBackup: (input: { path: string; password?: string | null; replace: boolean; restoreSettings: boolean }) =>
-    invoke<{ ids: string[]; failed: string[]; skipped: string[]; movedAside: string | null; settingsRestored: boolean }>("profiles_restore_backup", { input }),
+    invoke<RestoreResult>("profiles_restore_backup", { input }),
   saveGroup: (input: { id?: string | null; name: string; color?: string; team?: string | null }) => invoke<Group>("groups_save", { input }),
   deleteGroup: (id: string, moveTo: string | null, trashProfiles: boolean) => invoke<void>("groups_delete", { id, moveTo, trashProfiles }),
   reorderGroups: (ids: string[]) => invoke<void>("groups_reorder", { ids }),
@@ -643,9 +685,14 @@ export function subscribeProfileEvents(): () => void {
       });
     }),
     on<Library>("library://changed", (library) => useProfiles.setState({ library })),
-    on<{ kind: "crashed" | "unresponsive" | "geoip_missing"; id: string; name: string; reason: string | null }>("profiles://notice", (e) => {
+    on<{ kind: "crashed" | "unresponsive" | "geoip_missing" | "downgrade"; id: string; name: string; reason: string | null }>("profiles://notice", (e) => {
       if (e.kind === "geoip_missing") {
         toast("info", i18n.t("profiles.run.geoipMissing") as string);
+        return;
+      }
+      if (e.kind === "downgrade") {
+        // Opened with an older build than the one that ran it last (reason): allowed, but said once.
+        toast("info", i18n.t("profiles.run.notice.downgrade", { name: e.name, from: e.reason ?? "" }) as string);
         return;
       }
       const msg = i18n.t(`profiles.run.notice.${e.kind}`, { name: e.name });
@@ -771,6 +818,11 @@ export async function withUnlock<T>(id: string, run: () => Promise<T>): Promise<
           },
         });
       });
+    }
+    if (errorCode(e) === "damaged") {
+      // Repair (download again) is on the Browsers page.
+      toast("error", errorText(e), { label: i18n.t("browsers.goRepair") as string, run: () => useApp.getState().navigate("browsers") });
+      return undefined;
     }
     toast("error", errorText(e));
     return undefined;

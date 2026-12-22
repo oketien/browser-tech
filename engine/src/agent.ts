@@ -123,13 +123,34 @@ export function setToolRunner(f: ToolRunner) {
   toolRunner = f;
 }
 
-/** Runs one tool through the app. Never throws: a failure is a result the model reads. */
-async function callTool(session: string, id: string, name: string, input: unknown): Promise<ToolOutput> {
+/** What a tool call cut short by Stop answers (the next request needs an answer for every call). */
+export const STOPPED_TOOL = "Stopped: the user stopped the agent while this tool ran.";
+
+/**
+ * Runs one tool through the app. Never throws: a failure is a result the model reads.
+ * Stop does not wait for the tool: a wait or a recipe run can take minutes. The
+ * app cancels the work behind it when it is told to stop (agent::stop).
+ */
+async function callTool(session: string, id: string, name: string, input: unknown, signal: AbortSignal): Promise<ToolOutput> {
+  const stopped: ToolOutput = { content: [{ type: "text", text: STOPPED_TOOL }], isError: true };
+  if (signal.aborted) return stopped;
+  const work = (async (): Promise<ToolOutput> => {
+    try {
+      const out = (await toolRunner(session, id, name, input)) as ToolOutput;
+      return { content: Array.isArray(out?.content) ? out.content : [{ type: "text", text: "(no output)" }], isError: out?.isError === true };
+    } catch (err) {
+      return { content: [{ type: "text", text: `Error: ${err instanceof Error ? err.message : String(err)}` }], isError: true };
+    }
+  })();
+  let onAbort = () => {};
+  const abort = new Promise<ToolOutput>((resolve) => {
+    onAbort = () => resolve(stopped);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
   try {
-    const out = (await toolRunner(session, id, name, input)) as ToolOutput;
-    return { content: Array.isArray(out?.content) ? out.content : [{ type: "text", text: "(no output)" }], isError: out?.isError === true };
-  } catch (err) {
-    return { content: [{ type: "text", text: `Error: ${err instanceof Error ? err.message : String(err)}` }], isError: true };
+    return await Promise.race([work, abort]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -256,7 +277,7 @@ async function runClaude(p: RunParams, signal: AbortSignal): Promise<RunResult> 
         results.push({ type: "tool_result", tool_use_id: call.id, is_error: true, content: "Not executed: the user stopped the agent." });
         continue;
       }
-      const out = await callTool(p.session, call.id, call.name, call.input);
+      const out = await callTool(p.session, call.id, call.name, call.input, signal);
       results.push({
         type: "tool_result",
         tool_use_id: call.id,
@@ -403,7 +424,7 @@ async function runOpenAi(p: RunParams, signal: AbortSignal): Promise<RunResult> 
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ INVALID_JSON: call.function.arguments }) });
         continue;
       }
-      const out = await callTool(p.session, call.id, call.function.name, input);
+      const out = await callTool(p.session, call.id, call.function.name, input, signal);
       const text = out.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("\n");
       for (const c of out.content) if (c.type === "image") images.push({ name: call.function.name, data: c.data, mimeType: c.mimeType });
       messages.push({ role: "tool", tool_call_id: call.id, content: `${out.isError ? "Error: " : ""}${text || (images.length ? "(image below)" : "(no output)")}` });

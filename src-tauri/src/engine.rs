@@ -35,6 +35,8 @@ pub fn set_host(f: HostFn) {
 pub const EVENT: &str = "engine://event";
 pub const STATUS_EVENT: &str = "engine://status";
 const MIN_NODE: (u32, u32) = (22, 15);
+/// How long a stopped engine gets to exit by itself before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +49,20 @@ pub struct EngineStatus {
   pub error: Option<String>,
   pub restarts: u32,
   pub started_at: Option<String>,
+  /// The Node.js path in Settings could not be used; the engine runs on
+  /// another one (`node_path`) or not at all.
+  pub node_path_problem: Option<NodePathProblem>,
+}
+
+/// Why the Node.js named in Settings is not the one running the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodePathProblem {
+  pub path: String,
+  /// "missing" (no file there), "not_node" (it does not answer --version
+  /// like Node.js) or "too_old".
+  pub reason: String,
+  pub version: Option<String>,
 }
 
 /// An engine reply: the result, or (code, message).
@@ -55,16 +71,26 @@ type Reply = Result<Value, (String, String)>;
 struct Running {
   stdin: Arc<AsyncMutex<ChildStdin>>,
   kill: Option<oneshot::Sender<()>>,
+  /// Resolves once the process is gone and its exit was handled.
+  exited: Option<oneshot::Receiver<()>>,
   generation: u64,
 }
+
+/// Requests waiting for a reply: id -> (the engine generation it went to, where the reply goes).
+type Pending = HashMap<u64, (u64, oneshot::Sender<Reply>)>;
 
 pub struct Engine {
   app: AppHandle,
   running: AsyncMutex<Option<Running>>,
-  pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,
+  pending: Arc<Mutex<Pending>>,
   status: Arc<Mutex<EngineStatus>>,
   next_id: AtomicU64,
   generation: AtomicU64,
+  /// The generation of the engine that is up and current; 0 for none. An
+  /// engine that exits after it was stopped or replaced (a restart) is no
+  /// longer current: its exit must not touch the status or the requests of
+  /// the engine that replaced it.
+  live: Mutex<u64>,
   /// Listeners for engine events inside the app (the update scheduler).
   listeners: Arc<Mutex<Vec<Box<dyn Fn(&Value) + Send + Sync>>>>,
 }
@@ -79,6 +105,7 @@ pub fn init(app: &AppHandle) {
     status: Arc::new(Mutex::new(EngineStatus::default())),
     next_id: AtomicU64::new(1),
     generation: AtomicU64::new(0),
+    live: Mutex::new(0),
     listeners: Arc::new(Mutex::new(Vec::new())),
   }));
 }
@@ -141,26 +168,57 @@ async fn node_version(node: &Path) -> Option<String> {
   out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-async fn pick_node(app: &AppHandle) -> Result<(PathBuf, String), String> {
+/// What a Node.js candidate is worth: its version when the engine can run
+/// on it, else why not ("missing", "not_node", "too_old").
+fn judge_node(exists: bool, version: Option<&str>) -> Result<String, &'static str> {
+  if !exists {
+    return Err("missing");
+  }
+  let Some(version) = version else { return Err("not_node") };
+  match parse_node_version(version) {
+    Some((major, minor, _)) if (major, minor) >= MIN_NODE => Ok(version.to_string()),
+    Some(_) => Err("too_old"),
+    None => Err("not_node"),
+  }
+}
+
+/// The Node.js to run the engine on, and what was wrong with the one named
+/// in Settings when another had to be used. That is logged and shown in
+/// Settings: the user chose that path and must not be left believing it is used.
+async fn pick_node(app: &AppHandle) -> (Result<(PathBuf, String), String>, Option<NodePathProblem>) {
+  let custom = settings::get().node_path.trim().to_string();
+  let custom = (!custom.is_empty()).then(|| PathBuf::from(custom));
+  let mut problem: Option<NodePathProblem> = None;
   let mut seen = Vec::new();
   for candidate in node_candidates(app) {
-    if !candidate.is_file() || seen.contains(&candidate) {
+    if seen.contains(&candidate) {
       continue;
     }
     seen.push(candidate.clone());
-    if let Some(version) = node_version(&candidate).await {
-      if let Some((major, minor, _)) = parse_node_version(&version) {
-        if (major, minor) >= MIN_NODE {
-          return Ok((candidate, version));
+    let exists = candidate.is_file();
+    let version = if exists { node_version(&candidate).await } else { None };
+    match judge_node(exists, version.as_deref()) {
+      Ok(version) => {
+        if let Some(p) = &problem {
+          tracing::warn!(path = %p.path, reason = %p.reason, using = %candidate.display(), "the Node.js path in Settings is not usable; the engine uses another Node.js");
         }
-        tracing::warn!(node = %candidate.display(), %version, "Node.js too old for the engine");
+        return (Ok((candidate, version)), problem);
+      }
+      Err(reason) => {
+        if reason == "too_old" {
+          tracing::warn!(node = %candidate.display(), version = version.as_deref().unwrap_or(""), "Node.js too old for the engine");
+        }
+        if custom.as_ref() == Some(&candidate) {
+          problem = Some(NodePathProblem { path: candidate.display().to_string(), reason: reason.into(), version: version.clone() });
+        }
       }
     }
   }
-  Err(format!(
-    "Node.js {}.{} or newer was not found. Install it, or set its path in Settings.",
-    MIN_NODE.0, MIN_NODE.1
-  ))
+  if let Some(p) = &problem {
+    tracing::warn!(path = %p.path, reason = %p.reason, "the Node.js path in Settings is not usable, and no other Node.js was found");
+  }
+  let error = format!("Node.js {}.{} or newer was not found. Install it, or set its path in Settings.", MIN_NODE.0, MIN_NODE.1);
+  (Err(error), problem)
 }
 
 /// engine/dist/main.js: bundled with the app, or the source tree in development.
@@ -204,22 +262,30 @@ impl Engine {
     self.listeners.lock().push(Box::new(f));
   }
 
-  /// The running engine's stdin, starting it first if needed.
-  async fn ensure_started(&self) -> Result<Arc<AsyncMutex<ChildStdin>>, String> {
+  /// The running engine's stdin and generation, starting it first if needed.
+  async fn ensure_started(&self) -> Result<(Arc<AsyncMutex<ChildStdin>>, u64), String> {
     let mut running = self.running.lock().await;
+    self.start_locked(&mut running).await
+  }
+
+  async fn start_locked(&self, running: &mut Option<Running>) -> Result<(Arc<AsyncMutex<ChildStdin>>, u64), String> {
     if let Some(r) = running.as_ref() {
-      return Ok(r.stdin.clone());
+      if r.generation == *self.live.lock() {
+        return Ok((r.stdin.clone(), r.generation));
+      }
+      // It exited by itself (on_exit ran): start a new one.
+      *running = None;
     }
-    let started = self.spawn().await;
-    match started {
+    match self.spawn().await {
       Ok(r) => {
-        let stdin = r.stdin.clone();
+        let out = (r.stdin.clone(), r.generation);
         *running = Some(r);
-        Ok(stdin)
+        Ok(out)
       }
       Err(e) => {
         self.set_status(|s| {
           s.running = false;
+          s.pid = None;
           s.error = Some(e.clone());
         });
         Err(e)
@@ -228,7 +294,14 @@ impl Engine {
   }
 
   async fn spawn(&self) -> Result<Running, String> {
-    let (node, version) = pick_node(&self.app).await?;
+    let (picked, node_problem) = pick_node(&self.app).await;
+    let (node, version) = match picked {
+      Ok(found) => found,
+      Err(e) => {
+        self.set_status(|s| s.node_path_problem = node_problem);
+        return Err(e);
+      }
+    };
     let script = engine_script(&self.app).ok_or("the engine files are missing from this installation")?;
     let p = paths::get();
     let s = settings::get();
@@ -259,6 +332,14 @@ impl Engine {
     cmd.env("XDG_CACHE_HOME", &engine_cache);
     #[cfg(windows)]
     cmd.env("LOCALAPPDATA", &engine_cache);
+    // Portable: the browsers get a home inside the data folder, so what they
+    // keep under HOME and the XDG folders (Camoucat's ~/.camoucat, Chromium's
+    // crash dumps and NSS store, Downloads) is not left on the host (Linux;
+    // engine/src/config.ts). The engine itself keeps the real home: importing
+    // from the browsers installed on this computer reads it.
+    if p.portable {
+      cmd.env("CAMOU_BROWSER_HOME", p.root.join("home"));
+    }
     if !s.telemetry_enabled {
       for key in ["CAMOUCAT_TELEMETRY", "CAMOUWOLF_TELEMETRY", "CAMOUFOX_TELEMETRY"] {
         cmd.env(key, "0");
@@ -288,7 +369,7 @@ impl Engine {
           continue;
         };
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
-          if let Some(tx) = pending.lock().remove(&id) {
+          if let Some((_, tx)) = pending.lock().remove(&id) {
             let reply = match msg.get("error") {
               Some(err) => Err((
                 err.get("code").and_then(Value::as_str).unwrap_or("error").to_string(),
@@ -346,20 +427,8 @@ impl Engine {
       }
     });
 
-    // Watch for exit; a kill request ends it early.
-    let (kill_tx, kill_rx) = oneshot::channel::<()>();
-    let engine = get();
-    tokio::spawn(async move {
-      let status = tokio::select! {
-        status = child.wait() => status.ok(),
-        _ = kill_rx => {
-          let _ = child.start_kill();
-          child.wait().await.ok()
-        }
-      };
-      engine.on_exit(generation, status.and_then(|s| s.code())).await;
-    });
-
+    // Up and current from here on, before its exit can be seen (an engine
+    // that dies at once is then marked stopped, not left shown as running).
     let started_at = chrono::Local::now().to_rfc3339();
     self.set_status(|st| {
       st.running = true;
@@ -369,25 +438,55 @@ impl Engine {
       st.node_version = Some(version.clone());
       st.script = Some(script.display().to_string());
       st.started_at = Some(started_at);
+      st.node_path_problem = node_problem;
     });
-    tracing::info!(node = %node.display(), %version, pid, "engine started");
-    Ok(Running { stdin: Arc::new(AsyncMutex::new(stdin)), kill: Some(kill_tx), generation })
+    *self.live.lock() = generation;
+    // Watch for exit; a kill request ends it early.
+    let (kill_tx, kill_rx) = oneshot::channel::<()>();
+    let (exited_tx, exited_rx) = oneshot::channel::<()>();
+    let engine = get();
+    tokio::spawn(async move {
+      let status = tokio::select! {
+        status = child.wait() => status.ok(),
+        _ = kill_rx => {
+          let _ = child.start_kill();
+          child.wait().await.ok()
+        }
+      };
+      engine.on_exit(generation, status.and_then(|s| s.code()));
+      let _ = exited_tx.send(());
+    });
+
+    tracing::info!(node = %node.display(), %version, pid, generation, "engine started");
+    Ok(Running { stdin: Arc::new(AsyncMutex::new(stdin)), kill: Some(kill_tx), exited: Some(exited_rx), generation })
   }
 
-  async fn on_exit(&self, generation: u64, code: Option<i32>) {
-    let mut running = self.running.lock().await;
-    if running.as_ref().is_some_and(|r| r.generation == generation) {
-      *running = None;
-    }
-    drop(running);
-    // Every request still waiting fails now rather than at its timeout.
-    for (_, tx) in self.pending.lock().drain() {
+  /// The process of `generation` is gone. Called once per process, also for
+  /// one that was stopped on purpose.
+  fn on_exit(&self, generation: u64, code: Option<i32>) {
+    let current = {
+      let mut live = self.live.lock();
+      let current = *live == generation;
+      if current {
+        *live = 0;
+      }
+      current
+    };
+    // Its requests still waiting fail now rather than at their timeout; those
+    // of a newer engine are not its to fail.
+    for tx in take_pending(&mut self.pending.lock(), generation) {
       let _ = tx.send(Err(("engine_stopped".into(), "the engine stopped".into())));
     }
-    // Browsers the engine ran went with it.
+    // Browsers the engine ran went with it. (A restart waits for this before
+    // it starts the next engine, so no run of the new one is caught here.)
     let event = json!({ "type": "engine-exit", "code": code });
     for f in self.listeners.lock().iter() {
       f(&event);
+    }
+    if !current {
+      // Stopped on purpose: stop_locked() keeps the status.
+      tracing::info!(?code, generation, "engine stopped");
+      return;
     }
     let expected = code == Some(0);
     if !expected {
@@ -406,8 +505,8 @@ impl Engine {
   /// Send a message that gets no reply (the answer to a host call).
   pub async fn send(&self, method: &str, params: Value) {
     let stdin = match self.running.lock().await.as_ref() {
-      Some(r) => r.stdin.clone(),
-      None => return,
+      Some(r) if r.generation == *self.live.lock() => r.stdin.clone(),
+      _ => return,
     };
     let line = format!("{}\n", json!({ "method": method, "params": params }));
     let mut stdin = stdin.lock().await;
@@ -423,10 +522,10 @@ impl Engine {
 
   /// Like `call`, with the engine's error code: ("running", "the profile is already open").
   pub async fn call_coded(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, (String, String)> {
-    let stdin = self.ensure_started().await.map_err(|e| ("engine_stopped".to_string(), e))?;
+    let (stdin, generation) = self.ensure_started().await.map_err(|e| ("engine_stopped".to_string(), e))?;
     let id = self.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = oneshot::channel();
-    self.pending.lock().insert(id, tx);
+    self.pending.lock().insert(id, (generation, tx));
     let line = format!("{}\n", json!({ "id": id, "method": method, "params": params }));
     {
       let mut stdin = stdin.lock().await;
@@ -435,6 +534,8 @@ impl Engine {
         return Err(("engine_stopped".into(), format!("could not reach the engine: {e}")));
       }
     }
+    // Not kept while waiting: a stop closes stdin to ask the engine to exit.
+    drop(stdin);
     let started = Instant::now();
     match tokio::time::timeout(timeout, rx).await {
       Ok(Ok(reply)) => {
@@ -449,27 +550,49 @@ impl Engine {
     }
   }
 
-  /// Stop the engine; the next call starts a fresh one.
-  pub async fn stop(&self) {
-    let mut running = self.running.lock().await;
-    if let Some(mut r) = running.take() {
-      // Closing stdin asks it to exit; the kill is the fallback.
-      drop(r.stdin);
-      if let Some(kill) = r.kill.take() {
-        tokio::spawn(async move {
-          tokio::time::sleep(Duration::from_secs(3)).await;
-          let _ = kill.send(());
-        });
+  /// Stop the engine and wait until it is gone. The caller holds the
+  /// `running` lock throughout, so no call starts another engine while this
+  /// one is still exiting; calls made meanwhile wait and go to the next one.
+  async fn stop_locked(&self, running: &mut Option<Running>) {
+    let Some(mut r) = running.take() else { return };
+    {
+      let mut live = self.live.lock();
+      if *live == r.generation {
+        *live = 0;
       }
     }
+    // Closing stdin asks it to exit; the kill is the fallback.
+    drop(r.stdin);
+    if let Some(mut exited) = r.exited.take() {
+      if tokio::time::timeout(STOP_GRACE, &mut exited).await.is_err() {
+        if let Some(kill) = r.kill.take() {
+          let _ = kill.send(());
+        }
+        if tokio::time::timeout(Duration::from_secs(10), exited).await.is_err() {
+          tracing::warn!(generation = r.generation, "the stopped engine did not exit");
+        }
+      }
+    }
+    self.set_status(|s| {
+      s.running = false;
+      s.pid = None;
+    });
   }
 
+  /// Stop the engine and start a new one (it reads the settings again).
   pub async fn restart(&self) -> Result<EngineStatus, String> {
-    self.stop().await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    self.ensure_started().await?;
+    let mut running = self.running.lock().await;
+    self.stop_locked(&mut running).await;
+    self.start_locked(&mut running).await?;
+    drop(running);
     Ok(self.status())
   }
+}
+
+/// Take out the requests that went to engine `generation`.
+fn take_pending(pending: &mut Pending, generation: u64) -> Vec<oneshot::Sender<Reply>> {
+  let ids: Vec<u64> = pending.iter().filter(|(_, (g, _))| *g == generation).map(|(id, _)| *id).collect();
+  ids.into_iter().filter_map(|id| pending.remove(&id)).map(|(_, tx)| tx).collect()
 }
 
 /// Engine methods the window may call, and how long each may take.
@@ -499,13 +622,60 @@ pub fn allowed(method: &str) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-  use super::{allowed, parse_node_version};
+  use std::collections::HashMap;
+
+  use tokio::sync::oneshot;
+
+  use super::{allowed, judge_node, parse_node_version, take_pending, Pending};
 
   #[test]
   fn parses_node_versions() {
     assert_eq!(parse_node_version("v22.15.0\n"), Some((22, 15, 0)));
     assert_eq!(parse_node_version("v24.1"), Some((24, 1, 0)));
     assert_eq!(parse_node_version("garbage"), None);
+  }
+
+  #[test]
+  fn judges_node_candidates() {
+    assert_eq!(judge_node(true, Some("v22.15.0")), Ok("v22.15.0".to_string()));
+    assert_eq!(judge_node(true, Some("v24.1.0")), Ok("v24.1.0".to_string()));
+    assert_eq!(judge_node(false, None), Err("missing"));
+    assert_eq!(judge_node(true, None), Err("not_node"));
+    assert_eq!(judge_node(true, Some("Python 3.12.1")), Err("not_node"));
+    assert_eq!(judge_node(true, Some("v22.14.0")), Err("too_old"));
+    assert_eq!(judge_node(true, Some("v20.18.1")), Err("too_old"));
+  }
+
+  #[test]
+  fn an_exit_fails_only_its_own_requests() {
+    let mut pending: Pending = HashMap::new();
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    for id in 0..4u64 {
+      let (tx, rx) = oneshot::channel();
+      // Requests 0 and 2 went to engine 1, 1 and 3 to its replacement, engine 2.
+      let generation = 1 + id % 2;
+      pending.insert(id, (generation, tx));
+      if generation == 1 {
+        old.push(rx);
+      } else {
+        new.push(rx);
+      }
+    }
+    let taken = take_pending(&mut pending, 1);
+    assert_eq!(taken.len(), 2);
+    let mut keys: Vec<u64> = pending.keys().copied().collect();
+    keys.sort();
+    assert_eq!(keys, vec![1, 3], "engine 2's requests still wait for their replies");
+    for tx in taken {
+      let _ = tx.send(Err(("engine_stopped".into(), "the engine stopped".into())));
+    }
+    for mut rx in old {
+      assert!(matches!(rx.try_recv(), Ok(Err(_))));
+    }
+    for mut rx in new {
+      assert!(rx.try_recv().is_err(), "nothing was sent to engine 2's requests");
+    }
   }
 
   #[test]

@@ -1,5 +1,5 @@
 import i18n from "./i18n";
-import { api, errorMessage } from "./ipc";
+import { api, errorMessage, type UpdateInfo } from "./ipc";
 import type { ShortcutAction } from "./shortcuts";
 import { useProfiles } from "./profiles";
 import { type PageId, useApp } from "./store";
@@ -15,12 +15,18 @@ const NAV: Partial<Record<ActionId, PageId>> = {
   goCookies: "cookies",
   goAutomation: "automation",
   goBrowsers: "browsers",
+  goTeams: "teams",
   goLogs: "logs",
   goSettings: "settings",
   goShortcuts: "shortcuts",
 };
 
 const ZOOM_STEP = 0.1;
+
+/** Why updates are off, in words: no feed at all, or a feed without its key. */
+export function updateNotConfiguredText(info: UpdateInfo): string {
+  return i18n.t(info.missing === "pubkey" ? "settings.updateMissingPubkey" : "settings.updateNotConfigured");
+}
 
 export async function checkForUpdates(manual: boolean): Promise<void> {
   const app = useApp.getState();
@@ -31,7 +37,7 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
       if (info.available) app.sound("notify");
       return;
     }
-    if (!info.configured) app.toast("info", i18n.t("settings.updateNotConfigured"));
+    if (!info.configured) app.toast("info", updateNotConfiguredText(info));
     else if (info.available) app.toast("info", i18n.t("settings.updateAvailable", { version: info.version }));
     else app.toast("success", i18n.t("settings.upToDate", { version: info.currentVersion }));
   } catch (e) {

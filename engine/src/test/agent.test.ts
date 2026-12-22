@@ -208,3 +208,46 @@ describe("agent: OpenAI-compatible", () => {
     assert.deepEqual(got, [{ a: 1 }, { c: 3 }]);
   });
 });
+
+describe("agent: Stop while a tool runs", () => {
+  // The model asks for one long tool, then (if asked again) would answer; Stop must not wait for the tool.
+  const model = server((_body, _n, _req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`);
+    chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_w", type: "function", function: { name: "browser_wait", arguments: '{"seconds":20}' } }] } }] });
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+    res.end("data: [DONE]\n\n");
+  });
+  let toolEnded = false;
+  before(async () => {
+    await new Promise<void>((r) => model.s.listen(0, "127.0.0.1", r));
+    agent.setToolRunner(async () => {
+      await new Promise((r) => setTimeout(r, 3_000));
+      toolEnded = true;
+      return { content: [{ type: "text", text: "waited" }] };
+    });
+  });
+  after(() => model.s.close());
+
+  it("ends the run at once, the cut tool answered as stopped", async () => {
+    const run = agent.run({
+      session: "w1",
+      provider: { kind: "openai", apiKey: "", baseUrl: `${model.url()}/v1`, model: "m" },
+      messages: [{ role: "user", content: "wait" }],
+      tools: [{ name: "browser_wait", description: "Wait", input_schema: { type: "object", properties: {} } }],
+    });
+    // Let the tool start, then stop.
+    await new Promise((r) => setTimeout(r, 300));
+    const t0 = Date.now();
+    assert.deepEqual(agent.cancel({ session: "w1" }), { cancelled: true });
+    const r = await run;
+    assert.ok(Date.now() - t0 < 1_000, `stopped in ${Date.now() - t0} ms`);
+    assert.equal(toolEnded, false, "the run did not wait for the tool");
+    assert.equal(r.stop, "cancelled");
+    assert.equal(model.seen.length, 1, "no new request after Stop");
+    const msgs = r.messages as Record<string, unknown>[];
+    assert.deepEqual(msgs.at(-1), { role: "tool", tool_call_id: "call_w", content: `Error: ${agent.STOPPED_TOOL}` });
+    // The chat can work again right away.
+    assert.deepEqual(agent.cancel({ session: "w1" }), { cancelled: false });
+  });
+});

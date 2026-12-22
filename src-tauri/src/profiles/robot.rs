@@ -154,6 +154,25 @@ fn clean(mut t: Task) -> Task {
 
 /* ------------------------------------------------------------ API */
 
+/// Reads robots.json again after a backup was restored into it. A time
+/// missed meanwhile moves on to the next one: a restore starts no run.
+pub(crate) fn reload() {
+  match std::fs::read(tasks_file()).map_err(anyhow::Error::from).and_then(|b| Ok(serde_json::from_slice::<Tasks>(&b)?)) {
+    Ok(mut t) => {
+      let now = Utc::now();
+      for task in t.tasks.iter_mut().filter(|t| t.enabled) {
+        if task.next_run_at.is_none_or(|n| n <= now) {
+          task.next_run_at = next_run(&task.schedule, now);
+        }
+      }
+      let _ = save(&t);
+      *TASKS.lock() = t;
+    }
+    Err(e) => tracing::warn!("robots.json is unreadable: {e}"),
+  }
+  emit();
+}
+
 pub fn init() {
   if let Ok(bytes) = std::fs::read(tasks_file()) {
     match serde_json::from_slice::<Tasks>(&bytes) {
@@ -427,8 +446,11 @@ async fn run_one(t: &Task, p: &Profile, active: &Arc<Active>) -> Entry {
   }
   if opened_here {
     set("closing");
-    if let Err(err) = launcher::close(&p.id).await {
-      tracing::warn!(profile = p.id, "cookie robot could not close the profile: {err:#}");
+    // Done means put away: clear-on-close and re-sealing have finished.
+    match launcher::close_and_wait(&p.id, 60).await {
+      Ok(true) => {}
+      Ok(false) => tracing::warn!(profile = p.id, "cookie robot: the profile is still closing after 60 s"),
+      Err(err) => tracing::warn!(profile = p.id, "cookie robot could not close the profile: {err:#}"),
     }
   }
   e.finished_at = Some(Utc::now());

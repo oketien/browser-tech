@@ -27,6 +27,16 @@ pub struct Scope {
   pub profiles: Option<HashSet<String>>,
   /// "mcp" or "agent".
   pub source: String,
+  /// Recipe runs this call started: the agent's Stop cancels them.
+  pub started: std::sync::Arc<parking_lot::Mutex<Started>>,
+}
+
+/// What a tool call started, for the agent's Stop.
+#[derive(Debug, Default)]
+pub struct Started {
+  /// Stop was pressed: start nothing more.
+  pub stopped: bool,
+  pub runs: Vec<String>,
 }
 
 /// A tool's answer, in MCP's content shape: [{type: "text", text}] and
@@ -526,14 +536,11 @@ async fn run(name: &str, v: &Value, scope: &Scope) -> Result<Output> {
       if runs::is_busy(&p.id) {
         return Err(coded("busy", format!("a recipe run is using \"{}\"; it closes the profile itself", p.name)));
       }
-      launcher::close(&p.id).await?;
-      for _ in 0..240 {
-        if launcher::run_info(&p.id).is_none() {
-          break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+      if launcher::close_and_wait(&p.id, 60).await? {
+        Ok(Output::text(format!("\"{}\" is closed.", p.name)))
+      } else {
+        Ok(Output::text(format!("\"{}\" is still closing (its data is being put away); wait a little before using it again.", p.name)))
       }
-      Ok(Output::text(format!("\"{}\" is closed.", p.name)))
     }
     "browser_tabs" => {
       let p = running(&v["profile"], scope)?;
@@ -655,7 +662,17 @@ async fn run(name: &str, v: &Value, scope: &Scope) -> Result<Output> {
         source: scope.source.clone(),
         ..Default::default()
       };
-      let id = runs::start(req)?;
+      // The app's agent cancels it when the user presses Stop (agent::host);
+      // the lock makes a Stop that comes while it starts see it.
+      let id = {
+        let mut started = scope.started.lock();
+        if started.stopped {
+          return Err(coded("cancelled", "the agent was stopped"));
+        }
+        let id = runs::start(req)?;
+        started.runs.push(id.clone());
+        id
+      };
       let wait = v["wait_seconds"].as_u64().unwrap_or(300).min(1800);
       let end = std::time::Instant::now() + Duration::from_secs(wait);
       let mut r = runs::get(&id)?;

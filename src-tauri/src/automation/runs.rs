@@ -527,8 +527,12 @@ async fn run_one(run_id: &str, recipe: &Recipe, req: &RunRequest, p: &Profile, r
   }
   if opened_here && !req.keep_open {
     update(active, &p.id, |x| x.state = "closing".into());
-    if let Err(err) = launcher::close(&p.id).await {
-      tracing::warn!(profile = p.id, "could not close the profile after a recipe: {err:#}");
+    // "done" means the profile is down: the next run, a start or a delete on
+    // it right after must not find it still closing.
+    match launcher::close_and_wait(&p.id, 60).await {
+      Ok(true) => {}
+      Ok(false) => tracing::warn!(profile = p.id, "the profile was still closing a minute after a recipe"),
+      Err(err) => tracing::warn!(profile = p.id, "could not close the profile after a recipe: {err:#}"),
     }
   }
   log_history(&p.id, "recipe", json!({ "recipe": recipe.name, "ok": error.is_none() && !was_cancelled, "error": error }));

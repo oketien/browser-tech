@@ -80,8 +80,6 @@ type KeyCache = HashMap<(String, i64), Arc<SpaceKey>>;
 static KEYS: Lazy<Mutex<KeyCache>> = Lazy::new(|| Mutex::new(HashMap::new()));
 /// The same keys, raw, to seal them to a new team member.
 static RAW: Lazy<Mutex<HashMap<(String, i64), Key>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-/// When a local change was first seen, for "the newer one wins".
-static DIRTY_SINCE: Lazy<Mutex<HashMap<String, DateTime<Utc>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 pub fn forget_keys() {
   KEYS.lock().clear();
@@ -193,7 +191,57 @@ pub fn kind_on(cfg: &Config, kind: &str) -> bool {
 }
 
 fn skipped(ctx: &Ctx, cfg: &Config, kind: &str, id: &str) -> bool {
-  ctx.team.is_none() && matches!(kind, "profile" | "preview" | "data") && cfg.skip_profiles.iter().any(|s| s == id)
+  skipped_in(ctx.scope(), cfg, kind, id)
+}
+
+fn skipped_in(scope: Option<&str>, cfg: &Config, kind: &str, id: &str) -> bool {
+  scope.is_none() && matches!(kind, "profile" | "preview" | "data") && cfg.skip_profiles.iter().any(|s| s == id)
+}
+
+/// Is this the thing as it was last synced (nothing to send)?
+fn synced(rec: &Rec, hash: &str) -> bool {
+  !rec.d && rec.v > 0 && rec.h == hash
+}
+
+/// Did this device edit an object later than the other side? `mine`: when
+/// the edit here was made; `theirs`: when the other edit reached the server
+/// (no later than it was made). None when this device's time is not known.
+fn local_is_later(mine: Option<DateTime<Utc>>, theirs: &str) -> Option<bool> {
+  let theirs = DateTime::parse_from_rfc3339(theirs).ok()?.with_timezone(&Utc);
+  Some(mine? > theirs)
+}
+
+/// Note when this device changed what it has not sent yet, without asking
+/// the server (so offline too): `at`, the first local change since the last
+/// look. What already has a time keeps it. The caller holds the pass lock.
+pub fn note_edits(at: DateTime<Utc>) {
+  let cfg = config();
+  for space in super::space_ids() {
+    let mut st = state::load(&space);
+    let scope = match st.personal {
+      Some(true) => None,
+      Some(false) => Some(space.as_str()),
+      // Not synced since an update: the server says whose space it is.
+      None => continue,
+    };
+    let mut noted = false;
+    for item in local::snapshot(&cfg, scope) {
+      if !kind_on(&cfg, item.kind) || skipped_in(scope, &cfg, item.kind, &item.id) {
+        continue;
+      }
+      let key = item.key();
+      if st.edited.contains_key(&key) || synced(&st.objects.get(&key).cloned().unwrap_or_default(), &item.hash()) {
+        continue;
+      }
+      st.edited.insert(key, at);
+      noted = true;
+    }
+    if noted {
+      if let Err(e) = state::save(&space, &st) {
+        tracing::warn!("could not note the time of an edit: {e:#}");
+      }
+    }
+  }
 }
 
 /// An object from the server, opened.
@@ -202,6 +250,8 @@ pub struct Remote {
   pub kind: String,
   pub id: String,
   pub version: i64,
+  /// Its place in the space's change list.
+  pub seq: i64,
   pub deleted: bool,
   pub hidden: bool,
   pub body: Value,
@@ -229,7 +279,7 @@ pub fn open_item(ctx: &Ctx, v: &Value) -> Result<Remote> {
     serde_json::from_slice(&key.open_object(&ctx.space, &kind, &id, &sealed)?)?
   };
   let by = [v["updatedBy"]["name"].as_str().unwrap_or(""), v["device"].as_str().unwrap_or("")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-  Ok(Remote { kind, id, version: v["version"].as_i64().unwrap_or(0), deleted, hidden, body, updated_at: v["updatedAt"].as_str().unwrap_or("").into(), by })
+  Ok(Remote { kind, id, version: v["version"].as_i64().unwrap_or(0), seq: v["seq"].as_i64().unwrap_or(0), deleted, hidden, body, updated_at: v["updatedAt"].as_str().unwrap_or("").into(), by })
 }
 
 fn name_of(kind: &str, body: &Value) -> String {
@@ -322,6 +372,7 @@ async fn moved_elsewhere(ctx: &Ctx, all: &[Ctx], kind: &str, id: &str) -> bool {
 
 async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<Outcome> {
   let mut st = state::load(&ctx.space);
+  st.personal = Some(ctx.team.is_none());
   let mut out = Outcome { again: false, pulled: 0, pushed: 0 };
 
   // 1. What changed on the server.
@@ -414,17 +465,37 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
         Some(l) if changed_here && !l.lazy && !has_files(kind) => {
           let base = state::read_base(&ctx.space, &key);
           // Never synced here (a device joining): the account's copy wins,
-          // quietly. Otherwise the side changed last wins what both changed.
+          // quietly. Otherwise the later edit wins what both changed: when
+          // it was made here against when the other reached the server.
+          // When this device's time is not known, the other side wins.
           let first = rec.v == 0 && base.is_none();
-          let prefer_local = !first && DIRTY_SINCE.lock().get(&key).is_none_or(|t| t.to_rfc3339() > r.updated_at);
+          let prefer_local = !first && local_is_later(st.edited.get(&key).copied(), &r.updated_at) == Some(true);
           let m = merge::merge3(base.as_ref(), &l.body, &r.body, prefer_local);
+          let (mut v, mut other) = (r.version, r.version);
+          let mut aside = false;
           if !m.conflicts.is_empty() && !first {
-            st.add_conflict(conflict(&key, name_of(kind, &m.value), m.conflicts, if prefer_local { "local" } else { "remote" }, r.version, &r.by));
+            if !prefer_local {
+              // This device's copy goes up as a version of its own before
+              // the merged one goes over it: it stays in the history, and
+              // the conflict list offers it back.
+              match set_aside(ctx, l, r.version).await {
+                Aside::Kept(x) => (v, other, aside) = (x, x, true),
+                Aside::Refused => {}
+                Aside::Failed => {
+                  // Merged on a later pass, which reads the change again.
+                  st.seq = st.seq.min(r.seq - 1).max(0);
+                  out.again = true;
+                  continue;
+                }
+              }
+            }
+            st.add_conflict(conflict(&key, name_of(kind, &m.value), m.conflicts, if prefer_local { "local" } else { "remote" }, other, &r.by));
           }
-          let same = merge::hash(&m.value) == merge::hash(&r.body);
+          let same = !aside && merge::hash(&m.value) == merge::hash(&r.body);
           ups.push((r.id.clone(), m.value));
-          st.objects.insert(key.clone(), Rec { v: r.version, h: String::new(), d: false });
-          state::write_base(&ctx.space, &key, &r.body);
+          st.objects.insert(key.clone(), Rec { v, h: String::new(), d: false });
+          // The base is what the server has now.
+          state::write_base(&ctx.space, &key, if aside { &l.body } else { &r.body });
           if same {
             // Nothing of this device's survived: no need to send it back.
             applied.insert(key);
@@ -433,8 +504,7 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
         _ => {
           if loc.is_some() && changed_here && rec.v > 0 {
             // Pictures and files do not merge: the newer side wins.
-            let local_newer = DIRTY_SINCE.lock().get(&key).is_some_and(|t| t.to_rfc3339() > r.updated_at);
-            if local_newer {
+            if local_is_later(st.edited.get(&key).copied(), &r.updated_at) == Some(true) {
               st.objects.insert(key.clone(), Rec { v: r.version, h: String::new(), d: false });
               st.add_conflict(conflict(&key, name_of(kind, &r.body), vec![String::new()], "local", r.version, &r.by));
               continue;
@@ -523,16 +593,14 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
       continue;
     }
     let rec = st.objects.get(&key).cloned().unwrap_or_default();
-    let hash = item.hash();
-    if !rec.d && rec.v > 0 && rec.h == hash {
-      DIRTY_SINCE.lock().remove(&key);
+    if synced(&rec, &item.hash()) {
+      st.edited.remove(&key);
       continue;
     }
-    DIRTY_SINCE.lock().entry(key.clone()).or_insert_with(Utc::now);
     match push(ctx, &mut st, item, &rec).await {
       Ok(true) => {
         out.pushed += 1;
-        DIRTY_SINCE.lock().remove(&key);
+        st.edited.remove(&key);
       }
       Ok(false) => out.again = true,
       Err(e) => {
@@ -541,6 +609,8 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
       }
     }
   }
+  // Edit times of what is no longer here.
+  st.edited.retain(|k, _| seen.contains(k));
   // Deleted here.
   let gone: Vec<(String, Rec)> = st
     .objects
@@ -612,11 +682,19 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
         continue;
       }
       let key = local::key_of("data", &id);
-      if !full && !super::take_dirty(&id) && st.objects.contains_key(&key) {
+      let changed = full || super::take_dirty(&id) || !st.objects.contains_key(&key);
+      // A profile closed while its data could not go up (or whose open
+      // failed) still holds its lock here: looked at every pass until it
+      // lets go.
+      if !changed && !super::is_held(&id) {
         continue;
       }
       let _guard = super::data_guard(&id).lock_owned().await;
-      match data_push(ctx, &mut st, &id, &folder, &engine).await {
+      let res = if changed { data_push(ctx, &mut st, &id, &folder, &engine).await } else { Ok(false) };
+      // Sent (or nothing to send), or newer elsewhere: nothing here to
+      // keep the profile for.
+      let release = super::is_held(&id) && res.as_ref().map_or_else(newer_elsewhere, |_| true);
+      match res {
         Ok(true) => out.pushed += 1,
         Ok(false) => {}
         Err(e) => {
@@ -626,6 +704,9 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
         }
       }
       state::save(&ctx.space, &st)?;
+      if release && !profiles::is_running(&id) {
+        unlock(ctx, &id, false).await;
+      }
     }
   }
   state::save(&ctx.space, &st)?;
@@ -681,6 +762,32 @@ async fn push(ctx: &Ctx, st: &mut SpaceState, item: &Item, rec: &Rec) -> Result<
   }
 }
 
+enum Aside {
+  /// Sent: the version that holds this device's copy.
+  Kept(i64),
+  /// The space does not take changes from this person: nothing to keep.
+  Refused,
+  /// Not sent now (changed again meanwhile, or out of reach).
+  Failed,
+}
+
+/// Send this device's copy of an object that lost a conflict as a version
+/// of its own, on top of `base` (the other side's), before the merged copy
+/// goes over it. Objects that merge have no files and are never lazy.
+async fn set_aside(ctx: &Ctx, item: &Item, base: i64) -> Aside {
+  let Ok(bytes) = serde_json::to_vec(&item.body) else { return Aside::Failed };
+  let sealed = ctx.key.seal_object(&ctx.space, item.kind, &item.id, &bytes);
+  let req = json!({ "baseVersion": base, "body": crypto::b64(&sealed), "keyVersion": ctx.key_version, "blobs": [], "folder": item.folder, "action": "conflict" });
+  match ctx.api.put(&format!("/spaces/{}/objects/{}/{}", ctx.space, item.kind, item.id), req).await {
+    Ok(v) => Aside::Kept(v["version"].as_i64().unwrap_or(base + 1)),
+    Err(e) if e.is("forbidden") => Aside::Refused,
+    Err(e) => {
+      tracing::info!(object = %item.key(), "could not keep this device's copy of a conflict yet: {}", super::api_error(e));
+      Aside::Failed
+    }
+  }
+}
+
 /// The team did not take a change (the person's role or folders do not
 /// allow it): the team's copy comes back here, or what was never the team's
 /// goes back to the account's own space.
@@ -732,8 +839,25 @@ pub async fn data_push(ctx: &Ctx, st: &mut SpaceState, id: &str, folder: &str, e
   if push(ctx, st, &item, &rec).await? {
     Ok(true)
   } else {
-    Err(anyhow!("the browser data changed on another device meanwhile"))
+    Err(NewerElsewhere.into())
   }
+}
+
+/// The server has browser data newer than what this device last took: the
+/// next pass brings it in (and keeps this device's as a version).
+#[derive(Debug)]
+pub struct NewerElsewhere;
+
+impl std::fmt::Display for NewerElsewhere {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("the browser data changed on another device meanwhile")
+  }
+}
+
+impl std::error::Error for NewerElsewhere {}
+
+fn newer_elsewhere(e: &anyhow::Error) -> bool {
+  e.is::<NewerElsewhere>()
 }
 
 /// Browser data from another device. `starting`: the profile is being
@@ -874,6 +998,12 @@ pub async fn before_launch(a: &Account, id: &str) -> Result<()> {
 
 /// After it closed: send its data, then free the lock. `failed`: the
 /// browser never started (the open does not count in the team's usage).
+///
+/// When the data cannot go up (offline, or a failure), the lock stays to
+/// guard the newest data, which is here; it is no longer renewed (it runs
+/// out by itself) and the pass that sends the data frees it. When the
+/// server has newer data (another device took the profile over), there is
+/// nothing to guard: the lock goes now and the next pass merges.
 pub async fn after_close(a: &Account, id: &str, failed: bool) -> Result<()> {
   let cfg = config();
   let team = profiles::get(id).ok().and_then(|p| p.team);
@@ -887,18 +1017,33 @@ pub async fn after_close(a: &Account, id: &str, failed: bool) -> Result<()> {
         let res = data_push(&ctx, &mut st, id, &p.group_id.clone().unwrap_or_default(), &p.engine).await;
         super::set_activity(None);
         state::save(&ctx.space, &st)?;
-        if let Err(e) = res {
-          super::mark_dirty(id);
-          // Keep the lock: it runs out by itself, and the data is newest here.
-          return Err(e);
+        match res {
+          Ok(_) => {}
+          Err(e) if newer_elsewhere(&e) => {
+            super::mark_dirty(id);
+            tracing::info!(profile = id, "newer browser data on the server; it comes in with the next sync");
+          }
+          Err(e) => {
+            super::mark_dirty(id);
+            return Err(e);
+          }
         }
       }
     }
   }
-  let q = if failed { "?failed=true" } else { "" };
-  let _ = ctx.api.delete(&format!("/spaces/{}/locks/{id}{q}", ctx.space)).await;
-  super::held(id, false);
+  unlock(&ctx, id, failed).await;
   Ok(())
+}
+
+/// Let go of a profile's lock: it is no longer open here. Only this
+/// session's lock goes (not one another device took meanwhile).
+async fn unlock(ctx: &Ctx, id: &str, failed: bool) {
+  let q = if failed { "?failed=true" } else { "" };
+  if let Err(e) = ctx.api.delete(&format!("/spaces/{}/locks/{id}{q}", ctx.space)).await {
+    // Not renewed any more: it runs out by itself.
+    tracing::info!(profile = id, "could not free the sync lock: {e}");
+  }
+  super::held(id, false);
 }
 
 pub fn is_offline(e: &anyhow::Error) -> bool {
@@ -929,5 +1074,51 @@ mod tests {
     assert!(limited.can_file("a") && !limited.can_file("b") && !limited.can_file(""));
     assert!(!team("viewer", &[]).can_file(""));
     assert!(team("admin", &[]).manages() && !team("member", &[]).manages());
+  }
+
+  #[test]
+  fn the_later_edit_wins_and_an_unknown_time_does_not() {
+    let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+    // The server's stamps: milliseconds, "Z".
+    let theirs = "2026-12-22T10:00:02.500Z";
+    // Edited here offline before the other side's edit reached the server.
+    assert_eq!(local_is_later(Some(at("2026-12-22T10:00:00Z")), theirs), Some(false));
+    assert_eq!(local_is_later(Some(at("2026-12-22T10:00:02.400+00:00")), theirs), Some(false));
+    assert_eq!(local_is_later(Some(at("2026-12-22T10:00:02.600+00:00")), theirs), Some(true));
+    // Another zone, same moment order.
+    assert_eq!(local_is_later(Some(at("2026-12-22T17:00:05+07:00")), theirs), Some(true));
+    // Not known here, or a stamp that does not read: neither side assumed later.
+    assert_eq!(local_is_later(None, theirs), None);
+    assert_eq!(local_is_later(Some(at("2026-12-22T10:00:00Z")), ""), None);
+  }
+
+  #[test]
+  fn edit_times_survive_in_the_state_and_old_state_still_reads() {
+    let old: state::SpaceState = serde_json::from_str(r#"{"seq":5,"objects":{"profile/p":{"v":2,"h":"x","d":false}}}"#).unwrap();
+    assert!(old.edited.is_empty() && old.personal.is_none());
+    let mut st = old.clone();
+    let t = Utc::now();
+    st.edited.insert("profile/p".into(), t);
+    st.personal = Some(true);
+    let back: state::SpaceState = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+    assert_eq!(back.edited.get("profile/p"), Some(&t));
+    assert_eq!(back.personal, Some(true));
+  }
+
+  #[test]
+  fn synced_means_sent_as_it_is() {
+    assert!(synced(&Rec { v: 3, h: "a".into(), d: false }, "a"));
+    assert!(!synced(&Rec { v: 3, h: "a".into(), d: false }, "b"));
+    assert!(!synced(&Rec { v: 0, h: "a".into(), d: false }, "a"), "never sent");
+    assert!(!synced(&Rec { v: 3, h: "a".into(), d: true }, "a"), "deleted there, kept here");
+  }
+
+  #[test]
+  fn newer_data_elsewhere_is_told_apart() {
+    let e: anyhow::Error = NewerElsewhere.into();
+    assert!(newer_elsewhere(&e));
+    assert!(newer_elsewhere(&e.context("closing")), "still known under a context");
+    assert!(!newer_elsewhere(&anyhow!("[sync_offline] no route")));
+    assert_eq!(NewerElsewhere.to_string(), "the browser data changed on another device meanwhile");
   }
 }

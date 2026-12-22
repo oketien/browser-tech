@@ -129,6 +129,17 @@ pub fn redact(input: &str) -> String {
   out
 }
 
+/// The file the logger writes to at `now`. tracing-appender's daily rotation
+/// names files by the UTC date, not the local one: east of UTC (Vietnam,
+/// UTC+7) the two differ from local midnight until 07:00.
+fn file_name_at(now: chrono::DateTime<chrono::Utc>) -> String {
+  format!("{FILE_PREFIX}.{}", now.format("%Y-%m-%d"))
+}
+
+fn current_file_name() -> String {
+  file_name_at(chrono::Utc::now())
+}
+
 /// Log files from before a secret was known (or before a rule existed) are
 /// read again once and rewritten without it. Today's file is left: the
 /// logger is writing to it.
@@ -138,7 +149,7 @@ pub fn scrub_old_files() {
   if marker.exists() {
     return;
   }
-  let today = format!("{FILE_PREFIX}.{}", chrono::Local::now().format("%Y-%m-%d"));
+  let today = current_file_name();
   let mut changed = 0;
   if let Ok(entries) = std::fs::read_dir(&dir) {
     for entry in entries.flatten() {
@@ -346,13 +357,14 @@ pub fn prune(days: u32) {
 }
 
 pub fn clear_files() -> usize {
-  let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+  let today = current_file_name();
   let mut removed = 0;
   for entry in std::fs::read_dir(&paths::get().logs_dir).into_iter().flatten().flatten() {
     let name = entry.file_name().to_string_lossy().into_owned();
-    // Today's file is open for writing; empty it instead of deleting it.
+    // Today's file is open for writing; empty it instead of deleting it
+    // (deleted, the logger would go on writing into a file no one can see).
     if name.starts_with(FILE_PREFIX) {
-      if name.ends_with(&today) {
+      if name == today {
         let _ = std::fs::write(entry.path(), b"");
       } else if std::fs::remove_file(entry.path()).is_ok() {
         removed += 1;
@@ -365,7 +377,20 @@ pub fn clear_files() -> usize {
 
 #[cfg(test)]
 mod tests {
-  use super::redact;
+  use super::{file_name_at, redact, FILE_PREFIX};
+
+  #[test]
+  fn the_current_file_follows_the_utc_date_like_the_appender() {
+    use chrono::TimeZone;
+    // 06:30 on the 23rd in Vietnam is still the 22nd in UTC.
+    let hanoi = chrono::FixedOffset::east_opt(7 * 3600).unwrap();
+    let local = hanoi.with_ymd_and_hms(2026, 12, 23, 6, 30, 0).unwrap();
+    assert_eq!(file_name_at(local.with_timezone(&chrono::Utc)), format!("{FILE_PREFIX}.2026-12-22"));
+    // 20:00 on the 22nd at UTC-12 is already the 23rd in UTC.
+    let west = chrono::FixedOffset::west_opt(12 * 3600).unwrap();
+    let local = west.with_ymd_and_hms(2026, 12, 22, 20, 0, 0).unwrap();
+    assert_eq!(file_name_at(local.with_timezone(&chrono::Utc)), format!("{FILE_PREFIX}.2026-12-23"));
+  }
 
   #[test]
   fn redacts_url_credentials() {

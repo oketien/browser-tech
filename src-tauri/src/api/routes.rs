@@ -93,12 +93,20 @@ pub fn router(ctx: Arc<Ctx>) -> Router {
     .route("/api/v1/tasks", get(list_tasks))
     .route("/api/v1/tasks/{id}/run", post(run_task))
     .route("/mcp", post(super::mcp::handle).get(super::mcp::no_stream).delete(super::mcp::no_stream))
+    // After the routes: it applies to those already added.
+    .method_not_allowed_fallback(method_not_allowed)
     .fallback(not_found)
     .with_state(ctx)
 }
 
 async fn not_found() -> ApiError {
   ApiError::new(StatusCode::NOT_FOUND, "not_found", "no such route; GET /api/v1 lists them")
+}
+
+/// A known route with another method: the same JSON error as every other one
+/// (axum's own 405 has an empty body).
+async fn method_not_allowed() -> ApiError {
+  ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "this route does not take that method; GET /api/v1 lists each route's methods")
 }
 
 /// A JSON body, or {} when there is none.
@@ -211,9 +219,10 @@ pub(crate) async fn create_profiles_value(mut b: Value) -> Result<Value, ApiErro
     Value::Object(meta)
   };
   shorthand(&mut input["settings"])?;
-  if input["settings"].get("engine").is_none() {
-    input["settings"]["engine"] = json!(settings::get().default_engine);
-  }
+  input["settings"]["engine"] = match input["settings"].get("engine").filter(|e| !e.is_null()) {
+    Some(e) => json!(engine_of(e)?),
+    None => json!(settings::get().default_engine),
+  };
   if input["settings"].get("os").is_none() {
     input["settings"]["os"] = json!("auto");
   }
@@ -230,8 +239,27 @@ async fn get_profile(Path(id): Path<String>) -> ApiResult {
   Ok(Json(profiles::view(&profiles::get(&id)?)))
 }
 
+/// The engine a script names, in any case. Anything else is refused: the
+/// profile store would quietly turn it into a Camouwolf profile.
+fn engine_of(v: &Value) -> Result<String, ApiError> {
+  let name = v.as_str().map(|s| s.trim().to_lowercase()).unwrap_or_default();
+  if profiles::ENGINES.contains(&name.as_str()) {
+    Ok(name)
+  } else {
+    Err(ApiError::bad(format!("unknown engine {v}: use {}", profiles::ENGINES.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(" or "))))
+  }
+}
+
 async fn patch_profile(Path(id): Path<String>, b: Bytes) -> ApiResult {
   let mut patch = body(&b)?;
+  // The engine is not changed by a patch (the app's "Switch browser engine"
+  // moves the data and makes a new fingerprint); sending the profile's own back is fine.
+  if let Some(e) = patch.get("engine").filter(|e| !e.is_null()) {
+    let engine = engine_of(e)?;
+    if engine != profiles::get(&id)?.engine {
+      return Err(ApiError::bad("a profile's engine cannot be changed through the API; use “Switch browser engine” in the app"));
+    }
+  }
   shorthand(&mut patch)?;
   Ok(Json(profiles::update(&id, patch).await?))
 }
@@ -291,14 +319,8 @@ async fn start(Path(id): Path<String>, b: Bytes) -> ApiResult {
 /// Closes the profile and waits until its data is put away, so it can open again at once.
 async fn stop(Path(id): Path<String>) -> ApiResult {
   profiles::get(&id)?;
-  launcher::close(&id).await?;
-  for _ in 0..240 {
-    if launcher::run_info(&id).is_none() {
-      return Ok(Json(json!({ "id": id, "stopped": true })));
-    }
-    tokio::time::sleep(Duration::from_millis(250)).await;
-  }
-  Ok(Json(json!({ "id": id, "stopped": false })))
+  let stopped = launcher::close_and_wait(&id, 60).await?;
+  Ok(Json(json!({ "id": id, "stopped": stopped })))
 }
 
 async fn kill(Path(id): Path<String>) -> ApiResult {
@@ -334,11 +356,24 @@ async fn running() -> ApiResult {
 async fn stop_all() -> ApiResult {
   let ids: Vec<String> = profiles::list().into_iter().filter(|p| p["running"].as_bool() == Some(true)).filter_map(|p| p["id"].as_str().map(str::to_string)).collect();
   let mut set = tokio::task::JoinSet::new();
-  for id in ids.clone() {
-    set.spawn(async move { launcher::close(&id).await });
+  for id in ids {
+    set.spawn(async move {
+      let r = launcher::close_and_wait(&id, 60).await;
+      (id, r)
+    });
   }
-  while set.join_next().await.is_some() {}
-  Ok(Json(json!({ "stopped": ids })))
+  // Like POST /profiles/{id}/stop: the answer comes once each profile is down,
+  // so the next call on it (edit, start, delete) does not find it closing.
+  let (mut stopped, mut failed) = (Vec::new(), Vec::new());
+  while let Some(joined) = set.join_next().await {
+    match joined {
+      Ok((id, Ok(true))) => stopped.push(json!(id)),
+      Ok((id, Ok(false))) => failed.push(json!({ "id": id, "error": "still closing after 60 s" })),
+      Ok((id, Err(e))) => failed.push(json!({ "id": id, "error": crate::logging::redact(&format!("{e:#}")) })),
+      Err(e) => tracing::warn!("closing a profile failed: {e}"),
+    }
+  }
+  Ok(Json(json!({ "stopped": stopped, "failed": failed })))
 }
 
 /* ------------------------------------------------------------ data */
@@ -352,7 +387,8 @@ async fn cookies(Path(id): Path<String>, Query(q): Q) -> ApiResult {
 async fn set_cookies(Path(id): Path<String>, b: Bytes) -> ApiResult {
   let b = body(&b)?;
   let w: sitedata::CookieWrite = if let Some(text) = b.get("text").and_then(Value::as_str) {
-    let set = engine::get().call("transfer.parseCookies", json!({ "text": text }), Duration::from_secs(60)).await.map_err(ApiError::from)?;
+    // With its code: unreadable text (bad_cookies) is the caller's mistake, a 400.
+    let set = engine::get().call_coded("transfer.parseCookies", json!({ "text": text }), Duration::from_secs(60)).await.map_err(ApiError::from)?;
     if set.as_array().is_none_or(Vec::is_empty) {
       return Err(ApiError::bad("no cookies found in the text"));
     }
@@ -570,9 +606,15 @@ async fn list_tasks() -> ApiResult {
   Ok(Json(tasks::list()))
 }
 
+/// A recipe task answers with its run (GET /runs/{id} follows it); an AI agent
+/// task with the chat it started, which is not a run.
 async fn run_task(Path(id): Path<String>) -> ApiResult {
-  let run = tasks::start(&id, "api")?;
-  Ok(Json(serde_json::to_value(runs::get(&run)?).unwrap_or_default()))
+  let kind = tasks::kind_of(&id);
+  let started = tasks::start(&id, "api")?;
+  if kind.as_deref() == Some("agent") {
+    return Ok(Json(json!({ "started": true, "kind": "agent", "taskId": id, "chatId": started })));
+  }
+  Ok(Json(serde_json::to_value(runs::get(&started)?).unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -598,5 +640,53 @@ mod tests {
     assert_eq!(body(&Bytes::from_static(b"")).unwrap(), json!({}));
     assert_eq!(body(&Bytes::from_static(b" \n")).unwrap(), json!({}));
     assert!(body(&Bytes::from_static(b"{nope")).is_err());
+  }
+
+  #[test]
+  fn engines_are_named_exactly() {
+    assert_eq!(engine_of(&json!("camoucat")).unwrap(), "camoucat");
+    assert_eq!(engine_of(&json!(" Camouwolf ")).unwrap(), "camouwolf");
+    for bad in [json!("netscape"), json!("camoucatt"), json!(""), json!(3)] {
+      let e = engine_of(&bad).unwrap_err();
+      assert_eq!((e.status, e.code.as_str()), (StatusCode::BAD_REQUEST, "bad_request"), "{bad}");
+    }
+  }
+
+  #[tokio::test]
+  async fn an_unknown_engine_makes_no_profile() {
+    // Refused before anything is written (the store would turn it into Camouwolf).
+    let e = create_profiles_value(json!({ "name": "Netscape?", "engine": "netscape" })).await.unwrap_err();
+    assert_eq!(e.status, StatusCode::BAD_REQUEST);
+    assert!(e.message.contains("unknown engine \"netscape\""), "{}", e.message);
+    let e = create_profiles_value(json!({ "settings": { "name": "X", "engine": "Firefox" }, "count": 2 })).await.unwrap_err();
+    assert_eq!(e.status, StatusCode::BAD_REQUEST);
+  }
+
+  /// One raw HTTP/1.1 request to the router: (status line, headers and body).
+  async fn raw(method: &str, path: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = router(Arc::new(Ctx { port, token: "t".into() }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    server.abort();
+    out
+  }
+
+  #[tokio::test]
+  async fn a_wrong_method_gets_a_json_error() {
+    for (method, path) in [("PUT", "/api/v1/status"), ("DELETE", "/api/v1/groups"), ("PUT", "/api/v1/profiles"), ("GET", "/api/v1/stop-all")] {
+      let r = raw(method, path).await;
+      assert!(r.starts_with("HTTP/1.1 405"), "{method} {path}: {r}");
+      assert!(r.to_ascii_lowercase().contains("content-type: application/json"), "{method} {path}: {r}");
+      assert!(r.contains(r#""code":"method_not_allowed""#), "{method} {path}: {r}");
+    }
+    // A route that does not exist is still a 404.
+    let r = raw("GET", "/api/v1/nothing-here").await;
+    assert!(r.starts_with("HTTP/1.1 404") && r.contains(r#""code":"not_found""#), "{r}");
   }
 }

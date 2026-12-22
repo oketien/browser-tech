@@ -15,15 +15,19 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { NewBrowser as NewCatBrowser } from "camoucore/camoucat/sync_api.js";
 import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
+import { attach as attachHumanize } from "camoucore/camoucat/_humanize_playwright.js";
+import * as catUtils from "camoucore/camoucat/utils.js";
+import { chunkCodePoints, configJson } from "camoucore/launcher/utils.js";
 import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
-import { BROWSERS_DIR, DATA_DIR, TMP_DIR } from "./config.js";
+import { BROWSERS_DIR, DATA_DIR, portableBrowserEnv, TMP_DIR } from "./config.js";
 import * as bookmarks from "./bookmarks.js";
 import * as relay from "./relay.js";
 import * as links from "./links.js";
 import * as tunnels from "./tunnels.js";
 import * as transfer from "./transfer.js";
-import { ensureWolfAddons } from "./browsers.js";
+import { damagedBuild, ensureWolfAddons } from "./browsers.js";
 import { ensureModel } from "fpgen-js";
+import * as fingerprint from "./fingerprint.js";
 import { properties } from "./fingerprint.js";
 import { log, notify, RpcError } from "./rpc.js";
 
@@ -99,6 +103,8 @@ interface Session {
   startedAt: number;
   /** The close was asked for (by the app), not the user closing the window. */
   closing: boolean;
+  /** The build's browser it runs: the build is in use until the session has fully ended. */
+  executable: string;
   userDataDir: string;
   ephemeralDir: string | null;
   screenshotFile: string | null;
@@ -121,6 +127,12 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+/** Sessions that ended whose browser processes may still be exiting (finish
+ * waits for them): their folder and their build are still in use. */
+const ending = new Map<string, { s: Session; done: Promise<void> }>();
+/** How long Playwright waits for a browser to start before it kills it:
+ * shorter than the app's 180 s for profile.launch, so the app hears why. */
+const LAUNCH_TIMEOUT_MS = 120_000;
 /** Chromium's sandbox: unknown until a launch tries it. Ubuntu 23.10+ blocks
  * the user namespaces it needs unless an AppArmor profile allows them. */
 let wolfSandbox: boolean | null = null;
@@ -259,12 +271,11 @@ function rotationOf(v: unknown, first: tunnels.Hop | null): Rotation | null {
   return { everyMs: everyMin * 60_000, pool, url, drop: o.drop !== false, next: 1 };
 }
 
-function bypassOf(v: unknown): string | undefined {
-  const list = strings(v)
+function bypassOf(v: unknown): string[] {
+  return strings(v)
     .map((h) => h.trim().toLowerCase())
     .filter((h) => /^[*a-z0-9.:\-[\]]+$/.test(h))
     .slice(0, 500);
-  return list.length ? list.join(",") : undefined;
 }
 
 /** A URL a start page or "open link" may take: web pages and about:/file: views. */
@@ -328,7 +339,7 @@ function removeQuietly(dir: string | null) {
   }
 }
 
-function prefsFor(engine: EngineId, p: LaunchParams, downloadsDir: string | null): Record<string, unknown> {
+export function prefsFor(engine: EngineId, p: LaunchParams, downloadsDir: string | null): Record<string, unknown> {
   const blockGeo = p.geolocation === "block";
   if (engine === "camouwolf") {
     const prefs: Record<string, unknown> = {
@@ -353,7 +364,21 @@ function prefsFor(engine: EngineId, p: LaunchParams, downloadsDir: string | null
     prefs["browser.download.dir"] = downloadsDir;
     prefs["browser.download.folderList"] = 2;
   }
-  if (blockGeo) prefs["geo.enabled"] = false;
+  // Denied, as for a person who blocked location: the API stays (geo.enabled
+  // false would remove navigator.geolocation, which no ordinary Firefox lacks)
+  // and getCurrentPosition fails with PERMISSION_DENIED.
+  if (blockGeo) prefs["permissions.default.geo"] = 2;
+  if (p.passthrough !== true) {
+    // A profile's canvas is the same at every launch (PLAN 37), and "Off" is
+    // no noise at all: Firefox's own fingerprinting protection randomizes
+    // canvas readback with a key that changes at every launch and for every
+    // site. The noise camoucore adds when it covers the canvas (Auto with a
+    // GPU or OS not this computer's, or On) is its placeholder, which it
+    // appends to these overrides, so it is not turned off with this.
+    for (const pref of ["privacy.baselineFingerprintingProtection.overrides", "privacy.fingerprintingProtection.overrides"]) {
+      prefs[pref] = "-CanvasRandomization,-EfficientCanvasRandomization";
+    }
+  }
   const doh = dohOf(p.doh);
   // 3: DoH only; 5: off (the system resolver, or the proxy's).
   prefs["network.trr.mode"] = doh ? 3 : 5;
@@ -408,9 +433,52 @@ function managedOf(v: unknown): bookmarks.Managed | null {
   return { name, marks: bookmarks.marksOf(o.marks) };
 }
 
+/**
+ * Camoucat with no identity at all ("Use this machine's real identity").
+ * camoucore's Camoucat has no passthrough: without a fingerprint it draws a
+ * random one, for any OS, at every launch. Camoucat with no CAMOU_CONFIG is
+ * this computer's own Firefox; it gets only the add-ons, certificates and the
+ * profile's prefs (CAMOU_PREFS: camoucat.cfg applies them at startup).
+ */
+async function launchOwnFirefox(opts: Record<string, any>, headless: boolean): Promise<BrowserContext> {
+  const executable = String(opts.executable_path);
+  const addons = [...((opts.addons as string[] | undefined) ?? [])];
+  await catUtils.utilsDeps.addDefaultAddons(addons, opts.exclude_addons, executable);
+  const config: Record<string, unknown> = {};
+  if (addons.length) config.addons = addons;
+  if (opts.config?.certificates) config.certificates = opts.config.certificates;
+  const prefs: Record<string, unknown> = {
+    ...(opts.firefox_user_prefs ?? {}),
+    // Written either way: a profile keeps a pref an earlier launch set.
+    "permissions.default.image": opts.block_images === true ? 2 : 1,
+    "media.peerconnection.enabled": opts.block_webrtc !== true,
+    "webgl.disabled": opts.block_webgl === true,
+  };
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries((opts.env as NodeJS.ProcessEnv | undefined) ?? process.env)) {
+    if (v !== undefined && !/^CAMOU_(CONFIG|PREFS)_\d+$/.test(k)) env[k] = v;
+  }
+  if (Object.keys(config).length) env.CAMOU_CONFIG_1 = catUtils.pyJsonDumpsAscii(config);
+  Object.assign(env, catUtils.getPrefEnvVars(prefs));
+  const context = await firefox.launchPersistentContext(String(opts.user_data_dir), {
+    executablePath: executable,
+    headless,
+    proxy: opts.proxy,
+    firefoxUserPrefs: prefs as Record<string, string | number | boolean>,
+    env,
+    timeout: opts.timeout,
+    // The window is this computer's, at its own size.
+    viewport: null,
+  });
+  const hostOs = ({ win: "windows", mac: "macos", lin: "linux" } as const)[catUtils.utilsDeps.osName()];
+  return opts.humanize ? attachHumanize(context, opts.humanize, hostOs) : context;
+}
+
 /** Runs Firefox once, hidden, until it has made places.sqlite. */
 async function createPlaces(opts: Record<string, unknown>, userDataDir: string) {
-  const ctx = await NewCatBrowser(firefox, { ...(opts as object), headless: true, persistent_context: true });
+  const ctx = opts.passthrough
+    ? await launchOwnFirefox(opts, true)
+    : await NewCatBrowser(firefox, { ...(opts as object), headless: true, persistent_context: true });
   try {
     const page = ctx.pages()[0] ?? (await ctx.newPage());
     await page.goto("about:blank").catch(() => undefined);
@@ -423,6 +491,28 @@ async function createPlaces(opts: Record<string, unknown>, userDataDir: string) 
       fs.rmSync(path.join(userDataDir, f), { recursive: true, force: true });
     }
   }
+}
+
+/**
+ * Camoucat's built options with location blocked: no position in its config.
+ * Camoucat hands a page the position its config carries whatever the
+ * permission says, and one gets there without the user: camoucore's GeoIP
+ * (on when the time zone or language follows the IP) adds the exit's, and
+ * the user's own overrides may hold one. The pref (prefsFor) then denies, as
+ * for a person who blocked location.
+ */
+export function withoutPosition(built: Record<string, any>): void {
+  const config = fingerprint.launchedConfig("camoucat", built);
+  const keys = Object.keys(config).filter((k) => k.startsWith("geolocation:"));
+  built.firefoxUserPrefs = { ...(built.firefoxUserPrefs ?? {}), "permissions.default.geo": 2 };
+  if (!keys.length) return;
+  for (const k of keys) delete config[k];
+  const env: Record<string, unknown> = { ...(built.env ?? {}) };
+  for (const k of Object.keys(env)) if (/^CAMOU_CONFIG_\d+$/.test(k)) delete env[k];
+  // Chunked as camoucore chunks it (catUtils.getEnvVars).
+  const size = process.platform === "win32" ? 2047 : 32767;
+  chunkCodePoints(configJson(config), size).forEach((chunk, i) => (env[`CAMOU_CONFIG_${i + 1}`] = chunk));
+  built.env = env;
 }
 
 function geolocationConfig(v: unknown): Record<string, number> | null {
@@ -525,7 +615,9 @@ async function waitGone(dir: string, ms = 10_000) {
 }
 
 function finish(s: Session, state: "closed" | "crashed", reason?: string) {
-  if (!sessions.has(s.id)) return;
+  // This session only: a kill's delayed finish must not end the next session
+  // of the same profile, opened again in the meantime.
+  if (sessions.get(s.id) !== s) return;
   for (const t of s.timers) clearInterval(t);
   sessions.delete(s.id);
   const runSeconds = Math.round((Date.now() - s.startedAt) / 1000);
@@ -535,10 +627,20 @@ function finish(s: Session, state: "closed" | "crashed", reason?: string) {
   // The relay sees every byte (websockets too); the page events only finished requests.
   const traffic = { requests: s.traffic.requests, bytes: relayed ? relayed.up + relayed.down : s.traffic.bytes };
   // The app encrypts or clears the folder on "closed": only once nothing writes to it.
-  void waitGone(s.userDataDir).then(() => {
-    removeQuietly(s.ephemeralDir);
-    emit(s, state, { runSeconds, traffic, ...(reason ? { reason } : {}) });
-  });
+  const done = waitGone(s.userDataDir)
+    .then(() => {
+      removeQuietly(s.ephemeralDir);
+      emit(s, state, { runSeconds, traffic, ...(reason ? { reason } : {}) });
+    })
+    .finally(() => {
+      if (ending.get(s.id)?.s === s) ending.delete(s.id);
+    });
+  ending.set(s.id, { s, done });
+}
+
+/** Builds' browsers in use, by profile: starting, open, or still exiting. */
+export function executablesInUse(): { id: string; executable: string }[] {
+  return [...sessions.values(), ...[...ending.values()].map((e) => e.s)].map((s) => ({ id: s.id, executable: s.executable }));
 }
 
 /* ------------------------------------------------------------ API */
@@ -546,6 +648,11 @@ function finish(s: Session, state: "closed" | "crashed", reason?: string) {
 export async function launch(p: LaunchParams) {
   const id = str(p.id, "id");
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new RpcError("bad profile id", "bad_request");
+  if (sessions.has(id)) throw new RpcError("the profile is already open", "running");
+  // The profile's last browser is still exiting (killed a moment ago): it
+  // holds the folder, and a browser started on it now cannot lock it. Its
+  // "closed" goes out first. Nothing below awaits until the session is set.
+  await ending.get(id)?.done;
   if (sessions.has(id)) throw new RpcError("the profile is already open", "running");
   const engine = engineOf(p.engine);
   const executable = within(BROWSERS_DIR, p.executable, "executable");
@@ -580,8 +687,6 @@ export async function launch(p: LaunchParams) {
   const proxy = proxyOf(p.proxy);
   const certificates = certificatesOf(p.certificates);
   const addons = strings(p.extensions).map((e) => within(DATA_DIR, e, "extension"));
-  const record = passthrough ? null : (JSON.parse(fs.readFileSync(fingerprintFile as string, "utf8")) as Record<string, unknown>);
-  const locale = strings(Array.isArray(p.locale) ? p.locale : typeof p.locale === "string" ? p.locale.split(",") : []);
   const managed = managedOf(p.bookmarks);
   const importFile = optionalWithin(DATA_DIR, p.importFile, "importFile");
   let imported: Record<string, unknown> | null = null;
@@ -620,26 +725,50 @@ export async function launch(p: LaunchParams) {
     exclude_addons: p.adblock === false ? ["UBO"] : [],
     telemetry: !["CAMOUWOLF_TELEMETRY", "CAMOUCAT_TELEMETRY"].some((k) => ["0", "false", "off"].includes((process.env[k] ?? "").toLowerCase())),
   };
-  if (record === null) {
+  if (passthrough) {
+    // camoucore's Camouwolf takes it; its Camoucat has none (it would draw a
+    // random identity), so launchOwnFirefox starts Camoucat without one.
     opts.passthrough = true;
   } else {
-    // A real-device preset (Camoucat) goes in as fingerprint_preset.
-    if (record.$preset) opts.fingerprint_preset = record.$preset;
-    else opts.fingerprint = record;
-    if (typeof p.os === "string" && p.os) opts.os = p.os;
-    if (p.geoip === true) opts.geoip = true;
-    if (locale.length) opts.locale = locale.length === 1 ? locale[0] : locale;
+    // The record, its kept identity, the OS, languages and canvas noise are
+    // added once the session is set (fingerprint.launchIdentity): giving an
+    // older record its identity takes a moment.
+    // Always a decision, never left out: camoucore's Camoucat turns GeoIP on
+    // by itself for a proxied launch without one (it misreads a position set
+    // by hand as missing), then looks the exit IP up through the proxy and
+    // downloads the database inside the launch. The app decided already
+    // (launcher.rs: only values left on Auto, and only with the database).
+    opts.geoip = p.geoip === true;
     if (Object.keys(config).length) opts.config = config;
-    if (typeof p.canvasNoise === "boolean") opts.canvas_noise = p.canvasNoise;
   }
   if (remoteDebugging) {
     // Port 0: Chromium picks a free one and writes it to DevToolsActivePort.
     opts.args = ["--remote-debugging-port=0"];
     fs.rmSync(path.join(userDataDir, "DevToolsActivePort"), { force: true });
   }
-  if (engine === "camouwolf") opts.chromium_prefs = prefs;
-  else opts.firefox_user_prefs = prefs;
+  if (engine === "camouwolf") {
+    opts.chromium_prefs = prefs;
+    // camoucore grants the position GeoIP gives (geolocation:* keys) through
+    // Playwright's geolocation option and permission, which win over the
+    // blocking content setting. The key present but empty keeps it from
+    // adding either (camouwolf contextDefaults), so the setting refuses.
+    if (p.geolocation === "block") opts.geolocation = undefined;
+  } else {
+    opts.firefox_user_prefs = prefs;
+    // A profile last run by a newer Camoucat build makes Firefox stop at its
+    // "you've launched an older version" dialog, which nothing here can
+    // answer: the launch hung until it timed out. The build is the one the
+    // user pinned or made the default, and the app tells them about the
+    // step back (launcher.rs), so the older build opens the profile.
+    opts.env = { ...process.env, MOZ_ALLOW_DOWNGRADE: "1" };
+  }
+  // Portable: the browser's home is inside the data folder (config.ts).
+  const portableEnv = portableBrowserEnv((opts.env as NodeJS.ProcessEnv | undefined) ?? process.env);
+  if (portableEnv) opts.env = portableEnv;
   if (p.humanize === true) opts.humanize = true;
+  // Playwright kills a browser that does not come up in time, so a stuck
+  // start ends with an error instead of a browser left half open.
+  opts.timeout = LAUNCH_TIMEOUT_MS;
 
   const s: Session = {
     id,
@@ -648,6 +777,7 @@ export async function launch(p: LaunchParams) {
     state: "starting",
     startedAt: Date.now(),
     closing: false,
+    executable,
     userDataDir,
     ephemeralDir,
     screenshotFile,
@@ -674,16 +804,29 @@ export async function launch(p: LaunchParams) {
       const first = await openHop(s, proxy);
       // The browser goes through the relay, which counts the traffic and lets the
       // exit change. It speaks SOCKS5 to it when UDP (WebRTC, HTTP/3) can
-      // leave, and HTTP otherwise, where the browser itself knows UDP is gone.
+      // leave, and HTTP otherwise, where Camouwolf knows UDP is gone.
       const udp = carriesUdp(proxy) || !!rotation?.pool.some(carriesUdp);
       // Camoucat 159 offers a SOCKS5 proxy no login method, so its relay port
       // takes SOCKS5 without one (loopback only; HTTP there still needs the
       // password), and it reads UDP answers only from addresses.
       const cat = engine === "camoucat";
-      const r = await relay.start(id, first, { socksNoAuth: cat, udpNamesAsIp: cat });
-      if (!udp) opts.proxy = { server: r.server, username: r.username, password: r.password, bypass };
-      else if (engine === "camouwolf") opts.proxy = { server: r.socksServer, username: r.username, password: r.password, bypass };
-      else opts.proxy = { server: r.socksServer, bypass };
+      // Camoucat's driver skips the proxy for any host that merely ends with
+      // an entry ("only.example.com" also lets "notonly.example.com" out, and
+      // "*.example.com" matches nothing), so its relay applies the list:
+      // listed hosts go straight out from there, as the browser would send them.
+      const r = await relay.start(id, first, { socksNoAuth: cat, udpNamesAsIp: cat, bypass: cat ? bypass : [] });
+      const browserBypass = !cat && bypass.length ? bypass.join(",") : undefined;
+      if (!udp) opts.proxy = { server: r.server, username: r.username, password: r.password, bypass: browserBypass };
+      else if (engine === "camouwolf") opts.proxy = { server: r.socksServer, username: r.username, password: r.password, bypass: browserBypass };
+      else opts.proxy = { server: r.socksServer, bypass: browserBypass };
+      if (cat) {
+        // Camoucat 159 sends WebRTC's UDP (STUN, TURN, peer checks) straight
+        // from this machine whatever the proxy, so a site's own STUN or TURN
+        // server learns the real IP. No ICE pref keeps it in (proxy_only,
+        // relay_only, force_ice_tcp, force_interface, tried against a STUN and
+        // a TURN server): WebRTC is off for a proxied Camoucat profile.
+        opts.block_webrtc = true;
+      }
       s.rotation = rotation;
     } catch (e) {
       sessions.delete(id);
@@ -696,7 +839,40 @@ export async function launch(p: LaunchParams) {
   }
   if (certificates.length) opts.config = { ...((opts.config as object) ?? {}), certificates };
   let context: BrowserContext;
+  // What the browser presents, read from the options it starts with.
+  let presented: fingerprint.FingerprintSummary | null = null;
   try {
+    const identity = fingerprintFile
+      ? await fingerprint.launchIdentity(
+          engine,
+          fingerprintFile,
+          executable,
+          { os: p.os, locale: p.locale, geoip: p.geoip, canvasNoise: p.canvasNoise, blockWebgl: p.blockWebgl },
+          p.headless === true,
+        )
+      : null;
+    if (identity) {
+      Object.assign(opts, identity.options);
+      // The user's own keys (overrides, time zone, position, certificates) win.
+      opts.config = { ...identity.config, ...((opts.config as object) ?? {}) };
+    }
+    // camoucore's options are built once, here, and the browser starts with
+    // them (from_options): what the app is told it presents is what it got.
+    // persistent_context is NewBrowser's, not an option of the browser.
+    const build = async () => {
+      const { persistent_context: _, ...buildable } = opts;
+      const built = await fingerprint.buildOptions(engine, buildable);
+      if (engine === "camoucat" && p.geolocation === "block") withoutPosition(built);
+      if (identity) presented = fingerprint.summarizeLaunch(engine, built, identity.size, identity.preset);
+      return built;
+    };
+    const kwargs = {
+      persistent_context: true as const,
+      headless: opts.headless === true,
+      humanize: opts.humanize === true ? true : undefined,
+      pin_cpu_cores: opts.pin_cpu_cores === true,
+      telemetry: opts.telemetry !== false,
+    };
     if (engine === "camoucat" && (managed?.marks.length || importMarks.length) && !bookmarks.hasPlaces(userDataDir)) {
       // A new Firefox profile has no bookmarks database until it first runs.
       await createPlaces(opts, userDataDir).catch((e) => log("warn", `could not prepare the bookmarks database: ${e instanceof Error ? e.message : String(e)}`));
@@ -718,9 +894,10 @@ export async function launch(p: LaunchParams) {
       // Camouwolf reads the fingerprint model when it starts. A profile made
       // on another device (sync, a team) is opened before any was drawn here.
       await ensureModel();
+      const built = await build();
       const sandbox = wolfSandbox !== false;
       try {
-        context = await NewWolfBrowser(chromium, { ...(opts as object), persistent_context: true, chromiumSandbox: sandbox });
+        context = await NewWolfBrowser(chromium, { ...kwargs, from_options: { ...built, chromiumSandbox: sandbox } });
         if (sandbox) wolfSandbox = true;
       } catch (e) {
         // This launch tried the sandbox and the system refused it (launches
@@ -728,19 +905,45 @@ export async function launch(p: LaunchParams) {
         if (!sandbox || !/no usable sandbox|sandboxing failed/i.test(e instanceof Error ? e.message : String(e))) throw e;
         if (wolfSandbox !== false) log("warn", "Chromium's sandbox is not available on this system (user namespaces are blocked); browsers run without it");
         wolfSandbox = false;
-        context = await NewWolfBrowser(chromium, { ...(opts as object), persistent_context: true, chromiumSandbox: false });
+        context = await NewWolfBrowser(chromium, { ...kwargs, from_options: { ...built, chromiumSandbox: false } });
       }
+    } else if (passthrough) {
+      context = await launchOwnFirefox(opts, p.headless === true);
     } else {
-      context = await NewCatBrowser(firefox, { ...(opts as object), persistent_context: true });
+      context = await NewCatBrowser(firefox, { ...kwargs, from_options: await build() });
     }
   } catch (e) {
-    sessions.delete(id);
-    void relay.stop(id);
-    if (s.tunnel) tunnels.stop(s.tunnel);
+    // What the relay met upstream: camoucore's exit lookup only sees the
+    // relay's "502 Bad Gateway", not that the proxy refused the login.
+    const relayed = sessions.get(id) === s ? relay.stats(id) : null;
+    // Unless a kill already ended this session (finish stopped its relay),
+    // and the id may belong to a new session by now.
+    if (sessions.get(id) === s) {
+      sessions.delete(id);
+      void relay.stop(id);
+      if (s.tunnel) tunnels.stop(s.tunnel);
+    }
     removeQuietly(ephemeralDir);
     const message = e instanceof Error ? e.message : String(e);
     emit(s, "closed", { error: message });
-    throw new RpcError(`the browser did not start: ${message}`, (e as { name?: string })?.name === "InvalidIP" ? "proxy" : "launch");
+    // A build with files gone fails with the browser's loader log ("libxul.so:
+    // cannot open shared object file"): say what is wrong and what fixes it.
+    const damaged = damagedBuild(executable);
+    if (damaged) throw new RpcError(`${damaged}; use Repair on the Browsers page to download it again`, "damaged");
+    if ((e as { name?: string })?.name === "TimeoutError") {
+      throw new RpcError(`the browser did not start within ${LAUNCH_TIMEOUT_MS / 1000} s and was stopped`, "timeout");
+    }
+    if (relayed?.loginRefused) throw new RpcError(`${relayed.lastError ?? "the proxy refused the login"}; check the proxy's username and password`, "proxy_auth");
+    if ((e as { name?: string })?.name === "InvalidIP") {
+      throw new RpcError(`the browser did not start: ${message}${relayed?.lastError ? ` (the proxy: ${relayed.lastError})` : ""}`, "proxy");
+    }
+    throw new RpcError(`the browser did not start: ${message}`, "launch");
+  }
+  if (sessions.get(id) !== s) {
+    // Killed while it started (the app gave up waiting): nothing may be left
+    // running that the app no longer follows.
+    await context.close().catch(() => undefined);
+    throw new RpcError("the launch was stopped before the browser was ready", "launch");
   }
   s.context = context;
 
@@ -810,12 +1013,21 @@ export async function launch(p: LaunchParams) {
     setTimeout(() => void preview(s), 8000);
   }
   emit(s, "running");
-  return { id, state: s.state, startedAt: s.startedAt, userDataDir, imported: imports };
+  // The identity sites get, for the app to show (a browser update moves the
+  // version; a smaller display fits the screen): null for passthrough.
+  return { id, state: s.state, startedAt: s.startedAt, userDataDir, imported: imports, fingerprint: presented };
 }
 
-/** Adds cookies in batches; a batch the browser refuses is retried one by one. */
+/**
+ * Adds cookies in batches; a batch the browser refuses is retried one by one.
+ * Camoucat drops some cookies without an error, so the count is checked
+ * against what the browser holds afterwards.
+ */
 export async function addCookies(context: BrowserContext, engine: EngineId, list: transfer.Cookie[]) {
-  const shaped = list.map((c) => {
+  const now = Date.now() / 1000;
+  const shaped = list.map((raw) => {
+    // Past 400 days Camoucat drops the cookie, Chromium caps it: cap it for both.
+    const c = transfer.capped(raw, now);
     // Chromium refuses SameSite=None without Secure.
     const sameSite = c.sameSite === "None" && !c.secure && engine === "camouwolf" ? ("Lax" as const) : c.sameSite;
     const base = { name: c.name, value: c.value, expires: c.expires, httpOnly: c.httpOnly, secure: c.secure, sameSite };
@@ -823,24 +1035,37 @@ export async function addCookies(context: BrowserContext, engine: EngineId, list
     if (c.domain.startsWith(".")) return { ...base, domain: c.domain, path: c.path };
     return { ...base, url: `${c.secure ? "https" : "http"}://${c.domain}${c.path.startsWith("/") ? c.path : "/"}` };
   });
-  let cookies = 0;
-  let cookiesFailed = 0;
+  // Indexes in `list` of the cookies the browser refused.
+  const refused = new Set<number>();
   for (let i = 0; i < shaped.length; i += 200) {
     const batch = shaped.slice(i, i + 200);
     try {
       await context.addCookies(batch);
-      cookies += batch.length;
     } catch {
-      for (const c of batch) {
+      for (let j = 0; j < batch.length; j++) {
         try {
-          await context.addCookies([c]);
-          cookies++;
+          await context.addCookies([batch[j]]);
         } catch {
-          cookiesFailed++;
+          refused.add(i + j);
         }
       }
     }
   }
+  // Juggler (Camoucat) does not report a cookie Firefox refuses: look for each one in the browser.
+  // An expired cookie is not looked for: the browser deletes it, as it would one a site sets.
+  if (refused.size < list.length) {
+    try {
+      const host = (d: string) => d.toLowerCase().replace(/^\[|\]$/g, "");
+      const held = new Set((await context.cookies()).map((c) => `${host(c.domain)}\n${c.name}`));
+      list.forEach((c, i) => {
+        if (!(c.expires > 0 && c.expires <= now) && !held.has(`${host(c.domain)}\n${c.name}`)) refused.add(i);
+      });
+    } catch (e) {
+      log("warn", `could not check the cookies: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  const cookiesFailed = refused.size;
+  const cookies = list.length - cookiesFailed;
   if (cookiesFailed) log("warn", `${cookiesFailed} imported cookies were refused by the browser`);
   return { cookies, cookiesFailed };
 }
@@ -864,14 +1089,14 @@ async function openStartPages(context: BrowserContext, urls: string[]) {
 }
 
 /** A running profile's browser, or null when it is closed (or still starting). */
-export function liveSession(id: unknown): { engine: EngineId; context: BrowserContext } | null {
+export function liveSession(id: unknown): { engine: EngineId; context: BrowserContext; userDataDir: string } | null {
   const s = typeof id === "string" ? sessions.get(id) : undefined;
-  return s?.context && s.state !== "closing" && s.state !== "closed" ? { engine: s.engine, context: s.context } : null;
+  return s?.context && s.state !== "closing" && s.state !== "closed" ? { engine: s.engine, context: s.context, userDataDir: s.userDataDir } : null;
 }
 
 /** Whether anything of the profile is up: its data folder is then in use. */
 export function inUse(id: unknown): boolean {
-  return typeof id === "string" && sessions.has(id);
+  return typeof id === "string" && (sessions.has(id) || ending.has(id));
 }
 
 function session(id: unknown): Session & { context: BrowserContext } {
@@ -907,8 +1132,9 @@ export async function kill(p: { id?: unknown }) {
       /* already gone */
     }
   }
-  // The context's close event may never come from a killed browser.
-  setTimeout(() => finish(s, "closed", "killed"), 1500);
+  // The context's close event may never come from a killed browser. Kept
+  // with the session's timers: a close event that finishes it first clears it.
+  s.timers.push(setTimeout(() => finish(s, "closed", "killed"), 1500));
   return { killed: pids.length };
 }
 

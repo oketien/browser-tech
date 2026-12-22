@@ -96,7 +96,7 @@ pub async fn one(m: Value) -> Option<Value> {
     "tools/call" => {
       let Some(name) = params["name"].as_str() else { return Some(error(id, -32602, "params.name is required")) };
       tracing::info!(target: "api", tool = name, "MCP tool call");
-      let out = tools::call(name, params["arguments"].clone(), &Scope { profiles: None, source: "mcp".into() }).await;
+      let out = tools::call(name, params["arguments"].clone(), &Scope { profiles: None, source: "mcp".into(), ..Default::default() }).await;
       result(id, out.to_value())
     }
     "resources/list" => result(id, json!({ "resources": [] })),

@@ -4,10 +4,12 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { Button, Card, cx, Dialog, Field, Input, PageHeader, Segmented, Select, Switch } from "@/components/ui";
 import { ProfileSettingsFields } from "@/components/profiles/BackupSettings";
-import { checkForUpdates } from "@/lib/actions";
-import { api, type DefaultBrowserStatus, type Diagnostics, errorMessage, events, on, type Settings, type Theme, type UpdateProgress } from "@/lib/ipc";
+import { checkForUpdates, updateNotConfiguredText } from "@/lib/actions";
+import { api, type DefaultBrowserStatus, engineApi, type Diagnostics, errorMessage, events, on, type Settings, type Theme, type UpdateProgress } from "@/lib/ipc";
 import { SyncSettings } from "@/components/sync/SyncSettings";
 import { SecuritySettings } from "@/components/security/SecuritySettings";
+import { useBrowsers } from "@/lib/browsers";
+import { useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
 const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
@@ -41,6 +43,42 @@ function TextSetting({
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       className={className}
+    />
+  );
+}
+
+/** Says so when the Node.js path in Settings is not the one the engine runs on. */
+function NodePathWarning() {
+  const { t } = useTranslation();
+  const status = useBrowsers((s) => s.status);
+  useEffect(() => {
+    if (!useBrowsers.getState().status) void engineApi.status().then((st) => useBrowsers.setState({ status: st })).catch(() => {});
+  }, []);
+  const problem = status?.nodePathProblem;
+  if (!problem) return null;
+  return (
+    <span className="mt-1 block text-warning">
+      {t(`settings.nodePathProblem.${problem.reason}`, { path: problem.path, version: problem.version ?? "" })}{" "}
+      {status?.running && status.nodePath ? t("settings.nodePathUsing", { path: status.nodePath }) : ""}
+    </span>
+  );
+}
+
+/** The profile links from other apps open in when the app does not ask. */
+function LinkProfileSelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+  const { t } = useTranslation();
+  const all = useProfiles((s) => s.profiles);
+  const profiles = Object.values(all)
+    .filter((p) => !p.deletedAt)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const current = value && profiles.some((p) => p.id === value) ? value : "";
+  return (
+    <Select
+      value={current}
+      onChange={(id) => onChange(id || null)}
+      options={[{ value: "", label: t("settings.linkProfileNone") }, ...profiles.map((p) => ({ value: p.id, label: p.name }))]}
+      label={t("settings.linkProfile")}
+      className="w-72"
     />
   );
 }
@@ -118,6 +156,13 @@ export function SettingsPage() {
   );
 
   if (!settings || !info) return null;
+
+  // The engine reads these when it starts. It restarts for them once no
+  // profile is open, since its restart would close every open browser.
+  const setForEngine = async (patch: Partial<Settings>) => {
+    await set(patch);
+    if (Object.values(useProfiles.getState().profiles).some((p) => p.run)) toast("info", t("settings.engineRestartLater"));
+  };
 
   const toggleDefault = async (enable: boolean) => {
     try {
@@ -302,6 +347,11 @@ export function SettingsPage() {
                 label={t("settings.askProfileForLinks")}
               />
             </Field>
+            {!settings.askProfileForLinks && (
+              <Field label={t("settings.linkProfile")} hint={t("settings.linkProfileHint")}>
+                <LinkProfileSelect value={settings.defaultLinkProfile} onChange={(defaultLinkProfile) => void set({ defaultLinkProfile })} />
+              </Field>
+            )}
           </Section>
 
           <Section id="updates" title={t("settings.sections.updates")}>
@@ -310,7 +360,7 @@ export function SettingsPage() {
               hint={
                 update
                   ? !update.configured
-                    ? t("settings.updateNotConfigured")
+                    ? updateNotConfiguredText(update)
                     : update.available
                       ? t("settings.updateAvailable", { version: update.version })
                       : t("settings.upToDate", { version: update.currentVersion })
@@ -398,13 +448,21 @@ export function SettingsPage() {
               <Switch checked={settings.autoUpdateGeoip} onChange={(autoUpdateGeoip) => void set({ autoUpdateGeoip })} label={t("settings.autoUpdateGeoip")} />
             </Field>
             <Field label={t("settings.telemetry")} hint={t("settings.telemetryHint")}>
-              <Switch checked={settings.telemetryEnabled} onChange={(telemetryEnabled) => void set({ telemetryEnabled })} label={t("settings.telemetry")} />
+              <Switch checked={settings.telemetryEnabled} onChange={(telemetryEnabled) => void setForEngine({ telemetryEnabled })} label={t("settings.telemetry")} />
             </Field>
-            <Field label={t("settings.nodePath")} hint={t("settings.nodePathHint")}>
-              <TextSetting value={settings.nodePath} onSave={(nodePath) => void set({ nodePath })} placeholder={t("settings.nodePathAuto")} className="w-72 font-mono text-xs" />
+            <Field
+              label={t("settings.nodePath")}
+              hint={
+                <>
+                  {t("settings.nodePathHint")}
+                  <NodePathWarning />
+                </>
+              }
+            >
+              <TextSetting value={settings.nodePath} onSave={(nodePath) => void setForEngine({ nodePath })} placeholder={t("settings.nodePathAuto")} className="w-72 font-mono text-xs" />
             </Field>
             <Field label={t("settings.githubToken")} hint={t("settings.githubTokenHint")}>
-              <TextSetting type="password" value={settings.githubToken} onSave={(githubToken) => void set({ githubToken })} className="w-72 font-mono text-xs" />
+              <TextSetting type="password" value={settings.githubToken} onSave={(githubToken) => void setForEngine({ githubToken })} className="w-72 font-mono text-xs" />
             </Field>
           </Section>
 

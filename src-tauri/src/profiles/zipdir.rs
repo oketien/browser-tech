@@ -114,6 +114,18 @@ pub fn add_dir<W: Write + Seek>(
   Ok(total)
 }
 
+/// Add one file as `name`. Returns the bytes added.
+pub fn add_file<W: Write + Seek>(zip: &mut ZipWriter<W>, src: &Path, name: &str) -> io::Result<u64> {
+  let mut f = File::open(src)?;
+  let len = f.metadata()?.len();
+  let options = SimpleFileOptions::default()
+    .compression_method(CompressionMethod::Deflated)
+    .large_file(len >= u32::MAX as u64)
+    .unix_permissions(0o600);
+  zip.start_file(name, options).map_err(io::Error::other)?;
+  io::copy(&mut f, zip)
+}
+
 pub fn add_bytes<W: Write + Seek>(zip: &mut ZipWriter<W>, name: &str, bytes: &[u8]) -> io::Result<()> {
   let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(0o600);
   zip.start_file(name, options).map_err(io::Error::other)?;
@@ -170,6 +182,25 @@ pub fn extract_prefix<R: Read + Seek>(zip: &mut ZipArchive<R>, prefix: &str, des
     count += 1;
   }
   Ok(count)
+}
+
+/// Extract the file entry `name` to `dest` (any size, unlike `read_entry`).
+/// False when the archive has no such file.
+pub fn extract_file<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, dest: &Path) -> anyhow::Result<bool> {
+  let mut f = match zip.by_name(name) {
+    Ok(f) => f,
+    Err(zip::result::ZipError::FileNotFound) => return Ok(false),
+    Err(e) => return Err(e.into()),
+  };
+  if !f.is_file() {
+    return Ok(false);
+  }
+  if let Some(parent) = dest.parent() {
+    std::fs::create_dir_all(parent)?;
+  }
+  let mut w = crate::paths::create_private(dest)?;
+  io::copy(&mut f, &mut w)?;
+  Ok(true)
 }
 
 /// Size of a folder on disk (links not followed).

@@ -51,6 +51,34 @@ fn deliver_links<R: Runtime>(app: &AppHandle<R>, links: Vec<String>) {
   }
 }
 
+/// Portable: where the window's size and place are kept (the plugin's default
+/// is the OS config folder). Decided before the data folder is set up, so from
+/// the same rule.
+fn window_state_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+  let builder = tauri_plugin_window_state::Builder::new().with_state_flags(StateFlags::all() - StateFlags::VISIBLE);
+  match paths::portable_root() {
+    // An absolute file name replaces the plugin's folder.
+    Some(root) => builder.with_filename(root.join("window-state.json").to_string_lossy()).build(),
+    None => builder.build(),
+  }
+}
+
+/// The main window as tauri.conf.json describes it ("create": false there).
+/// Portable: its WebView keeps its storage (local storage, caches) in the
+/// data folder rather than in the OS app-data folder.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+  let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+    return Ok(());
+  };
+  let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+  let p = paths::get();
+  if p.portable {
+    builder = builder.data_directory(p.root.join("webview"));
+  }
+  builder.build()?;
+  Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   paths::private_umask();
@@ -70,13 +98,10 @@ pub fn run() {
     .plugin(tauri_plugin_os::init())
     .plugin(tauri_plugin_process::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
-    .plugin(
-      tauri_plugin_window_state::Builder::new()
-        .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
-        .build(),
-    )
+    .plugin(window_state_plugin())
     .setup(|app| {
       paths::init(app.path().app_data_dir()?)?;
+      create_main_window(app)?;
       // Before anything reads a file with secrets in it.
       vault::init();
       let s = settings::load();
@@ -405,6 +430,14 @@ pub fn run() {
     }
     RunEvent::Exit => {
       api::shutdown();
+      // Portable: the window-state plugin (it saved just before this) makes
+      // its default folder in the OS config folder even with a file name of
+      // our own; it stays empty, so it goes.
+      if paths::get().portable {
+        if let Ok(dir) = app.path().app_config_dir() {
+          let _ = std::fs::remove_dir(dir);
+        }
+      }
       tracing::info!("exited");
     }
     _ => {}

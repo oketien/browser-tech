@@ -9,6 +9,7 @@ export const SHORTCUT_ACTIONS = {
   goCookies: "Mod+4",
   goAutomation: "Mod+5",
   goBrowsers: "Mod+6",
+  goTeams: "Mod+8",
   goLogs: "Mod+7",
   goSettings: "Mod+,",
   goShortcuts: "Mod+/",

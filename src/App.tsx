@@ -14,6 +14,7 @@ import { Button, EmptyState } from "@/components/ui";
 import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
 import { subscribeBrowserEvents } from "@/lib/browsers";
+import { receiveLinks } from "@/lib/links";
 import { wireLive } from "@/lib/live";
 import { subscribeProfileEvents, useProfiles } from "@/lib/profiles";
 import { api, events, on, type Settings } from "@/lib/ipc";
@@ -83,10 +84,7 @@ function useBackendEvents() {
     const app = useApp.getState();
     const subs = [
       on<Settings>(events.settingsChanged, (s) => useApp.getState().setSettingsLocal(s)),
-      on<string[]>(events.link, (links) => {
-        useApp.getState().addLinks(links);
-        useApp.getState().sound("notify");
-      }),
+      on<string[]>(events.link, (links) => void receiveLinks(links)),
       on<string>(events.tray, (action) => {
         if (action === "settings") app.navigate("settings");
         else if (action === "new-profile") runAction("newProfile");
@@ -109,9 +107,9 @@ function useBackendEvents() {
 /** Things to do once after the window has settings. */
 function useStartup() {
   useEffect(() => {
-    const { settings, info, addLinks, setWhatsNewOpen, updateSettings } = useApp.getState();
+    const { settings, info, setWhatsNewOpen, updateSettings } = useApp.getState();
     if (!settings || !info) return;
-    void api.takePendingLinks().then((links) => links.length && addLinks(links));
+    void api.takePendingLinks().then((links) => receiveLinks(links));
     if (settings.onboardingDone && settings.lastSeenVersion && settings.lastSeenVersion !== info.version) {
       setWhatsNewOpen(true);
     }

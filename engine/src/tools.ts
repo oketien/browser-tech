@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { DATA_DIR, TMP_DIR } from "./config.js";
-import { downloadToFile, fetchText } from "./download.js";
+import { downloadToFile, fetchText, fetchTextChecked } from "./download.js";
 import { RpcError } from "./errors.js";
 import { log, notify } from "./rpc.js";
 import { extractZip, flattenSingleRoot, safeJoin } from "./unzip.js";
@@ -100,8 +100,19 @@ const latestCache = new Map<ToolId, { at: number; tag: string }>();
 async function latestTag(def: ToolDef): Promise<string> {
   const c = latestCache.get(def.id);
   if (c && Date.now() - c.at < 30 * 60_000) return c.tag;
-  const text = await fetchText(`https://api.github.com/repos/${def.repo}/releases/latest`);
-  const tag = text ? (JSON.parse(text) as { tag_name?: string }).tag_name : undefined;
+  let text: string;
+  try {
+    text = await fetchTextChecked(`https://api.github.com/repos/${def.repo}/releases/latest`);
+  } catch (e) {
+    // GitHub's own answer (a rate limit, an outage) says what to do about it.
+    throw new RpcError(`could not ask GitHub for the latest ${def.title} release: ${e instanceof Error ? e.message : String(e)}`, "network");
+  }
+  let tag: string | undefined;
+  try {
+    tag = (JSON.parse(text) as { tag_name?: string }).tag_name;
+  } catch {
+    tag = undefined;
+  }
   if (!tag || !/^[\w.-]+$/.test(tag)) throw new RpcError(`could not read the latest ${def.title} release`, "network");
   latestCache.set(def.id, { at: Date.now(), tag });
   return tag;
@@ -112,7 +123,15 @@ export async function status(p: { check?: unknown } = {}) {
   for (const def of Object.values(TOOLS)) {
     const m = manifestOf(def);
     let latest: string | null = null;
-    if (p.check === true) latest = await latestTag(def).catch(() => null);
+    // A check that failed says so: without it the row reads as up to date.
+    let checkError: string | null = null;
+    if (p.check === true) {
+      try {
+        latest = await latestTag(def);
+      } catch (e) {
+        checkError = e instanceof Error ? e.message : String(e);
+      }
+    }
     out.push({
       id: def.id,
       title: def.title,
@@ -121,6 +140,7 @@ export async function status(p: { check?: unknown } = {}) {
       installed: m?.version ?? null,
       installedAt: m?.installedAt ?? null,
       latest,
+      checkError,
       busy: installing.has(def.id),
     });
   }

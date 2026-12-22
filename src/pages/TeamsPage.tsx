@@ -378,14 +378,19 @@ function Activity({ info, details }: { info: TeamInfo; details: TeamDetails | nu
   const lastSync = useSync((s) => s.status?.lastSync);
   const [items, setItems] = useState<SyncActivityItem[]>([]);
   const [more, setMore] = useState(false);
+  const [everyone, setEveryone] = useState(teamManages(info));
+  const [error, setError] = useState<string | null>(null);
   const load = useCallback(
     (before?: number) =>
       syncApi.activity(before, info.id).then(
         (r) => {
           setItems((old) => (before ? [...old, ...r.items] : r.items));
           setMore(r.items.length >= 200);
+          setEveryone(r.everyone !== false);
+          setError(null);
         },
-        () => setItems([]),
+        // Said as it is: an empty list would claim nothing happened.
+        (e) => setError(errorText(e)),
       ),
     [info.id],
   );
@@ -399,31 +404,43 @@ function Activity({ info, details }: { info: TeamInfo; details: TeamDetails | nu
     }
     return (a.detail?.name as string | undefined) ?? "";
   };
-  if (items.length === 0) return <Card className="px-5 py-4 text-xs text-muted">{t("sync.activityLog.none")}</Card>;
+  const scope = <p className="text-xs text-muted">{everyone ? t("teams.activity.everyone") : t("teams.activity.onlyYou")}</p>;
+  if (error && items.length === 0) return <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>;
+  if (items.length === 0)
+    return (
+      <div className="space-y-2">
+        {scope}
+        <Card className="px-5 py-4 text-xs text-muted">{t("sync.activityLog.none")}</Card>
+      </div>
+    );
   return (
-    <Card>
-      <ul className="divide-y divide-line text-xs">
-        {items.map((a) => (
-          <li key={a.seq} className="flex items-center justify-between gap-4 px-5 py-2">
-            <span className="min-w-0 truncate">
-              <span className="font-medium">{a.userName || "—"}</span>{" "}
-              {t(`teams.actions.${a.action}`, { defaultValue: t(`sync.activityLog.actions.${a.action}`, { defaultValue: a.action }) })}{" "}
-              {a.kind !== "team" && a.kind !== "member" && t(`sync.objectKinds.${a.kind}`, { defaultValue: a.kind })}{" "}
-              <span className="text-muted">{nameOf(a)}</span>
-              {typeof a.detail?.role === "string" && <span className="text-muted"> ({t(`teams.roles.${a.detail.role}`)})</span>}
-            </span>
-            <span className="shrink-0 text-muted">{[a.device, formatDateTime(a.at)].filter(Boolean).join(" · ")}</span>
-          </li>
-        ))}
-      </ul>
-      {more && (
-        <div className="border-t border-line px-5 py-2 text-center">
-          <Button size="sm" variant="ghost" onClick={() => void load(items[items.length - 1]?.seq)}>
-            {t("teams.activity.more")}
-          </Button>
-        </div>
-      )}
-    </Card>
+    <div className="space-y-2">
+      {scope}
+      {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
+      <Card>
+        <ul className="divide-y divide-line text-xs">
+          {items.map((a) => (
+            <li key={a.seq} className="flex items-center justify-between gap-4 px-5 py-2">
+              <span className="min-w-0 truncate">
+                <span className="font-medium">{a.userName || "—"}</span>{" "}
+                {t(`teams.actions.${a.action}`, { defaultValue: t(`sync.activityLog.actions.${a.action}`, { defaultValue: a.action }) })}{" "}
+                {a.kind !== "team" && a.kind !== "member" && t(`sync.objectKinds.${a.kind}`, { defaultValue: a.kind })}{" "}
+                <span className="text-muted">{nameOf(a)}</span>
+                {typeof a.detail?.role === "string" && <span className="text-muted"> ({t(`teams.roles.${a.detail.role}`)})</span>}
+              </span>
+              <span className="shrink-0 text-muted">{[a.device, formatDateTime(a.at)].filter(Boolean).join(" · ")}</span>
+            </li>
+          ))}
+        </ul>
+        {more && (
+          <div className="border-t border-line px-5 py-2 text-center">
+            <Button size="sm" variant="ghost" onClick={() => void load(items[items.length - 1]?.seq)}>
+              {t("teams.activity.more")}
+            </Button>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 

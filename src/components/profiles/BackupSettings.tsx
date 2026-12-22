@@ -8,8 +8,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Checkbox, Dialog, Field, Input, Select } from "@/components/ui";
 import { formatBytes } from "@/lib/browsers";
+import i18n from "@/lib/i18n";
 import type { Settings } from "@/lib/ipc";
-import { type ArchiveInfo, errorCode, errorText, formatDateTime, profilesApi } from "@/lib/profiles";
+import { APP_DATA_KEYS, type ArchiveInfo, errorCode, errorText, formatDateTime, profilesApi, unopenedText } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
 function BackupDialog({ onClose }: { onClose: () => void }) {
@@ -31,6 +32,7 @@ function BackupDialog({ onClose }: { onClose: () => void }) {
     try {
       const r = await profilesApi.backup({ path, password: pw || null, includeData, includeSettings });
       toast("success", t("profiles.backup.done", { count: r.profiles, size: formatBytes(r.bytes) }));
+      if (r.sealed) toast("error", t("profiles.export.sealed", { count: r.sealed }));
       onClose();
     } catch (e) {
       setError(errorText(e));
@@ -64,10 +66,19 @@ function BackupDialog({ onClose }: { onClose: () => void }) {
           <Input type="password" autoComplete="new-password" placeholder={t("profiles.backup.passwordOptional")} value={pw} onChange={(e) => setPw(e.target.value)} />
           <Input type="password" autoComplete="new-password" placeholder={t("profiles.password.repeat")} value={pw2} onChange={(e) => setPw2(e.target.value)} />
         </div>
+        {!pw && <p className="-mt-1 text-xs text-warning">{t("profiles.export.plainSecrets")}</p>}
         {error && <p className="text-sm text-danger">{error}</p>}
       </div>
     </Dialog>
   );
+}
+
+/** "proxy library (3), extensions (1), …" for the libraries in `counts` that have items; "" when none has. */
+function appDataList(counts: Record<string, number> | undefined): string {
+  const have = counts ?? {};
+  return APP_DATA_KEYS.filter((k) => (have[k] ?? 0) > 0)
+    .map((k) => `${i18n.t(`profiles.backup.data.${k}`)} (${have[k]})`)
+    .join(", ");
 }
 
 function RestoreDialog({ onClose }: { onClose: () => void }) {
@@ -112,6 +123,11 @@ function RestoreDialog({ onClose }: { onClose: () => void }) {
       toast("success", t("profiles.backup.restored", { count: r.ids.length }));
       if (r.failed.length) toast("error", t("profiles.import.failed", { count: r.failed.length, names: r.failed.join(", ") }));
       if (r.skipped.length) toast("info", t("profiles.backup.skipped", { count: r.skipped.length }));
+      const brought = appDataList(r.appData);
+      if (brought) toast("success", t("profiles.backup.restoredData", { list: brought }));
+      if (r.appDataFailed.length)
+        toast("error", t("profiles.backup.dataFailed", { list: r.appDataFailed.map((k) => t(`profiles.backup.data.${k}`, { defaultValue: k })).join(", ") }));
+      if (r.unopened.length) toast("error", t("profiles.import.unopened", { list: unopenedText(r.unopened) }));
       if (r.movedAside) toast("info", t("profiles.backup.movedAside", { path: r.movedAside }));
       onClose();
     } catch (e) {
@@ -163,6 +179,7 @@ function RestoreDialog({ onClose }: { onClose: () => void }) {
               })}{" "}
               · {t("profiles.backup.count", { count: info.profiles.length })}
             </p>
+            {appDataList(info.appData) && <p className="text-xs text-muted">{t("profiles.backup.holds", { list: appDataList(info.appData) })}</p>}
             <Select<string>
               value={replace ? "replace" : "merge"}
               onChange={(v) => setReplace(v === "replace")}

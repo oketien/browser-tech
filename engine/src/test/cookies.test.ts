@@ -14,6 +14,7 @@ const storage = await import("../storage.js");
 const leveldb = await import("../leveldb.js");
 const { uncompress } = await import("../snappy.js");
 const robot = await import("../robot.js");
+const launch = await import("../launch.js");
 
 after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
@@ -121,6 +122,17 @@ describe("cookies on disk (Firefox)", () => {
   });
 });
 
+describe("cookies on disk: lifetime", () => {
+  it("writes a cookie that ends past 400 days ahead with its expiry capped", async () => {
+    const dir = firefoxProfile("ff-long");
+    const now = Math.floor(Date.now() / 1000);
+    const r = await cookies.write({ id: "not-running", engine: "camoucat", dir, set: [{ name: "long", value: "1", domain: "example.com", path: "/", expires: now + 5 * 365 * DAY }] });
+    assert.deepEqual([r.set, r.failed], [1, 0]);
+    const long = (await cookies.list({ id: "not-running", engine: "camoucat", dir })).cookies.find((c) => c.name === "long");
+    assert.ok(long && long.expires <= now + 400 * DAY + 1 && long.expires >= now + 400 * DAY - 5, `expires ${long?.expires}`);
+  });
+});
+
 describe("cookies on disk (Chromium)", () => {
   const dir = chromiumProfile("cr");
   const id = "not-running";
@@ -197,6 +209,62 @@ describe("cookie text", () => {
 
   it("turns a domain cookie on an IP address into a host cookie", () => {
     assert.equal(cookies.cleanCookies([{ name: "a", value: "", domain: ".127.0.0.1" }])[0].domain, "127.0.0.1");
+  });
+
+  it("never makes a cookie Secure: SameSite=None without Secure becomes Lax", () => {
+    const [plain, secure, strict] = cookies.cleanCookies([
+      { name: "a", value: "1", domain: "10.0.0.1", sameSite: "None", secure: false },
+      { name: "b", value: "2", domain: ".example.com", sameSite: "None", secure: true },
+      { name: "c", value: "3", domain: "10.0.0.1", sameSite: "Strict" },
+    ]);
+    assert.deepEqual([plain.secure, plain.sameSite], [false, "Lax"]);
+    assert.deepEqual([secure.secure, secure.sameSite], [true, "None"]);
+    assert.deepEqual([strict.secure, strict.sameSite], [false, "Strict"]);
+    // The export says what the browser has: not Secure, Lax.
+    const json = JSON.parse(cookies.format({ cookies: [{ name: "a", value: "1", domain: "10.0.0.1", sameSite: "None", secure: false }], format: "json" }).text);
+    assert.deepEqual([json[0].secure, json[0].sameSite], [false, "lax"]);
+  });
+});
+
+describe("adding cookies to a running browser", () => {
+  const now = Math.floor(Date.now() / 1000);
+  // A browser that, like Camoucat, drops a cookie past its 400-day cap without an error,
+  // and, like Chromium, refuses a whole batch with one bad cookie in it.
+  function browser() {
+    const jar = new Map<string, { name: string; domain: string; path: string; expires: number }>();
+    const given: { name: string; expires?: number }[] = [];
+    const context = {
+      given,
+      async addCookies(list: { name: string; url?: string; domain?: string; path?: string; expires?: number }[]) {
+        if (list.some((c) => c.name === "bad")) throw new Error("Invalid cookie fields");
+        for (const c of list) {
+          given.push(c);
+          if ((c.expires ?? 0) > Date.now() / 1000 + 400 * DAY || c.name === "dropped") continue;
+          const domain = c.url ? new URL(c.url).hostname : (c.domain as string);
+          jar.set(`${domain} ${c.name}`, { name: c.name, domain, path: c.path ?? "/", expires: c.expires ?? -1 });
+        }
+      },
+      async cookies() {
+        return [...jar.values()];
+      },
+    };
+    return context;
+  }
+  const c = (name: string, expires: number, domain = "example.com") => ({ name, value: "1", domain, path: "/", expires, httpOnly: false, secure: false, sameSite: "Lax" as const });
+
+  it("caps expiries at 400 days so the browser keeps the cookie", async () => {
+    const b = browser();
+    const r = await launch.addCookies(b as never, "camoucat", [c("short", now + 3600), c("long", now + 5 * 365 * DAY, ".example.com")]);
+    assert.deepEqual(r, { cookies: 2, cookiesFailed: 0 });
+    const long = b.given.find((x) => x.name === "long");
+    assert.ok(long?.expires !== undefined && long.expires <= now + 400 * DAY + 1 && long.expires > now + 399 * DAY);
+  });
+
+  it("counts the cookies the browser refused, with an error or without one", async () => {
+    const b = browser();
+    const r = await launch.addCookies(b as never, "camoucat", [c("ok", now + 3600), c("bad", now + 3600), c("dropped", -1), c("old", now - 3600)]);
+    // "old" is expired: the browser deletes it, as it would one a site sets; it is not a failure.
+    assert.deepEqual(r, { cookies: 2, cookiesFailed: 2 });
   });
 });
 

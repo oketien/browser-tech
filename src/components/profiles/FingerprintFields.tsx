@@ -151,12 +151,12 @@ export function FingerprintFields({
   const source = isCat && fo.source === "preset" ? "preset" : "random";
   const presets = usePresets(source === "preset");
   const props = useProperties(s.engine, s.browserVersion);
-  const overrides = fo.overrides ?? {};
+  // A key set to null is one being removed (see setOverride): not shown.
+  const overrides = Object.fromEntries(Object.entries(fo.overrides ?? {}).filter(([, v]) => v !== null && v !== undefined));
+  // Saving merges the form into the stored profile, where only null removes
+  // a key: a cleared override is sent as null, or it would stay in use.
   const setOverride = (key: string, v: unknown) => {
-    const next = { ...overrides };
-    if (v === undefined) delete next[key];
-    else next[key] = v;
-    set({ overrides: next });
+    set({ overrides: { ...(fo.overrides ?? {}), [key]: v === undefined ? null : v } });
   };
   const fieldList = FIELDS.filter((f) => props.size === 0 || props.has(f.key));
   const known = new Set(FIELDS.map((f) => f.key));
@@ -256,8 +256,10 @@ export function FingerprintFields({
               if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(t("profiles.fp.rawObject"));
               const unknownKeys = props.size ? Object.keys(parsed).filter((k) => !props.has(k)) : [];
               if (unknownKeys.length) throw new Error(t("profiles.fp.rawUnknown", { keys: unknownKeys.join(", ") }));
-              const kept = Object.fromEntries(Object.entries(overrides).filter(([k]) => known.has(k)));
-              set({ overrides: { ...kept, ...(parsed as Record<string, unknown>) } });
+              // Keys taken out of the box are removed (null), the fields' own stay.
+              const removed = Object.fromEntries(Object.keys(fo.overrides ?? {}).filter((k) => !known.has(k)).map((k) => [k, null]));
+              const kept = Object.fromEntries(Object.entries(fo.overrides ?? {}).filter(([k]) => known.has(k)));
+              set({ overrides: { ...removed, ...kept, ...(parsed as Record<string, unknown>) } });
               setRawError(null);
             } catch (e) {
               setRawError(e instanceof Error ? e.message : String(e));

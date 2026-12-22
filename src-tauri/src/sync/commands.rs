@@ -424,8 +424,20 @@ pub async fn sync_usage() -> CmdResult<Value> {
 pub async fn sync_activity(before: Option<i64>, team: Option<String>) -> CmdResult<Value> {
   let a = signed_in()?;
   let ctx = engine::ctx_for(&a, team.as_deref()).await.map_err(err)?;
-  let q = before.map(|b| format!("?before={b}")).unwrap_or_default();
-  ctx.api.get(&format!("/spaces/{}/activity{q}", ctx.space)).await.map_err(|e| err(super::api_error(e)))
+  let mut q = Vec::new();
+  if let Some(b) = before {
+    q.push(format!("before={b}"));
+  }
+  // A team's members and viewers see only what they did themselves; the
+  // owner and admins see everyone's.
+  let everyone = ctx.team.as_ref().is_none_or(|t| t.manages());
+  if !everyone {
+    q.push(format!("user={}", a.user_id));
+  }
+  let q = if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) };
+  let mut out = ctx.api.get(&format!("/spaces/{}/activity{q}", ctx.space)).await.map_err(|e| err(super::api_error(e)))?;
+  out["everyone"] = json!(everyone);
+  Ok(out)
 }
 
 /// The server's admin pages (accounts, invites, sign-up), for admins.

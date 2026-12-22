@@ -28,6 +28,7 @@ import {
   profilesApi,
   type ProxySettings,
   type Template,
+  unopenedText,
   useProfiles,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
@@ -446,6 +447,7 @@ function ExportDialog({ ids }: { ids: string[] }) {
     try {
       const r = await profilesApi.exportFile({ ids, path, password: protect ? pw : null, includeData });
       toast("success", t("profiles.export.done", { count: r.profiles, size: formatBytes(r.bytes) }));
+      if (r.sealed) toast("error", t("profiles.export.sealed", { count: r.sealed }));
       close();
     } catch (e) {
       if (errorCode(e) === "locked") setError(t("profiles.export.unlockFirst"));
@@ -477,6 +479,7 @@ function ExportDialog({ ids }: { ids: string[] }) {
         <Checkbox checked={includeData} onChange={setIncludeData} label={t("profiles.export.includeData")} />
         <p className="-mt-1 text-xs text-muted">{t("profiles.export.includeDataHint")}</p>
         <Checkbox checked={protect} onChange={setProtect} label={t("profiles.export.protect")} />
+        {!protect && <p className="-mt-1 text-xs text-warning">{t("profiles.export.plainSecrets")}</p>}
         {protect && (
           <div className="grid grid-cols-2 gap-2">
             <Input type="password" autoComplete="new-password" placeholder={t("profiles.password.new")} value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -540,6 +543,7 @@ function ImportDialog({ initialPath }: { initialPath?: string }) {
       const r = await profilesApi.importFile({ path, password: password || null, only, groupId: groupId || null });
       toast("success", t("profiles.import.done", { count: r.ids.length }));
       if (r.failed.length) toast("error", t("profiles.import.failed", { count: r.failed.length, names: r.failed.join(", ") }));
+      if (r.unopened.length) toast("error", t("profiles.import.unopened", { list: unopenedText(r.unopened) }));
       close();
     } catch (e) {
       setError(errorText(e));

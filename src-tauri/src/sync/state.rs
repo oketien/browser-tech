@@ -48,6 +48,14 @@ pub struct SpaceState {
   pub conflicts: Vec<Conflict>,
   /// Remote changes that wait for something here (a profile to close).
   pub waiting: BTreeSet<String>,
+  /// When this device's own change of an object was made, until it is
+  /// sent: "the later edit wins" compares it with the other side's. Kept on
+  /// disk, so an edit made offline or before a restart keeps its time.
+  pub edited: BTreeMap<String, DateTime<Utc>>,
+  /// The account's own space (true) or a team's (false); None in state
+  /// kept by older versions, until a pass reaches the server. Lets edits be
+  /// noted without the server.
+  pub personal: Option<bool>,
 }
 
 pub fn space_dir(space: &str) -> PathBuf {

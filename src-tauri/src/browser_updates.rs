@@ -20,7 +20,13 @@ const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 static CHECKING: AtomicBool = AtomicBool::new(false);
 /// Jobs this module started, whose completion may remove older builds.
 static AUTO_JOBS: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+/// Settings the engine reads at start changed; it restarts once idle.
 static RESTART_PENDING: AtomicBool = AtomicBool::new(false);
+/// One restart decision at a time, so two changes in a row never restart at once.
+static RESTART_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+/// A task waits for the last open profile to close.
+static WAITING_FOR_PROFILES: AtomicBool = AtomicBool::new(false);
+const PROFILES_POLL: Duration = Duration::from_secs(2);
 
 pub fn start(app: AppHandle) {
   let engine = engine::get();
@@ -121,27 +127,43 @@ fn on_engine_event(app: &AppHandle, event: &Value) {
   }
   let job_id = event.get("jobId").and_then(Value::as_str).unwrap_or_default().to_string();
   let automatic = AUTO_JOBS.lock().remove(&job_id);
-  if automatic && phase == "done" && settings::get().remove_old_browsers {
+  if phase == "done" {
     let engine_id = event.get("engine").and_then(Value::as_str).unwrap_or_default().to_string();
     let keep = event.pointer("/installed/id").and_then(Value::as_str).unwrap_or_default().to_string();
-    tauri::async_runtime::spawn(remove_older(engine_id, keep));
+    let remove = automatic && settings::get().remove_old_browsers;
+    tauri::async_runtime::spawn(async move {
+      if remove {
+        remove_older(engine_id.clone(), keep).await;
+      }
+      refresh_fingerprints(&engine_id).await;
+    });
   }
+  let _ = app;
   if RESTART_PENDING.load(Ordering::SeqCst) {
-    restart_engine_when_idle(app.clone());
+    tauri::async_runtime::spawn(restart_if_pending());
   }
 }
 
-/// Remove the builds of `engine_id` other than `keep` and the user's default.
+/// Remove the builds of `engine_id` that `keep` replaced, except the ones
+/// still wanted: the user's default, builds profiles are set to use (an
+/// anti-detect profile keeps its browser version on purpose), and builds a
+/// browser runs from (the engine refuses those as well).
 async fn remove_older(engine_id: String, keep: String) {
   let e = engine::get();
-  let pinned = settings::get().default_browser_versions.get(&engine_id).cloned();
+  let default = settings::get().default_browser_versions.get(&engine_id).cloned();
   let Ok(Value::Array(items)) = e.call("browsers.installed", json!({ "engine": engine_id }), Duration::from_secs(60)).await
   else {
     return;
   };
   for item in items {
     let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-    if id.is_empty() || id == keep || pinned.as_deref() == Some(id) {
+    if id.is_empty() || id == keep {
+      continue;
+    }
+    let pinned_by = crate::profiles::using_build(&engine_id, id);
+    let running = item.get("inUseBy").and_then(Value::as_array).map_or(0, Vec::len);
+    if let Some(why) = kept_because(default.as_deref() == Some(id), &pinned_by, running) {
+      tracing::info!(engine = %engine_id, version = id, "kept the replaced browser build: {why}");
       continue;
     }
     match e.call("browsers.remove", json!({ "engine": engine_id, "id": id }), Duration::from_secs(120)).await {
@@ -151,27 +173,107 @@ async fn remove_older(engine_id: String, keep: String) {
   }
 }
 
-/// Restart the engine so it picks up changed settings, but not in the middle
-/// of a download: then it waits for the download to end.
+/// A build of `engine_id` came or went: its profiles may now open with
+/// another one, whose version their user agent takes. Their summaries are
+/// read again so the app shows what sites will get.
+async fn refresh_fingerprints(engine_id: &str) {
+  if engine_id.is_empty() {
+    return;
+  }
+  let ids: Vec<String> = crate::profiles::list()
+    .iter()
+    .filter(|p| p.get("engine").and_then(Value::as_str) == Some(engine_id))
+    .filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string))
+    .collect();
+  for id in ids {
+    if let Err(e) = crate::profiles::refresh_fingerprint(&id).await {
+      tracing::warn!(%id, "could not read the fingerprint again after a browser change: {e:#}");
+    }
+  }
+}
+
+/// Why a replaced build is not removed, if it is still wanted.
+fn kept_because(is_default: bool, pinned_by: &[String], running: usize) -> Option<String> {
+  if is_default {
+    Some("it is the default build".into())
+  } else if !pinned_by.is_empty() {
+    Some(format!("profiles are set to use it ({})", pinned_by.join(", ")))
+  } else if running > 0 {
+    Some(format!("{running} open profile(s) run on it"))
+  } else {
+    None
+  }
+}
+
+/// Restart the engine so it picks up changed settings, once it is idle. Not
+/// while a profile is open: the engine's exit would close every browser it
+/// runs, so it waits until the last profile has closed. Not in the middle of
+/// a download either: it waits for the download to end.
 pub fn restart_engine_when_idle(app: AppHandle) {
   let _ = app;
-  tauri::async_runtime::spawn(async move {
-    let e = engine::get();
-    if !e.status().running {
-      RESTART_PENDING.store(false, Ordering::SeqCst);
-      return;
-    }
-    let busy = match e.call("browsers.jobs", json!({}), Duration::from_secs(10)).await {
-      Ok(Value::Array(jobs)) => !jobs.is_empty(),
-      _ => false,
-    };
-    if busy {
-      RESTART_PENDING.store(true, Ordering::SeqCst);
-      return;
-    }
+  RESTART_PENDING.store(true, Ordering::SeqCst);
+  tauri::async_runtime::spawn(restart_if_pending());
+}
+
+async fn restart_if_pending() {
+  let _one = RESTART_LOCK.lock().await;
+  if !RESTART_PENDING.load(Ordering::SeqCst) || crate::profiles::launcher::is_shutting_down() {
+    return;
+  }
+  let e = engine::get();
+  if !e.status().running {
+    // Not started yet (or stopped): the next start reads the new settings.
     RESTART_PENDING.store(false, Ordering::SeqCst);
-    if let Err(err) = e.restart().await {
-      tracing::warn!("engine restart: {err}");
+    return;
+  }
+  if crate::profiles::launcher::running_count() > 0 {
+    wait_for_profiles();
+    return;
+  }
+  let busy = match e.call("browsers.jobs", json!({}), Duration::from_secs(10)).await {
+    Ok(Value::Array(jobs)) => !jobs.is_empty(),
+    _ => false,
+  };
+  // Stays pending: the end of the download (on_engine_event) comes back here.
+  if busy {
+    return;
+  }
+  // A profile may have opened while the engine was asked.
+  if crate::profiles::launcher::running_count() > 0 {
+    wait_for_profiles();
+    return;
+  }
+  RESTART_PENDING.store(false, Ordering::SeqCst);
+  tracing::info!("restarting the engine for changed settings");
+  if let Err(err) = e.restart().await {
+    tracing::warn!("engine restart: {err}");
+  }
+}
+
+/// Come back once no profile is open (one waiting task at most).
+fn wait_for_profiles() {
+  if WAITING_FOR_PROFILES.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  tracing::info!("settings changed: the engine restarts once no profile is open");
+  tauri::async_runtime::spawn(async {
+    while crate::profiles::launcher::running_count() > 0 {
+      tokio::time::sleep(PROFILES_POLL).await;
     }
+    WAITING_FOR_PROFILES.store(false, Ordering::SeqCst);
+    restart_if_pending().await;
   });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn replaced_builds_still_wanted_are_kept() {
+    assert_eq!(kept_because(false, &[], 0), None);
+    assert!(kept_because(true, &[], 0).is_some());
+    assert_eq!(kept_because(false, &["Shop 1".into()], 0).as_deref(), Some("profiles are set to use it (Shop 1)"));
+    assert!(kept_because(false, &[], 1).is_some());
+  }
 }

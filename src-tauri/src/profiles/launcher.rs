@@ -219,21 +219,70 @@ fn update(id: &str, f: impl FnOnce(&mut Profile)) -> Result<()> {
 
 /* ------------------------------------------------------------ checks */
 
+/// Orders two build ids of an engine ("159.0-beta.48", "158.0.8127.36-1"),
+/// as the engine does: the dotted version first, then the build, where a
+/// leading word ranks below a number ("alpha.2" < "beta.1" < "1").
+fn compare_builds(a: &str, b: &str) -> std::cmp::Ordering {
+  fn parts(id: &str) -> (Vec<i64>, Vec<i64>) {
+    let (version, build) = id.split_once('-').unwrap_or((id, ""));
+    let version = version.split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    let build = build
+      .split('.')
+      .filter(|x| !x.is_empty())
+      .map(|x| x.parse().unwrap_or_else(|_| x.chars().next().map_or(0, |c| c as i64 - 1024)))
+      .collect();
+    (version, build)
+  }
+  fn padded(a: &[i64], b: &[i64]) -> std::cmp::Ordering {
+    (0..a.len().max(b.len())).map(|i| a.get(i).unwrap_or(&0).cmp(b.get(i).unwrap_or(&0))).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
+  }
+  let (va, ba) = parts(a);
+  let (vb, bb) = parts(b);
+  padded(&va, &vb).then_with(|| padded(&ba, &bb))
+}
+
+/// The Camoucat build that last ran a profile, from Firefox's own record
+/// (compatibility.ini, "LastVersion=159.0-beta.48_20261214084233/…"). It
+/// also knows runs on other devices (sync) that the history does not.
+fn last_firefox_build(dir: &std::path::Path) -> Option<String> {
+  let text = std::fs::read_to_string(dir.join("compatibility.ini")).ok()?;
+  let value = text.lines().find_map(|l| l.trim().strip_prefix("LastVersion="))?;
+  let version = value.split(['_', '/']).next()?.trim();
+  (!version.is_empty()).then(|| version.to_string())
+}
+
 /// The build a profile opens with: its own, else the engine's default, else
 /// the newest stable one installed.
 async fn pick_build(p: &Profile) -> Result<Value> {
+  pick_build_for(&p.engine, p.browser_version.as_deref()).await
+}
+
+/// A summary the engine read from launch options (what sites get), keeping
+/// when the fingerprint was drawn from the stored one: the engine stamps it
+/// with the time it read it.
+pub(super) fn presented_summary(stored: Option<&Value>, presented: &Value) -> Value {
+  let mut next = presented.clone();
+  if let Some(at) = stored.and_then(|f| f.get("generatedAt")).filter(|v| v.is_string()) {
+    next["generatedAt"] = at.clone();
+  }
+  next
+}
+
+/// `pick_build` for an engine and a pinned version: the build a fingerprint
+/// is resolved for (fingerprint.generate) is the one the profile opens with.
+pub(super) async fn pick_build_for(engine_id: &str, pinned: Option<&str>) -> Result<Value> {
   let list = engine::get()
-    .call("browsers.installed", json!({ "engine": p.engine }), Duration::from_secs(60))
+    .call("browsers.installed", json!({ "engine": engine_id }), Duration::from_secs(60))
     .await
     .map_err(|e| anyhow!(e))?;
   let builds: Vec<Value> = list.as_array().cloned().unwrap_or_default().into_iter().filter(|b| b["healthy"] == json!(true)).collect();
   let by_id = |want: &str| builds.iter().find(|b| b["id"].as_str() == Some(want)).cloned();
-  if let Some(v) = p.browser_version.as_deref() {
+  if let Some(v) = pinned {
     if let Some(b) = by_id(v) {
       return Ok(b);
     }
   }
-  let default = settings::get().default_browser_versions.get(&p.engine).cloned();
+  let default = settings::get().default_browser_versions.get(engine_id).cloned();
   if let Some(b) = default.as_deref().and_then(by_id) {
     return Ok(b);
   }
@@ -242,7 +291,7 @@ async fn pick_build(p: &Profile) -> Result<Value> {
     .find(|b| b["prerelease"] != json!(true))
     .or_else(|| builds.first())
     .cloned()
-    .ok_or_else(|| coded("no_build", format!("no {} build is installed; install one on the Browsers page", p.engine)))
+    .ok_or_else(|| coded("no_build", format!("no {engine_id} build is installed; install one on the Browsers page")))
 }
 
 /// A quick TCP connect to the proxy: catches a dead or mistyped proxy in a
@@ -501,12 +550,39 @@ async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
     // Values set by hand in the fingerprint form, as camoucore config keys.
     "config": o.get("overrides").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null),
   });
-  let result = engine::get().call_coded("profile.launch", params, Duration::from_secs(180)).await.map_err(launch_error)?;
+  // Firefox refuses a profile a newer build wrote last; the engine lets the
+  // older build through, and the user hears about the step back (once: the
+  // launch makes this build the last one).
+  let downgrade = if p.engine == "camoucat" && !p.ephemeral {
+    let to = build["id"].as_str().unwrap_or_default();
+    last_firefox_build(&data_dir(id)).filter(|from| !to.is_empty() && compare_builds(from, to) == std::cmp::Ordering::Greater)
+  } else {
+    None
+  };
+  let result = match engine::get().call_coded("profile.launch", params, Duration::from_secs(180)).await {
+    Ok(v) => v,
+    Err((code, message)) => {
+      if code == "timeout" {
+        // The engine may still be starting it: stop that browser before its
+        // folder is sealed again and the profile counts as closed.
+        if engine::get().call("profile.kill", json!({ "id": id }), Duration::from_secs(30)).await.is_ok() {
+          tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+      }
+      return Err(launch_error((code, message)));
+    }
+  };
 
   let now = Utc::now();
   update(id, |p| {
     p.open_count += 1;
     p.last_opened_at = Some(now);
+    // What this launch presented, read from the options the browser started
+    // with: after a browser update (the version) or on a smaller display
+    // (the screen) the app shows what sites get. When it was drawn stays.
+    if let Some(presented) = result.get("fingerprint").filter(|v| v.is_object()) {
+      p.fingerprint = Some(presented_summary(p.fingerprint.as_ref(), presented));
+    }
   })?;
   log_history(id, "opened", json!({ "build": build["id"], "geoip": geoip, "proxy": proxy.is_some(), "headless": headless }));
   if let Some(imp) = result.get("imported").filter(|v| {
@@ -517,13 +593,17 @@ async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
   if wants_geoip && !geoip {
     notify_window(id, "geoip_missing", None);
   }
+  if let Some(from) = &downgrade {
+    log_history(id, "downgraded", json!({ "from": from, "to": build["id"] }));
+    notify_window(id, "downgrade", Some(from));
+  }
   set_state(id, "running", result.get("startedAt").and_then(Value::as_i64));
   Ok(view(&get(id)?))
 }
 
 /// Engine errors keep the codes the window knows; anything else is "launch".
 fn launch_error((code, message): (String, String)) -> anyhow::Error {
-  const KNOWN: &[&str] = &["running", "no_build", "fingerprint", "proxy", "bad_request", "timeout", "engine_stopped"];
+  const KNOWN: &[&str] = &["running", "no_build", "damaged", "fingerprint", "proxy", "proxy_auth", "bad_request", "timeout", "engine_stopped"];
   coded(if KNOWN.contains(&code.as_str()) { &code } else { "launch" }, message)
 }
 
@@ -541,6 +621,29 @@ pub async fn close(id: &str) -> Result<()> {
     }
     Err((_, e)) => Err(anyhow!(e)),
   }
+}
+
+/// Closes the profile and waits until the app is done with it. `close`
+/// returns once the browser is gone, but clearing on close and sealing the
+/// data run after that, from the close event, and the profile stays open
+/// ("closing") until they end. Whoever answers "closed" or uses the profile
+/// next (the API, recipe runs, the agent's tools) waits here, so the next
+/// call on the profile does not find it busy. False: still closing after `secs`.
+pub async fn close_and_wait(id: &str, secs: u64) -> Result<bool> {
+  close(id).await?;
+  Ok(wait_closed(id, secs).await)
+}
+
+/// Waits up to `secs` until the profile is neither open nor closing.
+pub async fn wait_closed(id: &str, secs: u64) -> bool {
+  let end = std::time::Instant::now() + Duration::from_secs(secs);
+  while run_info(id).is_some() {
+    if std::time::Instant::now() >= end {
+      return false;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+  }
+  true
 }
 
 pub async fn kill(id: &str) -> Result<()> {
@@ -622,10 +725,63 @@ pub async fn control(id: &str, method: &str, mut params: Value) -> Result<Value>
 mod tests {
   use super::*;
 
+  #[test]
+  fn presented_summary_keeps_when_it_was_drawn() {
+    let stored = json!({ "userAgent": "Firefox/146.0", "cores": 32, "generatedAt": "2026-01-01T00:00:00Z" });
+    let presented = json!({ "userAgent": "Firefox/159.0", "cores": 12, "generatedAt": "2026-12-22T00:00:00Z" });
+    let next = presented_summary(Some(&stored), &presented);
+    assert_eq!(next["userAgent"], "Firefox/159.0");
+    assert_eq!(next["cores"], 12);
+    assert_eq!(next["generatedAt"], "2026-01-01T00:00:00Z");
+    // A profile with no summary yet takes the presented one whole.
+    assert_eq!(presented_summary(None, &presented), presented);
+  }
+
   fn with_proxy(kind: &str, user: &str, pass: &str) -> Profile {
     let mut p = Profile::default();
     p.proxy = ProxySettings { kind: kind.into(), host: "10.0.0.1".into(), port: 1080, username: user.into(), password: pass.into(), ..Default::default() };
     p
+  }
+
+  #[test]
+  fn builds_in_order() {
+    use std::cmp::Ordering::*;
+    // Every stable Camouwolf build is "1": the version decides.
+    assert_eq!(compare_builds("159.0.8200.10-1", "158.0.8127.36-1"), Greater);
+    assert_eq!(compare_builds("158.0.8127.36-alpha.2", "158.0.8127.36-1"), Less);
+    assert_eq!(compare_builds("158.0.8127.36-alpha.1", "158.0.8127.36-alpha.2"), Less);
+    assert_eq!(compare_builds("159.0-beta.48", "158.0.1-beta.41"), Greater);
+    assert_eq!(compare_builds("159.0-beta.48", "159.0-beta.50"), Less);
+    assert_eq!(compare_builds("159.0-beta.48", "159.0-beta.48"), Equal);
+    assert_eq!(compare_builds("158.0-beta.40", "158.0.1-beta.41"), Less);
+  }
+
+  #[test]
+  fn a_damaged_build_keeps_its_code() {
+    // The window words it (profiles.errors.damaged) and offers the Browsers page for Repair.
+    let e = launch_error(("damaged".into(), "Camoucat 158.0.1-beta.41 is damaged (1 file missing: libxul.so)".into()));
+    assert!(e.to_string().starts_with("[damaged] "), "{e}");
+  }
+
+  #[test]
+  fn last_build_from_compatibility_ini() {
+    let dir = std::env::temp_dir().join(format!("camou-compat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(last_firefox_build(&dir), None);
+    std::fs::write(dir.join("compatibility.ini"), "[Compatibility]\nLastVersion=159.0-beta.48_20261214084233/20261214084233\nLastOSABI=Linux_x86_64-gcc3\n").unwrap();
+    assert_eq!(last_firefox_build(&dir).as_deref(), Some("159.0-beta.48"));
+    std::fs::write(dir.join("compatibility.ini"), "[Compatibility]\nLastOSABI=Linux_x86_64-gcc3\n").unwrap();
+    assert_eq!(last_firefox_build(&dir), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn launch_errors_keep_the_codes_the_window_words() {
+    // A wrong proxy password has its own message in the window (profiles.errors.proxy_auth).
+    let e = launch_error(("proxy_auth".into(), "the proxy refused the login (407)".into()));
+    assert!(e.to_string().starts_with("[proxy_auth] "), "{e}");
+    let e = launch_error(("weird".into(), "x".into()));
+    assert!(e.to_string().starts_with("[launch] "), "{e}");
   }
 
   #[test]
@@ -643,5 +799,24 @@ mod tests {
     let mut t = with_proxy("xray", "", "");
     t.proxy.config = "vless://id@h:443#x".into();
     assert_eq!(proxy_params(&t).unwrap().unwrap().0, json!({ "kind": "xray", "config": "vless://id@h:443#x" }));
+  }
+
+  #[tokio::test]
+  async fn closed_means_put_away() {
+    let id = "wait-closed-test";
+    assert!(wait_closed(id, 1).await, "a profile that is not open: at once");
+    // Closing (after_close still sealing): the wait lasts until its run state is gone.
+    RUNS.lock().insert(id.into(), RunInfo { state: "closing".into(), started_at: 0, finishing: true });
+    let done = tokio::spawn(async move {
+      tokio::time::sleep(Duration::from_millis(300)).await;
+      RUNS.lock().remove(id);
+    });
+    let t0 = std::time::Instant::now();
+    assert!(wait_closed(id, 5).await);
+    assert!(t0.elapsed() >= Duration::from_millis(250), "returned while still closing");
+    done.await.unwrap();
+    RUNS.lock().insert(id.into(), RunInfo { state: "closing".into(), started_at: 0, finishing: true });
+    assert!(!wait_closed(id, 0).await, "false when it is still closing at the end");
+    RUNS.lock().remove(id);
   }
 }

@@ -57,7 +57,7 @@ pub struct ProxyEntry {
 
 impl ProxyEntry {
   pub fn label(&self) -> String {
-    format!("{}://{}:{}", self.kind, self.host, self.port)
+    format!("{}://{}:{}", self.kind, bracketed(&self.host), self.port)
   }
 
   pub fn is_tunnel(&self) -> bool {
@@ -74,6 +74,15 @@ impl ProxyEntry {
   /// What the engine connects through.
   pub fn upstream(&self) -> Value {
     upstream_of(&self.kind, &self.host, self.port, &self.username, &self.password, &self.config)
+  }
+}
+
+/// An IPv6 host in [ ], as it goes before a ":port".
+fn bracketed(host: &str) -> String {
+  if host.contains(':') {
+    format!("[{host}]")
+  } else {
+    host.to_string()
   }
 }
 
@@ -127,8 +136,8 @@ fn file() -> PathBuf {
   paths::get().root.join("proxies.json")
 }
 
-/// Kept sealed in the file (see vault.rs).
-const SECRET_FIELDS: &[&str] = &["*.username", "*.password", "*.config", "*.rotateUrl"];
+/// Kept sealed in the file (see vault.rs); a backup opens them (archive.rs).
+pub(crate) const SECRET_FIELDS: &[&str] = &["*.username", "*.password", "*.config", "*.rotateUrl"];
 
 pub fn load() {
   let mut reseal = false;
@@ -383,6 +392,14 @@ pub fn parse_line(line: &str, default_kind: &str) -> Option<ProxyEntry> {
     let (u, pw) = a.split_once(':').unwrap_or((a, ""));
     e.username = decode(u);
     e.password = decode(pw);
+  } else if let Some((h, after)) = rest.strip_prefix('[').and_then(|r| r.split_once("]:")) {
+    // [IPv6]:port, then maybe :user:pass: the address has colons of its own.
+    let (p, auth) = after.split_once(':').unwrap_or((after, ""));
+    e.host = h.into();
+    e.port = is_port(p)?;
+    let (u, pw) = auth.split_once(':').unwrap_or((auth, ""));
+    e.username = u.into();
+    e.password = pw.into();
   } else {
     let f: Vec<&str> = rest.split(':').collect();
     match f.len() {
@@ -440,6 +457,11 @@ pub struct ImportInput {
 
 pub async fn import(input: ImportInput) -> Result<Value> {
   let kind = if KINDS.contains(&input.kind.as_str()) { input.kind.clone() } else { "http".to_string() };
+  // The change-IP link every imported proxy gets, held to the rule the edit form keeps (clean).
+  let rotate_url: String = input.rotate_url.trim().chars().take(2000).collect();
+  if !rotate_url.is_empty() && !(rotate_url.starts_with("https://") || rotate_url.starts_with("http://")) {
+    bail!("[bad_request] the change-IP link must start with http:// or https://");
+  }
   let mut bad = Vec::new();
   // With the line each came from, for the report.
   let mut found: Vec<(usize, ProxyEntry)> = Vec::new();
@@ -483,7 +505,7 @@ pub async fn import(input: ImportInput) -> Result<Value> {
     order += 1.0;
     e.id = fresh_id();
     e.group = input.group.trim().chars().take(100).collect();
-    e.rotate_url = input.rotate_url.trim().into();
+    e.rotate_url = rotate_url.clone();
     e.created_at = Some(Utc::now());
     e.order = order;
     list.push(e);
@@ -506,10 +528,10 @@ pub fn export(ids: &[String], format: &str) -> String {
     .filter(|e| e.kind != "wireguard" && e.kind != "amneziawg")
     .map(|e| match format {
       _ if e.kind == "xray" => e.config.clone(),
-      "colon" if e.username.is_empty() => format!("{}:{}", e.host, e.port),
-      "colon" => format!("{}:{}:{}:{}", e.host, e.port, e.username, e.password),
+      "colon" if e.username.is_empty() => format!("{}:{}", bracketed(&e.host), e.port),
+      "colon" => format!("{}:{}:{}:{}", bracketed(&e.host), e.port, e.username, e.password),
       _ if e.username.is_empty() => e.label(),
-      _ => format!("{}://{}:{}@{}:{}", e.kind, enc(&e.username), enc(&e.password), e.host, e.port),
+      _ => format!("{}://{}:{}@{}:{}", e.kind, enc(&e.username), enc(&e.password), bracketed(&e.host), e.port),
     })
     .collect::<Vec<_>>()
     .join("\n")
@@ -766,5 +788,23 @@ mod tests {
     let l = parse_line("vless://id@h.example:443?type=ws#Tokyo", "http").unwrap();
     assert_eq!((l.kind.as_str(), l.config.as_str()), ("xray", "vless://id@h.example:443?type=ws#Tokyo"));
     assert_eq!(parse_line("SS://abc@h:1", "http").map(|e| e.kind), Some("xray".into()));
+  }
+
+  #[test]
+  fn reads_and_writes_ipv6_hosts() {
+    let p = |s: &str| parse_line(s, "http").map(|e| (e.kind, e.host, e.port, e.username, e.password));
+    let v6 = |k: &str, h: &str, port: u16, u: &str, pw: &str| Some((k.to_string(), h.to_string(), port, u.to_string(), pw.to_string()));
+    assert_eq!(p("http://[2001:db8::1]:8012"), v6("http", "2001:db8::1", 8012, "", ""));
+    assert_eq!(p("user:pw@[2001:db8::2]:8013"), v6("http", "2001:db8::2", 8013, "user", "pw"));
+    assert_eq!(p("[2001:db8::3]:8014"), v6("http", "2001:db8::3", 8014, "", ""));
+    assert_eq!(p("[2001:db8::4]:8015:user:pa:ss"), v6("http", "2001:db8::4", 8015, "user", "pa:ss"));
+    assert_eq!(p("socks5://[::1]:1080/"), v6("socks5", "::1", 1080, "", ""));
+    assert!(p("[2001:db8::5]").is_none(), "no port");
+    assert!(p("[2001:db8::5]:99999").is_none());
+    // What export writes, import reads back.
+    let e = ProxyEntry { kind: "socks5".into(), host: "2001:db8::1".into(), port: 1080, ..Default::default() };
+    assert_eq!(e.label(), "socks5://[2001:db8::1]:1080");
+    assert_eq!(p(&e.label()), v6("socks5", "2001:db8::1", 1080, "", ""));
+    assert_eq!(ProxyEntry { host: "1.2.3.4".into(), ..e.clone() }.label(), "socks5://1.2.3.4:1080");
   }
 }

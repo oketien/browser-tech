@@ -363,9 +363,46 @@ pub fn history(id: &str, limit: usize) -> Result<Vec<HistoryEntry>> {
   let Ok(f) = std::fs::File::open(&file) else { return Ok(Vec::new()) };
   let mut out: Vec<HistoryEntry> =
     std::io::BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect();
+  if out.iter().any(|h| h.kind == "totp_added" && !h.detail.is_null()) {
+    forget_totp_labels(id);
+    for h in out.iter_mut().filter(|h| h.kind == "totp_added") {
+      h.detail = Value::Null;
+    }
+  }
   out.reverse();
   out.truncate(limit.max(1));
   Ok(out)
+}
+
+/// Older versions wrote the 2FA account's name into the History, which a
+/// locked profile shows (and keeps on disk) without its password: taken out
+/// of the file. Runs when the History is read and when a password is set.
+fn forget_totp_labels(id: &str) {
+  let file = profile_dir(id).join("history.jsonl");
+  let Ok(text) = std::fs::read_to_string(&file) else { return };
+  if let Some(clean) = without_totp_labels(&text) {
+    if let Err(e) = paths::write_atomic(&file, clean.as_bytes()) {
+      tracing::debug!(profile = id, "history not rewritten: {e}");
+    }
+  }
+}
+
+/// The history.jsonl text without the details of its totp_added entries;
+/// None when it has none to take out.
+fn without_totp_labels(text: &str) -> Option<String> {
+  let mut changed = false;
+  let lines: Vec<String> = text
+    .lines()
+    .map(|l| match serde_json::from_str::<HistoryEntry>(l) {
+      Ok(mut h) if h.kind == "totp_added" && !h.detail.is_null() => {
+        changed = true;
+        h.detail = Value::Null;
+        serde_json::to_string(&h).unwrap_or_default()
+      }
+      _ => l.to_string(),
+    })
+    .collect();
+  changed.then(|| lines.join("\n") + "\n")
 }
 
 /* ------------------------------------------------------------ reads */
@@ -520,21 +557,84 @@ fn merge(target: &mut Value, patch: Value) {
   }
 }
 
+/// `merge` for a profile patch. The fingerprint overrides are one value, as
+/// the form and its raw JSON box send them whole: a key left out of the new
+/// set is gone. Merged key by key, an override cleared in the form stayed
+/// saved and kept applying at every launch.
+fn merge_profile(target: &mut Value, patch: Value) {
+  let overrides = patch.get("fingerprintOptions").and_then(|fo| fo.get("overrides"));
+  if overrides.is_some_and(Value::is_object) {
+    if let Some(fo) = target.get_mut("fingerprintOptions").and_then(Value::as_object_mut) {
+      // An empty object, not none: the new set's nulls still remove nothing
+      // and are not stored.
+      fo.insert("overrides".into(), json!({}));
+    }
+  }
+  merge(target, patch);
+}
+
+/// The settings that shape what a launch presents, for the engine to read it
+/// without a browser (fingerprint.generate, fingerprint.inspect): the build
+/// the profile opens with (its version, its fit to this display), the
+/// languages set by hand (the whole list), canvas, WebGL and the overrides.
+/// With no build installed the engine summarizes the record alone, and the
+/// first launch fills in the rest.
+async fn identity_params(engine_id: &str, s: &ProfileSettings) -> serde_json::Map<String, Value> {
+  let executable = launcher::pick_build_for(engine_id, s.browser_version.as_deref())
+    .await
+    .map(|b| b["executable"].clone())
+    .unwrap_or(Value::Null);
+  let locale = if s.locale.mode == "manual" && !s.locale.value.trim().is_empty() { json!(s.locale.value.trim()) } else { Value::Null };
+  let fo = &s.fingerprint_options;
+  let mut map = serde_json::Map::new();
+  map.insert("executable".into(), executable);
+  map.insert("locale".into(), locale);
+  map.insert("canvasNoise".into(), fo.get("canvasNoise").cloned().unwrap_or(Value::Null));
+  map.insert("blockWebgl".into(), json!(fo.get("blockWebgl").and_then(Value::as_bool).unwrap_or(false)));
+  map.insert("overrides".into(), fo.get("overrides").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null));
+  map
+}
+
+/// Read again what a profile's launch presents (fingerprint.inspect) and
+/// store it as its summary: after a browser update (the version follows the
+/// build) or a change of the settings that shape it. A profile drawn before
+/// identities were kept gets one here. Errors leave the summary as it was.
+pub(crate) async fn refresh_fingerprint(id: &str) -> Result<()> {
+  let p = get(id)?;
+  if !profile_dir(id).join("fingerprint.json").is_file() {
+    return Ok(());
+  }
+  let mut params = identity_params(&p.engine, &p.settings()).await;
+  if params.get("executable").is_none_or(Value::is_null) {
+    return Ok(());
+  }
+  params.insert("engine".into(), json!(p.engine));
+  params.insert("os".into(), if p.os == "auto" { Value::Null } else { json!(p.os) });
+  params.insert("dir".into(), json!(profile_dir(id)));
+  let timeout = engine::allowed("fingerprint.inspect").unwrap_or(Duration::from_secs(30));
+  let summary = engine::get().call("fingerprint.inspect", Value::Object(params), timeout).await.map_err(|e| coded("fingerprint", e))?;
+  if !summary.is_object() {
+    return Ok(());
+  }
+  {
+    let mut store = STORE.write();
+    let Some(p) = store.profiles.get_mut(id) else { return Ok(()) };
+    p.fingerprint = Some(launcher::presented_summary(p.fingerprint.as_ref(), &summary));
+    write_profile(p)?;
+  }
+  emit_changed(&[id.to_string()], &[]);
+  Ok(())
+}
+
 /// Draw a fingerprint with the engine into `dir`; the summary.
 async fn draw_fingerprint(engine_id: &str, os: &str, s: &ProfileSettings, dir: &Path) -> Result<Value> {
   let os = if os == "auto" || os.is_empty() { Value::Null } else { json!(os) };
-  let locale = if s.locale.mode == "manual" && !s.locale.value.is_empty() {
-    json!(s.locale.value.split(',').next().unwrap_or("").trim())
-  } else {
-    Value::Null
-  };
   let fo = &s.fingerprint_options;
   // Device presets are Camoucat's; Camouwolf always draws.
   let preset = engine_id == "camoucat" && fo.get("source").and_then(Value::as_str) == Some("preset");
-  let params = json!({
+  let mut params = json!({
     "engine": engine_id,
     "os": os,
-    "locale": locale,
     "screen": fo.get("screen").cloned().unwrap_or(Value::Null),
     "cpu": fo.get("cpu").cloned().unwrap_or(Value::Null),
     "cores": if engine_id == "camouwolf" { fo.get("cores").cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -544,6 +644,11 @@ async fn draw_fingerprint(engine_id: &str, os: &str, s: &ProfileSettings, dir: &
     "keep": fo.get("keep").cloned().unwrap_or(json!([])),
     "dir": dir,
   });
+  // The record is resolved for the build the profile opens with, and the
+  // summary is what that launch presents.
+  if let Value::Object(m) = &mut params {
+    m.extend(identity_params(engine_id, s).await);
+  }
   let timeout = engine::allowed("fingerprint.generate").unwrap_or(Duration::from_secs(180));
   engine::get().call("fingerprint.generate", params, timeout).await.map_err(|e| coded("fingerprint", e))
 }
@@ -707,7 +812,7 @@ pub async fn update(id: &str, patch: Value) -> Result<Value> {
   }
 
   let mut merged = serde_json::to_value(&before)?;
-  merge(&mut merged, Value::Object(patch));
+  merge_profile(&mut merged, Value::Object(patch));
   let mut after: Profile = serde_json::from_value(merged).map_err(|e| coded("bad_request", e))?;
   after.id = before.id.clone();
   sanitize_profile(&mut after);
@@ -733,6 +838,12 @@ pub async fn update(id: &str, patch: Value) -> Result<Value> {
     regenerate(id, Some(os)).await?;
   } else if source_change {
     regenerate(id, None).await?;
+  } else if changed.iter().any(|k| ["fingerprintOptions", "locale", "browserVersion"].contains(&k.as_str())) {
+    // Languages, canvas, WebGL, overrides or the build change what a launch
+    // presents: the summary follows them.
+    if let Err(e) = refresh_fingerprint(id).await {
+      tracing::warn!(id, "could not read the fingerprint again: {e:#}");
+    }
   }
   emit_changed(&[id.to_string()], &[]);
   Ok(view(&get(id)?))
@@ -782,7 +893,7 @@ pub fn bulk_update(ids: &[String], patch: BulkPatch) -> Result<BulkResult> {
         continue;
       }
       let mut merged = serde_json::to_value(&before)?;
-      merge(&mut merged, Value::Object(set.clone()));
+      merge_profile(&mut merged, Value::Object(set.clone()));
       let mut after: Profile = serde_json::from_value(merged).map_err(|e| coded("bad_request", e))?;
       for t in &tags_add {
         if !after.tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
@@ -1341,6 +1452,7 @@ pub async fn set_password(input: PasswordInput) -> Result<Value> {
           KEYS.lock().insert(p.id.clone(), key.clone());
           write_profile(sp)?;
         }
+        forget_totp_labels(&p.id);
         if input.encrypt_data {
           seal_data(&p.id, &key)?;
         }
@@ -1474,7 +1586,9 @@ pub fn totp_add(id: &str, input: &str, label: &str) -> Result<Value> {
     p.updated_at = Utc::now();
     write_profile(p)?;
   }
-  log_history(id, "totp_added", json!({ "label": label }));
+  // Without the account's name: the History is plain on disk and readable
+  // without the profile's password, the 2FA list is not.
+  log_history(id, "totp_added", Value::Null);
   emit_changed(&[id.to_string()], &[]);
   Ok(view(&get(id)?))
 }
@@ -1833,5 +1947,33 @@ mod tests {
     let mut v = json!({ "a": { "b": 1, "c": 2 }, "d": 1 });
     merge(&mut v, json!({ "a": { "b": 5, "c": null }, "d": null, "e": [1] }));
     assert_eq!(v, json!({ "a": { "b": 5 }, "e": [1] }));
+  }
+
+  #[test]
+  fn a_patch_replaces_the_fingerprint_overrides_whole() {
+    let mut v = json!({ "name": "a", "fingerprintOptions": { "canvasNoise": true, "overrides": { "navigator.hardwareConcurrency": 3, "webGl:vendor": "X" } } });
+    // The form sends its whole set: a key it left out is cleared.
+    merge_profile(&mut v, json!({ "fingerprintOptions": { "canvasNoise": true, "overrides": { "webGl:vendor": "Y", "screen.width": null } } }));
+    assert_eq!(v["fingerprintOptions"], json!({ "canvasNoise": true, "overrides": { "webGl:vendor": "Y" } }));
+    // Other options still merge key by key, and a patch without overrides keeps them.
+    merge_profile(&mut v, json!({ "fingerprintOptions": { "blockWebgl": true } }));
+    assert_eq!(v["fingerprintOptions"], json!({ "canvasNoise": true, "blockWebgl": true, "overrides": { "webGl:vendor": "Y" } }));
+    merge_profile(&mut v, json!({ "fingerprintOptions": { "overrides": null } }));
+    assert_eq!(v["fingerprintOptions"], json!({ "canvasNoise": true, "blockWebgl": true }));
+  }
+
+  #[test]
+  fn history_loses_the_2fa_account_names_older_versions_wrote() {
+    let old = concat!(
+      r#"{"at":"2026-01-01T00:00:00Z","kind":"created"}"#,
+      "\n",
+      r#"{"at":"2026-01-01T00:00:01Z","kind":"totp_added","detail":{"label":"acct@example.com"}}"#,
+      "\n",
+      "not json\n",
+    );
+    let clean = without_totp_labels(old).expect("a label to take out");
+    assert!(!clean.contains("acct@example.com"), "{clean}");
+    assert!(clean.contains("\"totp_added\"") && clean.contains("\"created\"") && clean.contains("not json"), "{clean}");
+    assert_eq!(without_totp_labels(&clean), None);
   }
 }

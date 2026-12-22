@@ -4,12 +4,12 @@
  * skip it (62), rotation (57) and the CA certificates the browser trusts (61b).
  */
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { Activity, ClipboardPaste, FileUp, ShieldCheck, X } from "lucide-react";
+import { Activity, ClipboardPaste, FileUp, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckLine, pickVpnConfig } from "@/components/proxies/ProxyEditDialog";
 import { Button, Input, Segmented, Select, Switch, Textarea } from "@/components/ui";
-import { errorMessage } from "@/lib/ipc";
+import { type EngineId, errorMessage } from "@/lib/ipc";
 import { isTunnel, NO_PROXY, parseProxy, type ProxyKind, type ProxySettings, tunnelLabel } from "@/lib/profiles";
 import { flag, groupsOf, type ProxyCheck, proxiesApi, proxyAddress, useProxies, wireProxies } from "@/lib/proxies";
 
@@ -27,7 +27,18 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; onChange: (p: ProxySettings) => void; setError: (e: string | null) => void }) {
+export function ProxyTab({
+  engine,
+  value,
+  onChange,
+  setError,
+}: {
+  /** The profile's engine: Camoucat turns WebRTC off behind a proxy (launch.ts), which the tab says. */
+  engine?: EngineId;
+  value: ProxySettings;
+  onChange: (p: ProxySettings) => void;
+  setError: (e: string | null) => void;
+}) {
   const { t } = useTranslation();
   const library = useProxies((s) => s.list);
   const [paste, setPaste] = useState("");
@@ -210,6 +221,12 @@ export function ProxyTab({ value, onChange, setError }: { value: ProxySettings; 
 
       {source !== "none" && (
         <>
+          {engine === "camoucat" && (
+            <div className="my-2 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+              <ShieldAlert size={14} className="mt-0.5 shrink-0 text-warning" />
+              <span>{t("proxies.form.catWebrtc")}</span>
+            </div>
+          )}
           <Row label={t("proxies.form.test")}>
             <div className="space-y-2">
               <Button size="sm" disabled={!ready || testing} onClick={() => void test()}>

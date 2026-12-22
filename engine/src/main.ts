@@ -11,7 +11,7 @@ import * as fingerprint from "./fingerprint.js";
 import * as mirror from "./mirror.js";
 import * as screen from "./screen.js";
 import * as share from "./share.js";
-import { BROWSERS_DIR, DATA_DIR } from "./config.js";
+import { BROWSERS_DIR, CACHE_DIR, DATA_DIR, makePrivate } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
 import * as links from "./links.js";
@@ -164,6 +164,9 @@ try {
   browsers.cleanupStaging();
   tunnels.cleanupStale();
   launch.forgetServed();
+  // Files that got around the umask in an earlier session (unpacked addons,
+  // the browsers' font cache folder) become this user's alone again.
+  makePrivate(CACHE_DIR);
 } catch (e) {
   log("warn", `cleanup failed: ${e instanceof Error ? e.message : String(e)}`);
 }

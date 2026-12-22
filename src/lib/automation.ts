@@ -150,7 +150,7 @@ with sync_playwright() as p:
     browser.close()
 cm.stop(PROFILE)
 
-# More: cm.profiles(group="Shop"), cm.create_profile(name="Shop 9", engine="camoucat",
+# More: cm.profiles(search="Shop"), cm.create_profile(name="Shop 9", engine="camoucat",
 #   proxy="socks5://user:pass@1.2.3.4:1080"), cm.cookies(PROFILE), cm.set_cookies(PROFILE, text=open("cookies.txt").read())
 `;
     case "node":
@@ -188,7 +188,7 @@ console.log(await page.title());
 await browser.close();
 await cm.stop(PROFILE);
 
-// More: cm.profiles({ group: "Shop" }), cm.createProfile({ name: "Shop 9", proxy: "socks5://user:pass@1.2.3.4:1080" }),
+// More: cm.profiles({ search: "Shop" }), cm.createProfile({ name: "Shop 9", proxy: "socks5://user:pass@1.2.3.4:1080" }),
 //   cm.cookies(PROFILE), cm.connectPuppeteer(puppeteer, PROFILE) for Camouwolf profiles
 `;
     case "puppeteer":
@@ -223,9 +223,9 @@ curl -X POST -H "Authorization: Bearer ${x.token}" -H "Content-Type: application
 # Close it
 curl -X POST -H "Authorization: Bearer ${x.token}" ${api}/profiles/${x.id}/stop
 
-# A new profile with a proxy, in a group
+# A new profile with a proxy (add "group": "<name>" to put it in a group you already have)
 curl -X POST -H "Authorization: Bearer ${x.token}" -H "Content-Type: application/json" \\
-  -d '{"name": "Shop 9", "engine": "${x.engine}", "proxy": "socks5://user:pass@1.2.3.4:1080", "group": "Shop"}' \\
+  -d '{"name": "Shop 9", "engine": "${x.engine}", "proxy": "socks5://user:pass@1.2.3.4:1080"}' \\
   ${api}/profiles
 
 # Windows PowerShell: write curl.exe, and put the JSON in a file: -d "@body.json"

@@ -30,10 +30,12 @@ npx tsc --noEmit                         # kiểu dữ liệu giao diện
 cd src-tauri && cargo test               # kiểm thử lõi Rust
 cd engine && npm test                    # kiểm thử engine
 npm run test:scripts                     # kiểm thử script phát hành
+npm run test:e2e                         # giao diện, với backend giả (Playwright)
+npm run test:app                         # ứng dụng thật qua tauri-driver (Linux, Windows)
 ```
 
 GitHub Actions chạy các kiểm tra này (cùng test SDK và máy chủ đồng bộ) trên
-Linux, Windows và macOS mỗi lần đẩy lên `main`.
+Linux, Windows và macOS mỗi lần đẩy lên `main`. Chi tiết: [docs/TESTING.md](docs/TESTING.md).
 
 ## Build
 
@@ -65,3 +67,13 @@ phát hành, khóa cập nhật và chứng chỉ ký số xem [docs/RELEASING.m
 
 Đặt một file tên `portable` cạnh file chạy (hoặc cạnh file AppImage). Dữ liệu
 sẽ nằm trong thư mục `data` bên cạnh thay vì thư mục ứng dụng của hệ điều hành.
+
+Cũng nằm trong `data`: kích thước và vị trí cửa sổ (`window-state.json`), dữ
+liệu của WebView giao diện (`webview/`), và trên Linux những gì trình duyệt
+ghi vào thư mục nhà (`home/`: `~/.camoucat`, thư mục cấu hình của Camouwolf,
+báo cáo lỗi kèm bản dump bộ nhớ và kho chứng chỉ NSS của Chromium, thư mục
+Downloads). Còn ghi ra ngoài: bộ nhớ đệm của trình điều khiển đồ họa (Mesa,
+NVIDIA) và GStreamer trong `~/.cache`, những gì môi trường máy tính tự ghi cho
+mọi ứng dụng (dconf, IBus, gvfs, gnome-keyring, PulseAudio) và file tạm của
+Chromium trong `/tmp` khi đang chạy. Trên Windows và macOS, trình duyệt vẫn ghi thư mục cấu hình của chúng
+trong thư mục người dùng.

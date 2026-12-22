@@ -62,6 +62,8 @@ export interface EngineStatus {
   error: string | null;
   restarts: number;
   startedAt: string | null;
+  /** The Node.js path in Settings could not be used (the engine runs on another one, or none). */
+  nodePathProblem: { path: string; reason: "missing" | "not_node" | "too_old"; version: string | null } | null;
 }
 
 export interface EngineDescriptor {
@@ -122,6 +124,8 @@ export interface InstalledBuild {
   sha256: string;
   verified: boolean;
   healthy: boolean;
+  /** Profiles whose browser runs from this build: it cannot be removed or repaired now. */
+  inUseBy: string[];
 }
 
 export interface VerifyResult {
@@ -132,6 +136,8 @@ export interface VerifyResult {
   missingCount: number;
   changedCount: number;
   executableOk: boolean;
+  /** The contents were compared (SHA-256), not only the sizes: builds installed by older versions of the app have no hashes. */
+  hashed: boolean;
 }
 
 export interface UpdateCheck {
@@ -208,6 +214,8 @@ export interface ToolStatus {
   installed: string | null;
   installedAt: string | null;
   latest: string | null;
+  /** Why the update check failed (GitHub's answer), when it did. */
+  checkError?: string | null;
   busy: boolean;
 }
 
@@ -265,8 +273,10 @@ export interface DevicePreset {
 }
 
 /** A settings change: top-level keys replace; `shortcuts` merges, null removes. */
-export type SettingsPatch = Partial<Omit<Settings, "shortcuts">> & {
+export type SettingsPatch = Partial<Omit<Settings, "shortcuts" | "defaultBrowserVersions">> & {
   shortcuts?: Record<string, string | null>;
+  /** Merged key by key; null removes an engine's default. */
+  defaultBrowserVersions?: Record<string, string | null>;
 };
 
 export interface AppPaths {
@@ -332,6 +342,8 @@ export interface DefaultBrowserStatus {
 
 export interface UpdateInfo {
   configured: boolean;
+  /** What keeps updates off when not configured: no feed, or a feed without its signing key. */
+  missing: "endpoint" | "pubkey" | null;
   available: boolean;
   currentVersion: string;
   version: string | null;

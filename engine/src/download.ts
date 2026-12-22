@@ -104,6 +104,26 @@ export async function sha256File(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+/** Fetch a small text file, or throw with what the server answered
+ * ("HTTP 403 rate limit exceeded: API rate limit exceeded for …"). */
+export async function fetchTextChecked(url: string, signal?: AbortSignal): Promise<string> {
+  let r: Response;
+  try {
+    r = await fetch(url, { headers: githubHeaders(url), redirect: "follow", signal: signal ?? AbortSignal.timeout(20_000) });
+  } catch (e) {
+    throw new RpcError(`cannot reach ${new URL(url).host}: ${e instanceof Error ? e.message : String(e)}`, "network");
+  }
+  const text = await r.text().catch(() => "");
+  if (r.ok) return text;
+  let detail = "";
+  try {
+    detail = String((JSON.parse(text) as { message?: unknown }).message ?? "");
+  } catch {
+    /* not GitHub's JSON */
+  }
+  throw new RpcError(`HTTP ${r.status}${r.statusText ? ` ${r.statusText}` : ""}${detail ? `: ${detail}` : ""}`, "http");
+}
+
 /** Fetch a small text file (a .sha256 sidecar). */
 export async function fetchText(url: string, signal?: AbortSignal): Promise<string | null> {
   try {

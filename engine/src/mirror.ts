@@ -52,6 +52,8 @@ interface Mirror {
   stopped: boolean;
   /** Undoes the hiding of the recorder's marks in the main profile. */
   unhide: () => void;
+  /** Stops watching the main profile's tabs close. */
+  unwatch: () => void;
 }
 
 let mirror: Mirror | null = null;
@@ -186,6 +188,13 @@ async function drain(m: Mirror, f: Follower) {
 const TIMEOUT = 8000;
 
 async function play(m: Mirror, f: Follower, { tab, step }: Task) {
+  if (step.action === "closeTab") {
+    // A tab the follower never opened is not opened just to be closed.
+    const have = f.pages[tab];
+    f.pages[tab] = null;
+    if (have && !have.isClosed()) await have.close();
+    return;
+  }
   const create = step.action === "newTab";
   const page = create ? await newFollowerPage(f, tab) : await followerTab(m, f, tab);
   if (!page) throw new Error("the follower has no such tab");
@@ -195,10 +204,6 @@ async function play(m: Mirror, f: Follower, { tab, step }: Task) {
     case "newTab":
     case "navigate":
       if (typeof step.url === "string" && step.url) await page.goto(launch.safeUrl(step.url), { waitUntil: "commit", timeout: 30_000 });
-      break;
-    case "closeTab":
-      await page.close();
-      f.pages[tab] = null;
       break;
     case "switchTab":
       // Not brought forward: each follower's window would jump over the
@@ -245,6 +250,9 @@ function onAction(m: Mirror, page: Page, action: Record<string, unknown>, update
   if (m.stopped) return;
   const step = fromRecorder(action);
   if (!step || step.action.startsWith("assert") || step.action === "hover" || step.action === "upload") return;
+  // Closed tabs are watched directly (watchClosedTabs): the recorder loses
+  // them, and one it did pass on would close a second tab.
+  if (step.action === "closeTab") return;
   // A click updated in place is the same click counted again (a double
   // click) or a click becoming typing: the followers already clicked.
   if (update && step.action === "click") return;
@@ -253,6 +261,45 @@ function onAction(m: Mirror, page: Page, action: Record<string, unknown>, update
   m.current = tab;
   enqueue(m, { tab, step });
   event("step", { action: step.action, tab });
+}
+
+/** How long a closed tab waits before the followers close theirs: when the
+ *  whole main profile is closing, its tabs close one by one before the
+ *  profile itself does, and the followers keep theirs. */
+const CLOSE_SETTLE_MS = 1000;
+
+/** A tab closed in the main profile closes in the followers. The recorder
+ *  would say so, but Playwright drops its "closePage": it looks the page up
+ *  among the context's pages, which no longer hold it once it closed. */
+function watchClosedTabs(m: Mirror): () => void {
+  const handlers = new Map<Page, () => void>();
+  const watch = (page: Page) => {
+    if (handlers.has(page)) return;
+    const onClose = () => {
+      setTimeout(() => {
+        // The profile itself is closing (or closed its last tab).
+        if (m.stopped || !launch.liveSession(m.leader) || !m.context.pages().some((p) => !p.isClosed())) return;
+        const tab = m.pages.indexOf(page);
+        // A tab never acted in has no follower tab.
+        if (tab < 0) return;
+        enqueue(m, { tab, step: { action: "closeTab" } });
+        event("step", { action: "closeTab", tab });
+        if (tab === m.current) {
+          void visiblePage(m.context).then((shown) => {
+            if (shown && !m.stopped) m.current = tabOf(m, shown);
+          });
+        }
+      }, CLOSE_SETTLE_MS);
+    };
+    handlers.set(page, onClose);
+    page.once("close", onClose);
+  };
+  m.context.pages().forEach(watch);
+  m.context.on("page", watch);
+  return () => {
+    m.context.off("page", watch);
+    for (const [page, h] of handlers) page.off("close", h);
+  };
 }
 
 /** Reads the main profile's scroll a few times a second and passes changes on. */
@@ -294,6 +341,7 @@ async function end(m: Mirror, reason: string) {
   if (mirror === m) mirror = null;
   await (m.context as unknown as RecorderContext)._disableRecorder().catch(() => undefined);
   m.unhide();
+  m.unwatch();
   event("ended", { reason, leader: m.leader });
 }
 
@@ -319,7 +367,7 @@ export async function start(p: { leader?: unknown; followers?: unknown; scroll?:
   const pages = open.length ? open : [await lead.context.newPage()];
   const shown = await visiblePage(lead.context);
   const current = Math.max(0, shown ? pages.indexOf(shown) : 0);
-  const m: Mirror = { leader: leaderId, context: lead.context, pages, current, followers, scroll: p.scroll !== false, delay, timer: null, lastScroll: "", stopped: false, unhide: () => undefined };
+  const m: Mirror = { leader: leaderId, context: lead.context, pages, current, followers, scroll: p.scroll !== false, delay, timer: null, lastScroll: "", stopped: false, unhide: () => undefined, unwatch: () => undefined };
   // Each tab of the main profile stands for the follower's tab at the same
   // address, else the one in the same place; a missing one opens when needed.
   for (const f of followers.values()) {
@@ -359,6 +407,7 @@ export async function start(p: { leader?: unknown; followers?: unknown; scroll?:
     throw new RpcError(`could not watch the main profile: ${e instanceof Error ? e.message.split("\n")[0] : e}`, "record_failed");
   }
   lead.context.once("close", () => void end(m, "leader_closed"));
+  m.unwatch = watchClosedTabs(m);
   m.timer = setTimeout(() => void followScroll(m), 400);
   log("info", `mirroring one profile to ${followers.size}`);
   event("started", status());

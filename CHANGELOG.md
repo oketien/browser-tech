@@ -1,5 +1,21 @@
 # Nhật ký thay đổi
 
+## Chưa phát hành
+
+Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (docs/bugs/2026-12-22-functional.md). Đáng kể nhất:
+
+- Camoucat có proxy không còn lộ IP thật qua WebRTC: WebRTC được tắt cho các profile này (bản Camoucat hiện tại gửi UDP đi thẳng). Camouwolf vẫn cho WebRTC đi qua proxy.
+- Xuất, nhập, sao lưu và khôi phục giữ được ghi chú, tài khoản proxy và mã 2FA khi chuyển sang máy khác. Sao lưu toàn bộ có thêm kho proxy, kho extension, kịch bản, bảng dữ liệu, lịch chạy và robot nuôi cookie.
+- Vân tay app hiển thị khớp với vân tay trang web thấy và giữ nguyên qua các lần mở (số nhân, RAM, màn hình, GPU, canvas Camouwolf). Chế độ dùng thông tin máy thật của Camoucat thật sự dùng máy thật. Chặn vị trí thật sự từ chối trên cả hai nhân.
+- Hộp "mở link bằng profile nào" mở được link; "luôn dùng profile này" có tác dụng.
+- Đổi cài đặt cần khởi động lại engine không còn đóng các trình duyệt đang mở.
+- Phát hiện được bản Camouwolf mới; không xóa được bản trình duyệt đang chạy; "Xóa bản cũ" giữ bản mặc định và bản có profile ghim; mở bằng bản Camoucat cũ hơn không còn treo; "Kiểm tra file" so cả nội dung.
+- Cookie: sửa hoặc chép cookie của Camoucat đang chạy không còn tự gắn Secure; cookie hạn quá 400 ngày được rút về 400 ngày thay vì mất.
+- Đồng bộ: xung đột so theo thời điểm sửa thật (cả khi sửa lúc offline), profile không còn bị khóa sau khi đóng lúc mất mạng.
+- API: "đã đóng" nghĩa là đã đóng hẳn, lỗi trả mã HTTP đúng, token thông báo được mã hóa.
+- Danh sách bỏ qua proxy của Camoucat so khớp đúng; không tự tải GeoIP khi đã tắt; sai mật khẩu proxy báo đúng lỗi; nhập được proxy IPv6.
+- Chế độ portable giữ dữ liệu trình duyệt, cửa sổ và giao diện trong thư mục data/.
+
 ## 0.1.0
 
 - Trang Profile: bảng danh sách cuộn mượt với hàng nghìn profile, sắp xếp, lọc (nhân, hệ điều hành, trạng thái, thẻ, có proxy hay không, có mật khẩu hay không), tìm kiếm không cần gõ dấu, ẩn hiện và kéo đổi thứ tự cột, chọn nhiều bằng Shift và Ctrl, phím tắt, menu chuột phải.

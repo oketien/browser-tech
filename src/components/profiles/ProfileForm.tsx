@@ -428,7 +428,7 @@ export function ProfileForm({
             </div>
           )}
 
-          {tab === "proxy" && <ProxyTab value={s.proxy} onChange={(proxy) => patch({ proxy })} setError={setError} />}
+          {tab === "proxy" && <ProxyTab engine={s.engine} value={s.proxy} onChange={(proxy) => patch({ proxy })} setError={setError} />}
 
           {tab === "location" && (
             <div>

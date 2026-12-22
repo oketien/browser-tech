@@ -124,6 +124,14 @@ after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+/** A port nothing listens on. */
+async function deadPort(): Promise<number> {
+  const s = net.createServer();
+  const port = await new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as net.AddressInfo).port)));
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
 /** A request the way a browser sends it to the relay. */
 function viaRelay(info: { server: string; username: string; password: string }, url: string, mode: "connect" | "absolute", auth = true): Promise<string> {
   const port = Number(new URL(info.server).port);
@@ -150,6 +158,43 @@ function viaRelay(info: { server: string; username: string; password: string }, 
       }
     });
     c.on("end", () => resolve(data));
+    c.on("error", reject);
+  });
+}
+
+/** A request the way Camoucat sends it: SOCKS5 to the relay without a login, the name for the far end. */
+function viaRelaySocks(info: { socksServer: string }, url: string): Promise<string> {
+  const port = Number(new URL(info.socksServer).port);
+  const target = new URL(url);
+  return new Promise((resolve, reject) => {
+    const c = net.connect(port, "127.0.0.1", () => c.write(Buffer.from([5, 1, 0])));
+    let stage = 0;
+    let buf = Buffer.alloc(0);
+    let body = "";
+    c.on("data", (d: Buffer) => {
+      if (stage === 2) {
+        body += d.toString();
+        return;
+      }
+      buf = Buffer.concat([buf, d]);
+      if (stage === 0 && buf.length >= 2) {
+        if (buf[1] !== 0) return reject(new Error(`no login-free method (${buf[1]})`));
+        buf = buf.subarray(2);
+        const name = Buffer.from(target.hostname);
+        c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([Number(target.port) >> 8, Number(target.port) & 255])]));
+        stage = 1;
+      }
+      if (stage === 1 && buf.length >= 10) {
+        if (buf[1] !== 0) {
+          resolve(`SOCKS code ${buf[1]}`);
+          c.destroy();
+          return;
+        }
+        stage = 2;
+        c.write(`GET ${target.pathname} HTTP/1.1\r\nHost: ${target.host}\r\nConnection: close\r\n\r\n`);
+      }
+    });
+    c.on("end", () => resolve(body));
     c.on("error", reject);
   });
 }
@@ -202,6 +247,105 @@ describe("relay", () => {
     const hp = await httpProxy("a", "b");
     const r2 = await fetchVia({ kind: "http", host: "127.0.0.1", port: hp, username: "a", password: "b" }, `http://web.test:${webPort}/abs`);
     assert.equal(r2.body, "hello /abs");
+  });
+
+  it("knows a refused login from other failures", async () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    const hp = await httpProxy("hu", "hp");
+    const r = await relay.start(id, { kind: "http", host: "127.0.0.1", port: hp, username: "hu", password: "wrong" });
+    assert.match(await viaRelay(r, `http://web.test:${webPort}/`, "connect"), /502/);
+    assert.equal(relay.stats(id)!.loginRefused, true, "a 407 from the proxy is a login problem");
+    const s5 = await socks5("u", "p");
+    relay.setUpstream(id, { kind: "socks5", host: "127.0.0.1", port: s5, username: "u", password: "nope" });
+    assert.equal(relay.stats(id)!.loginRefused, false, "a new upstream starts clean");
+    assert.match(await viaRelay(r, `http://web.test:${webPort}/`, "connect"), /502/);
+    assert.equal(relay.stats(id)!.loginRefused, true, "a SOCKS5 login refused too");
+    relay.setUpstream(id, { kind: "socks5", host: "127.0.0.1", port: await deadPort() });
+    assert.match(await viaRelay(r, `http://web.test:${webPort}/`, "connect"), /502/);
+    assert.equal(relay.stats(id)!.loginRefused, false, "a proxy that does not answer is not a login problem");
+    await relay.stop(id);
+  });
+
+  it("sends the hosts of its bypass list straight out, and every other through the proxy", async () => {
+    const id = "66666666-6666-4666-8666-666666666666";
+    const port = await httpProxy("hu", "hp");
+    const r = await relay.start(id, { kind: "http", host: "127.0.0.1", port, username: "hu", password: "hp" }, { bypass: ["127.0.0.1", "*.direct.test"] });
+    const from = seen.length;
+    // 127.0.0.1 is listed: straight to the web server, the proxy never sees it.
+    assert.match(await viaRelay(r, `http://127.0.0.1:${webPort}/direct`, "connect"), /hello \/direct/);
+    assert.match(await viaRelay(r, `http://127.0.0.1:${webPort}/direct-plain`, "absolute"), /hello \/direct-plain/);
+    // web.test is not: through the proxy.
+    assert.match(await viaRelay(r, `http://web.test:${webPort}/kept`, "connect"), /hello \/kept/);
+    assert.deepEqual(seen.slice(from), [`http CONNECT web.test:${webPort}`]);
+    await relay.stop(id);
+  });
+
+  it("applies the bypass list for a browser that speaks SOCKS5 to it (Camoucat), one host after another", async () => {
+    const id = "77777777-7777-4777-8777-777777777777";
+    const port = await socks5("u", "p");
+    const r = await relay.start(id, { kind: "socks5", host: "127.0.0.1", port, username: "u", password: "p" }, { socksNoAuth: true, bypass: ["127.0.0.1", "*.direct.test", "only.test"] });
+    const from = seen.length;
+    assert.match(await viaRelaySocks(r, `http://127.0.0.1:${webPort}/listed`), /hello \/listed/);
+    // A host not on the list, right after a listed one: through the proxy, and it loads.
+    assert.match(await viaRelaySocks(r, `http://web.test:${webPort}/kept`), /hello \/kept/);
+    assert.match(await viaRelaySocks(r, `http://127.0.0.1:${webPort}/listed-again`), /hello \/listed-again/);
+    assert.match(await viaRelaySocks(r, `http://web.test:${webPort}/kept-again`), /hello \/kept-again/);
+    assert.deepEqual(seen.slice(from), [`socks5 web.test:${webPort}`, `socks5 web.test:${webPort}`], "only the host not on the list went to the proxy");
+    assert.equal(relay.stats(id)!.failures, 0);
+    await relay.stop(id);
+  });
+
+  it("closes the far end of a connection the browser left while it was being reached", async () => {
+    const id = "88888888-8888-4888-8888-888888888888";
+    // A proxy that answers a CONNECT only after 300 ms, and counts its open connections.
+    const open = new Set<net.Socket>();
+    const slow = await listen(
+      net.createServer((c) => {
+        open.add(c);
+        c.on("close", () => open.delete(c));
+        c.on("error", () => c.destroy());
+        c.once("data", () => {
+          c.write(Buffer.from([5, 0]));
+          c.once("data", () => setTimeout(() => !c.destroyed && c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])), 300));
+        });
+      }),
+    );
+    const r = await relay.start(id, { kind: "socks5", host: "127.0.0.1", port: slow }, { socksNoAuth: true });
+    const port = Number(new URL(r.socksServer).port);
+    // Firefox does this when a connection is slow: it opens a second one and drops the one it does not need.
+    const c = net.connect(port, "127.0.0.1", () => c.write(Buffer.from([5, 1, 0])));
+    c.once("data", () => {
+      const name = Buffer.from("web.test");
+      c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([0, 80])]));
+      setTimeout(() => c.resetAndDestroy(), 50);
+    });
+    await new Promise((res) => setTimeout(res, 800));
+    assert.equal(open.size, 0, "the relay closed its connection to the proxy");
+    assert.equal(relay.stats(id)!.open, 0, "and keeps no socket for it");
+    await relay.stop(id);
+  });
+
+  it("reads a bypass list as Chromium does", () => {
+    const m = relay.bypassMatcher(["only.example.com", "*.wild.example", ".dot.example", "10.0.0.5", "[::1]", "port.example:8080", "2001:db8::1", "a*c.example"]);
+    assert.equal(m("only.example.com", 443), true);
+    assert.equal(m("ONLY.example.com.", 80), true, "case and a final dot do not matter");
+    assert.equal(m("notonly.example.com", 443), false, "an entry is that host, not every name that ends with it");
+    assert.equal(m("www.only.example.com", 443), false);
+    assert.equal(m("www.wild.example", 443), true, "*.domain covers its subdomains");
+    assert.equal(m("a.b.wild.example", 443), true);
+    assert.equal(m("wild.example", 443), false, "but not the domain itself");
+    assert.equal(m("xwild.example", 443), false);
+    assert.equal(m("www.dot.example", 443), true, ".domain is *.domain");
+    assert.equal(m("10.0.0.5", 80), true);
+    assert.equal(m("10.0.0.50", 80), false);
+    assert.equal(m("::1", 80), true);
+    assert.equal(m("[::1]", 80), true);
+    assert.equal(m("2001:db8::1", 443), true, "a bare IPv6 address has no port");
+    assert.equal(m("port.example", 8080), true);
+    assert.equal(m("port.example", 443), false, "an entry with a port covers that port only");
+    assert.equal(m("abc.example", 80), true);
+    assert.equal(m("abd.example", 80), false);
+    assert.equal(relay.bypassMatcher(["*", ""])("anything.example", 80), false, "a lone * does not turn the proxy off");
   });
 
   it("refuses broken proxy settings", () => {

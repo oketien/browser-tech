@@ -35,17 +35,25 @@ interface Relay {
   socksNoAuth: boolean;
   /** Turn UDP replies from a host name into a stand-in IPv4 (Camoucat 159 reads only addresses). */
   udpNamesAsIp: boolean;
+  /** Hosts that go straight out instead of through the upstream (the profile's bypass list). */
+  bypass: ((host: string, port: number) => boolean) | null;
   upstream: Upstream;
   up: number;
   down: number;
   failures: number;
   lastError: string | null;
+  /** The upstream refused the login: every connection through it will fail the same way. */
+  loginRefused: boolean;
   sockets: Set<net.Socket>;
 }
 
 const relays = new Map<string, Relay>();
 const HEAD_LIMIT = 64 * 1024;
 const CONNECT_TIMEOUT_MS = 20_000;
+const DIRECT: Upstream = { kind: "direct", host: "", port: 0 };
+
+/** The upstream refused the username or password (HTTP 407, SOCKS5 login). */
+export class LoginRefused extends Error {}
 
 /* ------------------------------------------------------------ upstream */
 
@@ -140,7 +148,8 @@ async function viaHttp(u: Upstream, host: string, port: number): Promise<net.Soc
   const status = /^HTTP\/1\.[01] (\d{3})/.exec(head.toString("latin1"));
   if (!status || status[1] !== "200") {
     s.destroy();
-    throw new Error(status?.[1] === "407" ? "the proxy refused the login (407)" : `the proxy refused the connection (${status?.[1] ?? "bad reply"})`);
+    if (status?.[1] === "407") throw new LoginRefused("the proxy refused the login (407)");
+    throw new Error(`the proxy refused the connection (${status?.[1] ?? "bad reply"})`);
   }
   return s;
 }
@@ -196,9 +205,10 @@ async function socks5Command(u: Upstream, cmd: 1 | 3, host: string, port: number
       const pass = Buffer.from(u.password ?? "");
       s.write(Buffer.concat([Buffer.from([1, user.length]), user, Buffer.from([pass.length]), pass]));
       const r = await readReply(s, (b) => (b.length >= 2 ? 2 : null));
-      if (r[1] !== 0) throw new Error("the proxy refused the login");
+      if (r[1] !== 0) throw new LoginRefused("the proxy refused the login");
     } else if (hello[1] !== 0) {
-      throw new Error(u.username ? "the proxy offers no login method this app speaks" : "the proxy wants a login");
+      if (!u.username) throw new LoginRefused("the proxy wants a login");
+      throw new Error("the proxy offers no login method this app speaks");
     }
     s.write(Buffer.concat([Buffer.from([5, cmd, 0]), socksAddr(host), Buffer.from([port >> 8, port & 255])]));
     const reply = await readReply(s, (b) => (b.length >= 2 && b[1] !== 0 ? b.length : readSocksAddr(b, 3)?.end ?? null));
@@ -258,7 +268,43 @@ export function connect(u: Upstream, host: string, port: number, timeoutMs = CON
         return viaSocks4(u, host, port);
     }
   };
-  return withTimeout(timeoutMs, "connecting through the proxy", (ok, fail) => void run().then(ok, fail));
+  const pending = run();
+  return withTimeout<net.Socket>(timeoutMs, "connecting through the proxy", (ok, fail) => void pending.then(ok, fail)).catch((e: unknown) => {
+    // A connection that comes up after the wait is nobody's: close it, or it
+    // holds a slot at the proxy until the far end gives up.
+    void pending.then((sock) => sock.destroy(), () => undefined);
+    throw e;
+  });
+}
+
+/* ------------------------------------------------------------ bypass list */
+
+/**
+ * The profile's bypass list as Chromium reads it: "example.com" is that host
+ * only, "*.example.com" and ".example.com" its subdomains, another "*" any
+ * characters; an IP is that address; ":port" limits an entry to one port.
+ */
+export function bypassMatcher(list: string[]): (host: string, port: number) => boolean {
+  const rules = list.flatMap((raw) => {
+    let entry = raw.trim().toLowerCase();
+    if (!entry) return [];
+    let port: number | null = null;
+    // A port after a name, an IPv4 or a bracketed IPv6; a bare IPv6 has none.
+    const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(entry);
+    if (m) {
+      entry = m[1];
+      port = Number(m[2]);
+    }
+    entry = entry.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (entry.startsWith(".")) entry = `*${entry}`;
+    if (!entry || entry === "*") return [];
+    const re = entry.includes("*") ? new RegExp(`^${entry.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`) : null;
+    return [{ entry, re, port }];
+  });
+  return (host, port) => {
+    const h = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    return rules.some((r) => (r.port === null || r.port === port) && (r.re ? r.re.test(h) : r.entry === h));
+  };
 }
 
 /* ------------------------------------------------------------ the local side */
@@ -297,6 +343,13 @@ function splitHostPort(s: string, defPort: number): [string, number] | null {
 }
 
 function pipe(r: Relay, client: net.Socket, remote: net.Socket) {
+  // The browser gave up while the far end was being reached (Firefox opens a
+  // second connection when the first is slow and closes the loser): its
+  // "close" has fired already, so nothing below would ever close `remote`.
+  if (client.destroyed) {
+    remote.destroy();
+    return;
+  }
   r.sockets.add(remote);
   client.on("data", (d: Buffer) => (r.up += d.length));
   remote.on("data", (d: Buffer) => (r.down += d.length));
@@ -317,21 +370,34 @@ function fail(client: net.Socket, status: string, extra = "") {
   client.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n${extra}\r\n`);
 }
 
+/** Notes why a connection through the upstream failed, for the traffic view and a failed launch. */
+function failed(r: Relay, u: Upstream, e: unknown) {
+  // A bypassed host that cannot be reached says nothing about the proxy.
+  if (u === DIRECT) return;
+  r.failures++;
+  r.lastError = e instanceof Error ? e.message : String(e);
+  if (e instanceof LoginRefused) r.loginRefused = true;
+}
+
+/** Where a connection to host:port goes: straight out when the bypass list has the host. */
+function upstreamFor(r: Relay, host: string, port: number): Upstream {
+  return r.bypass?.(host, port) ? DIRECT : r.upstream;
+}
+
 async function handle(r: Relay, client: net.Socket, head: Head, rest: Buffer) {
   if (header(head, "proxy-authorization") !== r.auth) {
     fail(client, "407 Proxy Authentication Required", 'Proxy-Authenticate: Basic realm="camou"\r\n');
     return;
   }
-  const u = r.upstream;
   if (head.method === "CONNECT") {
     const hp = splitHostPort(head.target, 443);
     if (!hp) return fail(client, "400 Bad Request");
+    const u = upstreamFor(r, hp[0], hp[1]);
     let remote: net.Socket;
     try {
       remote = await connect(u, hp[0], hp[1]);
     } catch (e) {
-      r.failures++;
-      r.lastError = e instanceof Error ? e.message : String(e);
+      failed(r, u, e);
       return fail(client, "502 Bad Gateway");
     }
     client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -347,6 +413,7 @@ async function handle(r: Relay, client: net.Socket, head: Head, rest: Buffer) {
     return fail(client, "400 Bad Request");
   }
   if (url.protocol !== "http:") return fail(client, "400 Bad Request");
+  const u = upstreamFor(r, url.hostname.replace(/^\[|\]$/g, ""), Number(url.port || 80));
   const keep = head.headers.filter(([k]) => !/^proxy-(authorization|connection)$/i.test(k) && !/^connection$/i.test(k));
   let remote: net.Socket;
   let line: string;
@@ -370,8 +437,7 @@ async function handle(r: Relay, client: net.Socket, head: Head, rest: Buffer) {
       line = `${head.method} ${url.pathname}${url.search} ${head.version}`;
     }
   } catch (e) {
-    r.failures++;
-    r.lastError = e instanceof Error ? e.message : String(e);
+    failed(r, u, e);
     return fail(client, "502 Bad Gateway");
   }
   // One request per connection: the next may be for another host.
@@ -442,12 +508,12 @@ async function socksServe(r: Relay, client: net.Socket) {
   const dst = readSocksAddr(req, 3) as { host: string; port: number };
   if (cmd === 1) {
     if (!dst.host || !dst.port) return void (socksReply(client, 8), client.end());
+    const u = upstreamFor(r, dst.host, dst.port);
     let remote: net.Socket;
     try {
-      remote = await connect(r.upstream, dst.host, dst.port);
+      remote = await connect(u, dst.host, dst.port);
     } catch (e) {
-      r.failures++;
-      r.lastError = e instanceof Error ? e.message : String(e);
+      failed(r, u, e);
       socksReply(client, 5);
       return void client.end();
     }
@@ -515,8 +581,7 @@ async function udpAssociate(r: Relay, client: net.Socket) {
   try {
     ({ socket: ctl, bind } = await socks5Command(u, 3, "0.0.0.0", 0));
   } catch (e) {
-    r.failures++;
-    r.lastError = e instanceof Error ? e.message : String(e);
+    failed(r, u, e);
     socksReply(client, 1);
     return void client.end();
   }
@@ -586,7 +651,7 @@ export interface RelayInfo {
 }
 
 /** Starts the profile's relay; the browser gets its address and login. */
-export async function start(id: string, upstream: Upstream, opts: { socksNoAuth?: boolean; udpNamesAsIp?: boolean } = {}): Promise<RelayInfo> {
+export async function start(id: string, upstream: Upstream, opts: { socksNoAuth?: boolean; udpNamesAsIp?: boolean; bypass?: string[] } = {}): Promise<RelayInfo> {
   await stop(id);
   const username = "camou";
   const password = randomBytes(18).toString("base64url");
@@ -600,11 +665,13 @@ export async function start(id: string, upstream: Upstream, opts: { socksNoAuth?
     password,
     socksNoAuth: opts.socksNoAuth === true,
     udpNamesAsIp: opts.udpNamesAsIp === true,
+    bypass: opts.bypass?.length ? bypassMatcher(opts.bypass) : null,
     upstream,
     up: 0,
     down: 0,
     failures: 0,
     lastError: null,
+    loginRefused: false,
     sockets: new Set(),
   };
   server.on("connection", (c) => accept(r, c));
@@ -625,6 +692,7 @@ export function setUpstream(id: string, upstream: Upstream, drop = false) {
   r.upstream = upstream;
   r.failures = 0;
   r.lastError = null;
+  r.loginRefused = false;
   if (drop) for (const s of r.sockets) s.destroy();
   log("info", `profile ${id.slice(0, 8)}: proxy changed to ${upstream.kind}://${upstream.host}:${upstream.port}`);
   return true;
@@ -639,7 +707,7 @@ export function dropConnections(id: string) {
 export function stats(id: string) {
   const r = relays.get(id);
   if (!r) return null;
-  return { up: r.up, down: r.down, failures: r.failures, lastError: r.lastError, open: r.sockets.size, upstream: `${r.upstream.kind}://${r.upstream.host}:${r.upstream.port}` };
+  return { up: r.up, down: r.down, failures: r.failures, lastError: r.lastError, loginRefused: r.loginRefused, open: r.sockets.size, upstream: `${r.upstream.kind}://${r.upstream.host}:${r.upstream.port}` };
 }
 
 export async function stop(id: string) {

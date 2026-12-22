@@ -14,8 +14,9 @@
  *   await browser.close(); // disconnects; the profile stays open
  *   await cm.stop(p.id);
  *
- * Playwright must have the same major.minor version as the app's engine:
- * npm i playwright@1.62. Puppeteer works with Camouwolf profiles (any version).
+ * Use the same Playwright major.minor as the app's engine: npm i playwright@1.62.
+ * Other versions may connect but are not supported (some actions can fail
+ * without a clear error). Puppeteer works with Camouwolf profiles (any version).
  */
 import fs from "node:fs";
 import os from "node:os";

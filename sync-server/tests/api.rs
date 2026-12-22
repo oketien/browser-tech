@@ -373,6 +373,21 @@ async fn teams_roles_folders_and_keys() {
   assert_eq!((own["everyone"].as_bool(), own["members"].as_array().unwrap().len()), (Some(false), 1), "others see their own");
   assert_eq!(own["members"][0]["edits"], 0, "saving browser data is not an edit");
 
+  // Activity: the owner and admins see everyone's; members and viewers
+  // their own only (the app asks for it so).
+  let (s, _) = t.call(Method::GET, &format!("{base}/activity"), Some(&bob_t), None).await;
+  assert_eq!(s, StatusCode::FORBIDDEN);
+  assert_eq!(t.call(Method::GET, &format!("{base}/activity?user={}", uid(&ann)), Some(&bob_t), None).await.0, StatusCode::FORBIDDEN);
+  // A copy kept aside in a conflict says so in the log.
+  let (s, _) = t.call(Method::PUT, &format!("{base}/objects/profile/p1"), Some(&bob_t), Some(json!({ "baseVersion": 1, "body": b(40, 2), "folder": "f1", "action": "conflict" }))).await;
+  assert_eq!(s, StatusCode::OK);
+  let (s, a) = t.call(Method::GET, &format!("{base}/activity?user={}", uid(&bob)), Some(&bob_t), None).await;
+  assert_eq!(s, StatusCode::OK, "{a}");
+  let items = a["items"].as_array().unwrap();
+  assert!(items.iter().all(|x| x["userId"] == json!(uid(&bob))), "{a}");
+  assert_eq!(items[0]["action"], "conflict", "{a}");
+  assert!(items.iter().any(|x| x["action"] == "open"), "{a}");
+
   // Roles change; folders follow.
   let bob_path = format!("{members}/{}", uid(&bob));
   assert_eq!(t.call(Method::PATCH, &bob_path, Some(&ann_t), Some(json!({ "folders": ["f1", "f2"] }))).await.0, StatusCode::OK);

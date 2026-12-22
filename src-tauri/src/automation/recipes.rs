@@ -366,7 +366,8 @@ pub async fn record_stop(profile_id: &str) -> Result<Value> {
   let running = run_info(profile_id).is_some();
   let mut closed = false;
   if rec.opened_here && running {
-    closed = launcher::close(profile_id).await.is_ok();
+    // "closed" means a replay or a start can follow at once.
+    closed = launcher::close_and_wait(profile_id, 60).await.unwrap_or(false);
   }
   Ok(json!({
     "steps": steps,

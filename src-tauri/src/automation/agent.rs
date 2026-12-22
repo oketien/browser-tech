@@ -276,6 +276,10 @@ impl From<&Chat> for ChatInfo {
 static LIVE: Lazy<Mutex<HashMap<String, Chat>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 static INDEX: Lazy<Mutex<Vec<ChatInfo>>> = Lazy::new(|| Mutex::new(Vec::new()));
 static INDEX_LOADED: Lazy<Mutex<bool>> = Lazy::new(|| Mutex::new(false));
+/// Chat id → the stop signal of the tool it is running: Stop answers the
+/// tool at once (and cancels a recipe run it started) instead of waiting
+/// minutes for it.
+static TOOL_STOPS: Lazy<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Notify>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 fn chats_dir() -> PathBuf {
   dir().join("chats")
@@ -572,6 +576,11 @@ fn finish(id: &str, r: Result<Value, (String, String)>) {
   };
   c.state = if stop == "error" || stop == "refusal" { "error".into() } else { "idle".into() };
   c.error = if c.state == "error" { error.clone().or(Some(stop.clone())) } else { None };
+  // A tool cut short by Stop may not have reported back yet: it did not finish.
+  for (i, e) in c.log.iter_mut().enumerate().filter(|(_, e)| e.kind == "tool" && e.ok.is_none()) {
+    e.ok = Some(false);
+    emit_chat(id, json!({ "op": "update", "index": i, "entry": e }));
+  }
   c.updated_at = Some(Utc::now());
   LIVE.lock().insert(id.to_string(), c.clone());
   if let Some((kind, text)) = notice {
@@ -595,6 +604,10 @@ fn finish(id: &str, r: Result<Value, (String, String)>) {
 
 pub async fn stop(id: &str) -> Result<()> {
   check_id(id)?;
+  // First the tool that runs (it answers "stopped" at once), then the engine's loop.
+  if let Some(n) = TOOL_STOPS.lock().get(id) {
+    n.notify_one();
+  }
   engine::get().call_coded("agent.cancel", json!({ "session": id }), Duration::from_secs(10)).await.map_err(|(code, message)| coded(&code, message))?;
   Ok(())
 }
@@ -655,13 +668,37 @@ pub async fn host(name: &str, params: Value) -> Result<Value> {
       let scope = Scope {
         profiles: LIVE.lock().get(&id).and_then(|c| c.profiles.clone()).map(|p| p.into_iter().collect::<HashSet<_>>()),
         source: "agent".into(),
+        ..Default::default()
       };
       let index = {
         push_entry(&id, Entry { kind: "tool".into(), tool: Some(tool.clone()), call_id: call_id.clone(), input: Some(input.clone()), at: Some(Utc::now()), ..Default::default() });
         LIVE.lock().get(&id).map(|c| c.log.len() - 1)
       };
       let started = Instant::now();
-      let out = tools::call(&tool, input, &scope).await;
+      // The tool runs in a task of its own: Stop stops waiting for it at once,
+      // while a launch or a write it is in the middle of still ends cleanly.
+      // A wait ends by itself; a recipe run it started is cancelled here.
+      let stop = std::sync::Arc::new(tokio::sync::Notify::new());
+      TOOL_STOPS.lock().insert(id.clone(), stop.clone());
+      let begun = scope.started.clone();
+      let work = {
+        let tool = tool.clone();
+        tauri::async_runtime::spawn(async move { tools::call(&tool, input, &scope).await })
+      };
+      let out = tokio::select! {
+        out = work => out.unwrap_or_else(|e| tools::Output::error(format!("the tool failed: {e}"))),
+        _ = stop.notified() => {
+          let mut s = begun.lock();
+          s.stopped = true;
+          for run in s.runs.drain(..) {
+            if super::runs::get(&run).is_ok_and(|r| r.state == "running") {
+              let _ = super::runs::cancel(&run);
+            }
+          }
+          tools::Output::error("Stopped: the user stopped the agent while this tool ran.")
+        }
+      };
+      TOOL_STOPS.lock().remove(&id);
       let ms = started.elapsed().as_millis() as u64;
       let text: String = out.content.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
       let image = out.content.iter().find(|c| c["type"] == "image").and_then(|c| save_image(&id, c));

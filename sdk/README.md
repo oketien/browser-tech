@@ -20,7 +20,9 @@ from playwright.sync_api import sync_playwright
 from camou_manager import CamouManager
 
 cm = CamouManager()
-p = cm.create_profile(name="Shop 9", engine="camouwolf", group="Shop",
+# Thêm group="<tên nhóm>" để xếp vào một nhóm đã có (nhóm chưa có thì báo lỗi 404;
+# tạo nhóm bằng cm.create_group("Shop")).
+p = cm.create_profile(name="Shop 9", engine="camouwolf",
                       proxy="socks5://user:pass@1.2.3.4:1080")
 with sync_playwright() as pw:
     browser, context = cm.connect(pw, p["id"])
@@ -81,7 +83,12 @@ await cm.stop(shop.id);
 
 Cài đặt khi tạo hoặc sửa profile giống trong ứng dụng (`name`, `engine`, `os`, `tags`, `notes`, `startUrls`, `fingerprintOptions`, …), thêm hai cách viết tắt: `proxy` là một dòng (`socks5://user:pass@host:port`, `host:port:user:pass`, link `vless://…`, hoặc `"none"`), `group` là tên nhóm.
 
-Lỗi: `ApiError` có `status` (mã HTTP), `code` (`not_found`, `running`, `locked`, `bad_request`, `unauthorized`, …) và `message`.
+Lỗi: `ApiError` có `status` (mã HTTP), `code` (`not_found`, `running`, `locked`, `bad_request`, `unauthorized`, …) và `message`. Mọi lỗi đều là JSON `{"error": {"code", "message"}}`. Mã HTTP theo nguyên nhân:
+
+- 4xx: lỗi của script, sửa hoặc chờ rồi thử lại. 400 dữ liệu sai (`bad_request`, cookie không đọc được `bad_cookies`/`bad_cookie`, engine lạ); 404 không có; 405 sai phương thức (`method_not_allowed`); 409 profile đang mở, đang đóng hay đang bận (`running`, `busy`, `not_running`); 423 profile bị khóa hoặc đang mở trên thiết bị khác (`locked`, `sync_locked`).
+- 5xx: lỗi phía ứng dụng hoặc nơi nó phụ thuộc. 502 proxy của profile không trả lời hoặc không tìm thấy (`proxy_down`, `proxy_dns`); 503 chưa có bản trình duyệt, engine dừng, không tới được máy chủ đồng bộ; 504 quá thời gian (`timeout`); 500 còn lại.
+
+`POST /profiles/{id}/stop`, `POST /stop-all` và lần chạy kịch bản (`state: "done"`) chỉ trả lời khi profile đã đóng hẳn (dữ liệu đã cất), nên lệnh tiếp theo trên profile đó chạy được ngay. `POST /stop-all` trả `{"stopped": [...], "failed": [{"id", "error"}]}`. `POST /tasks/{id}/run` trả lần chạy (run) với lịch chạy kịch bản, và `{"started": true, "kind": "agent", "taskId", "chatId"}` với lịch chạy trợ lý AI.
 
 ## Tìm ứng dụng
 
@@ -98,7 +105,7 @@ Có 22 công cụ: liệt kê, tạo, mở, đóng profile; đọc trang (ảnh 
 
 ## Phiên bản Playwright
 
-Playwright chỉ cho nối khi hai bên cùng bản chính (major.minor). Engine của ứng dụng dùng **1.62**, nên script cũng phải dùng 1.62.x. SDK Python báo trước nếu lệch. Profile Camouwolf có thêm cách nối qua CDP (`chromium.connectOverCDP(automation.cdp.url)`, cần bật cổng CDP), dùng được Playwright mọi bản.
+Engine của ứng dụng dùng Playwright **1.62**, nên script hãy dùng 1.62.x. Bản khác (ví dụ 1.66) có thể vẫn nối được nhưng không được hỗ trợ: một số thao tác có thể hỏng mà không báo lỗi rõ ràng. SDK Python từ chối ngay khi bản Playwright lệch major.minor, để lỗi không lộ ra muộn giữa chừng. Profile Camouwolf có thêm cách nối qua CDP (`chromium.connectOverCDP(automation.cdp.url)`, cần bật cổng CDP), dùng được Playwright mọi bản.
 
 ## Kiểm thử
 

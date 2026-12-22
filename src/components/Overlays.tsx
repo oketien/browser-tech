@@ -1,10 +1,12 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, CheckCircle2, ExternalLink, Info, Lightbulb, Link2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Info, Lightbulb, Link2, Plus, X } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import changelog from "../../CHANGELOG.md?raw";
 import { api, errorMessage, type Theme } from "@/lib/ipc";
 import { formatCombo, resolveShortcuts } from "@/lib/shortcuts";
+import { runAction } from "@/lib/actions";
+import { openLinksIn, suggestedLinkProfile } from "@/lib/links";
 import { useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 import { Button, cx, Dialog, Segmented, Select } from "./ui";
@@ -249,38 +251,56 @@ export function OpenLinkDialog() {
   const clear = useApp((s) => s.clearLinks);
   const toast = useApp((s) => s.toast);
   const updateSettings = useApp((s) => s.updateSettings);
+  const remembered = useApp((s) => s.settings?.defaultLinkProfile);
   const all = useProfiles((s) => s.profiles);
+  // A profile dialog (creating one from here, a password prompt) goes on top: this one waits.
+  const profileDialog = useProfiles((s) => s.dialog !== null);
   const profiles = useMemo(
     () => Object.values(all).filter((p) => !p.deletedAt).sort((a, b) => a.name.localeCompare(b.name)),
     [all],
   );
   const [picked, setPicked] = useState("");
   const [remember, setRemember] = useState(false);
-  if (links.length === 0) return null;
+  if (links.length === 0 || profileDialog) return null;
+  // The list always shows a profile as chosen, so Open must work for it as shown.
+  const chosen = profiles.some((p) => p.id === picked) ? picked : suggestedLinkProfile(profiles, remembered);
   const copy = async () => {
     await navigator.clipboard.writeText(links.join("\n"));
     toast("success", t("common.copied"));
   };
+  // The next links start from the suggestion again.
+  const close = () => {
+    clear();
+    setPicked("");
+    setRemember(false);
+  };
+  const open = () => {
+    const list = links;
+    if (remember) void updateSettings({ defaultLinkProfile: chosen, askProfileForLinks: false });
+    close();
+    // Not opened (it failed, the toast says why): ask again rather than lose the links.
+    void openLinksIn(chosen, list).then((ok) => ok || useApp.getState().addLinks(list));
+  };
   return (
     <Dialog
       open
-      onClose={clear}
+      onClose={close}
       title={t("links.title")}
       footer={
         <>
           <Button onClick={() => void copy()}>{t("links.copyLinks")}</Button>
-          <Button onClick={clear}>{t("links.dismiss")}</Button>
-          <Button
-            variant="primary"
-            disabled={!picked}
-            onClick={() => {
-              if (remember) void updateSettings({ defaultLinkProfile: picked, askProfileForLinks: false });
-              clear();
-            }}
-          >
-            <ExternalLink size={15} />
-            {t("common.open")}
-          </Button>
+          <Button onClick={close}>{t("links.dismiss")}</Button>
+          {profiles.length === 0 ? (
+            <Button variant="primary" onClick={() => runAction("newProfile")}>
+              <Plus size={15} />
+              {t("links.createProfile")}
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={!chosen} onClick={open}>
+              <ExternalLink size={15} />
+              {t("common.open")}
+            </Button>
+          )}
         </>
       }
     >
@@ -297,7 +317,7 @@ export function OpenLinkDialog() {
         <p className="text-sm text-muted">{t("links.noProfiles")}</p>
       ) : (
         <div className="space-y-3">
-          <Select value={picked} onChange={setPicked} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="w-full" />
+          <Select value={chosen} onChange={setPicked} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="w-full" />
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             {t("links.remember")}

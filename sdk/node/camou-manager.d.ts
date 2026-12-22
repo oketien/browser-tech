@@ -97,7 +97,8 @@ export declare class CamouManager {
   openUrl(id: string, url: string): Promise<unknown>;
   tabs(id: string): Promise<{ index: number; url: string; title: string }[]>;
   running(): Promise<{ id: string; name: string; engine: Engine; run: unknown }[]>;
-  stopAll(): Promise<{ stopped: string[] }>;
+  /** Answers once every profile is down; `failed` lists those that did not close. */
+  stopAll(): Promise<{ stopped: string[]; failed: { id: string; error: string }[] }>;
 
   cookies(id: string, options?: { expired?: boolean }): Promise<{ cookies: Cookie[]; [k: string]: unknown }>;
   setCookies(id: string, cookies: Cookie[] | string, options?: { replace?: boolean }): Promise<unknown>;
@@ -125,7 +126,8 @@ export declare class CamouManager {
   deleteTable(table: string): Promise<{ deleted: string }>;
 
   tasks(): Promise<Record<string, unknown>[]>;
-  runTask(id: string): Promise<Run>;
+  /** A recipe task: its run. An AI agent task: the chat it started. */
+  runTask(id: string): Promise<Run | { started: true; kind: "agent"; taskId: string; chatId: string }>;
 
   /** Pass the playwright module (or { chromium, firefox }). */
   connect<B extends { contexts(): C[] }, C = unknown>(

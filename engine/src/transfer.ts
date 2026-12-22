@@ -59,6 +59,18 @@ export function live(c: Cookie): boolean {
   return c.expires === -1 || c.expires > Date.now() / 1000;
 }
 
+/**
+ * The longest a cookie may live: browsers cap it at 400 days (RFC 6265bis).
+ * Firefox does not cap a cookie handed to it from outside: it silently drops
+ * one that ends later, so expiries are capped before a browser sees them.
+ */
+export const MAX_LIFETIME = 400 * 86400;
+
+export function capped(c: Cookie, now = Date.now() / 1000): Cookie {
+  const limit = Math.floor(now) + MAX_LIFETIME;
+  return c.expires > limit ? { ...c, expires: limit } : c;
+}
+
 /* ------------------------------------------------------------ Firefox */
 
 /** A profile folder's cookies; expired ones too when `all` (the cookie manager shows them). */
@@ -252,6 +264,10 @@ export async function chromiumCookies(kind: ChromiumKind, userDataDir: string, p
       let v20 = 0;
       let failed = 0;
       for (const r of rows) {
+        // Chromium keeps a session cookie in its file while it runs and deletes it at the next
+        // start unless it restores the last session. Camouwolf never does (the app opens it fresh),
+        // so its session rows are dead; another browser of this machine may restore them.
+        if (kind === "camouwolf" && !Number(r.is_persistent)) continue;
         let value = String(r.value ?? "");
         const enc = r.encrypted_value instanceof Uint8Array ? Buffer.from(r.encrypted_value) : null;
         if (!value && enc && enc.length) {

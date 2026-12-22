@@ -729,14 +729,19 @@ export function ProfileDetails({ id }: { id: string }) {
             )
           }
         >
-          {fp ? (
+          {p.fingerprintOptions?.passthrough === true ? (
+            // The stored record is not used: sites see this computer.
+            <p className="text-sm text-muted">{t("profiles.details.passthrough")}</p>
+          ) : fp ? (
             <>
               <Item label="User-Agent">
                 <span className="text-xs">{fp.userAgent}</span>
               </Item>
               <Item label={t("profiles.details.screen")}>
                 {fp.screen.width}×{fp.screen.height}
-                {fp.devicePixelRatio ? ` @${fp.devicePixelRatio}x` : ""} · {t("profiles.details.window")} {fp.window.width}×{fp.window.height}
+                {fp.devicePixelRatio ? ` @${fp.devicePixelRatio}x` : ""}
+                {/* A device preset leaves the window to the browser: none is claimed. */}
+                {fp.window.width > 0 ? ` · ${t("profiles.details.window")} ${fp.window.width}×${fp.window.height}` : ""}
               </Item>
               <Item label="GPU">
                 <span className="text-xs">{fp.gpu.renderer || "—"}</span>

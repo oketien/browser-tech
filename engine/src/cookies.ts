@@ -76,8 +76,11 @@ export function cleanCookies(v: unknown): Cookie[] {
     const bare = domain.replace(/^\./, "");
     const host = /^[\d.]+$|:/.test(bare) ? bare : domain;
     const expires = typeof o.expires === "number" && o.expires > 0 ? Math.floor(o.expires) : -1;
-    const ss = o.sameSite === "Strict" || o.sameSite === "None" ? o.sameSite : "Lax";
-    out.push({ name, value, domain: host, path: p.startsWith("/") ? p : `/${p}`, expires, httpOnly: o.httpOnly === true, secure: o.secure === true || ss === "None", sameSite: ss });
+    const secure = o.secure === true;
+    // Browsers refuse SameSite=None without Secure. Making the cookie Secure would hide it from
+    // the http site that set it, so it keeps its Secure flag and gets the browsers' default, Lax.
+    const ss = o.sameSite === "Strict" || (o.sameSite === "None" && secure) ? o.sameSite : "Lax";
+    out.push({ name, value, domain: host, path: p.startsWith("/") ? p : `/${p}`, expires, httpOnly: o.httpOnly === true, secure, sameSite: ss });
   }
   return out;
 }
@@ -115,10 +118,26 @@ export interface ListParams {
   expired?: unknown;
 }
 
-export async function list(p: ListParams): Promise<{ cookies: Listed[]; live: boolean; warnings: string[] }> {
-  const s = launch.liveSession(p.id);
-  if (s) {
-    const cookies = (await s.context.cookies()).map((c) => ({
+type Live = NonNullable<ReturnType<typeof launch.liveSession>>;
+
+/**
+ * A running browser's cookies, with SameSite as its cookie file has it.
+ * Camoucat (Juggler) reports a cookie set without SameSite as "None", the same
+ * as one set with SameSite=None; Firefox's file tells them apart (and the
+ * closed profile's list reads it). `unset`: the keys of the cookies Firefox
+ * holds without SameSite, listed as Lax.
+ */
+async function liveCookies(s: Live): Promise<{ cookies: Cookie[]; unset: Set<string> }> {
+  const unset = new Set<string>();
+  const raw = await s.context.cookies();
+  let disk: Map<string, Cookie> | null = null;
+  // Only a Secure one can really be SameSite=None: look those up in the file (where a cookie
+  // set a moment ago or a session cookie is not; it stays None).
+  if (s.engine === "camoucat" && raw.some((c) => c.sameSite === "None" && c.secure)) {
+    disk = new Map(transfer.firefoxCookies(s.userDataDir, [], true).map((c) => [keyOf(c), c]));
+  }
+  const cookies = raw.map((c) => {
+    const cookie: Cookie = {
       name: c.name,
       value: c.value,
       domain: c.domain,
@@ -127,9 +146,22 @@ export async function list(p: ListParams): Promise<{ cookies: Listed[]; live: bo
       httpOnly: c.httpOnly,
       secure: c.secure,
       sameSite: c.sameSite,
-    }));
-    return { cookies, live: true, warnings: [] };
-  }
+    };
+    if (s.engine === "camoucat" && c.sameSite === "None") {
+      const filed = c.secure ? disk?.get(keyOf(cookie))?.sameSite : "Lax";
+      if (filed === "Lax") {
+        cookie.sameSite = "Lax";
+        unset.add(keyOf(cookie));
+      }
+    }
+    return cookie;
+  });
+  return { cookies, unset };
+}
+
+export async function list(p: ListParams): Promise<{ cookies: Listed[]; live: boolean; warnings: string[] }> {
+  const s = launch.liveSession(p.id);
+  if (s) return { cookies: (await liveCookies(s)).cookies, live: true, warnings: [] };
   if (launch.inUse(p.id)) throw new RpcError("the profile is starting or closing", "busy");
   const engine = engineOf(p.engine);
   const dir = dirOf(p.dir);
@@ -194,11 +226,17 @@ export async function write(p: WriteParams): Promise<WriteResult> {
 }
 
 async function writeLive(
-  s: NonNullable<ReturnType<typeof launch.liveSession>>,
+  s: Live,
   set: Cookie[],
   remove: CookieKey[],
   clear: ReturnType<typeof clearOf>,
 ): Promise<WriteResult> {
+  if (s.engine === "camoucat" && set.some((c) => c.sameSite === "Lax")) {
+    // A cookie Firefox holds without SameSite is listed as Lax: given back as Lax (its value
+    // edited, say), it stays without SameSite. Juggler stores "None" as Firefox's "not set".
+    const { unset } = await liveCookies(s);
+    set = set.map((c) => (c.sameSite === "Lax" && unset.has(keyOf(c)) ? { ...c, sameSite: "None" } : c));
+  }
   let removed = 0;
   if (clear === "all") {
     removed += (await s.context.cookies()).length;
@@ -223,7 +261,8 @@ async function writeDisk(engine: Engine, dir: string, set: Cookie[], remove: Coo
   const now = Date.now() / 1000;
   // Session cookies wait for the next launch; so does everything when the browser has no database yet.
   const store = engine === "camoucat" ? firefoxStore(dir) : await chromiumStore(dir);
-  const persistent = store ? set.filter((c) => c.expires > 0) : [];
+  // Written as the browser would keep them: at most 400 days ahead.
+  const persistent = store ? set.filter((c) => c.expires > 0).map((c) => transfer.capped(c, now)) : [];
   const waiting = store ? set.filter((c) => c.expires <= 0) : set;
 
   let written = 0;

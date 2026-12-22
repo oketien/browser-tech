@@ -94,8 +94,13 @@ fn file() -> PathBuf {
   paths::get().root.join("automation-tasks.json")
 }
 
+/// Kept sealed in the file (see vault.rs): a Telegram bot's token, and the
+/// webhook address, whose path is the Slack or Discord secret. A backup opens
+/// them (profiles/archive.rs).
+pub(crate) const SECRET_FIELDS: &[&str] = &["tasks.*.notify.token", "tasks.*.notify.url"];
+
 fn save(t: &Tasks) -> Result<()> {
-  paths::write_atomic(&file(), &serde_json::to_vec_pretty(t)?)?;
+  paths::write_atomic(&file(), &crate::vault::to_vec_sealed(t, SECRET_FIELDS)?)?;
   Ok(())
 }
 
@@ -141,10 +146,31 @@ fn clean(mut t: Task) -> Result<Task> {
 
 /* ------------------------------------------------------------ clock */
 
+/// Reads the tasks again after a backup was restored into the file. A time
+/// missed meanwhile moves on to the next one: a restore starts no run.
+pub(crate) fn reload() {
+  let read = std::fs::read(file()).map_err(anyhow::Error::from).and_then(|b| crate::vault::from_slice_sealed::<Tasks>(&b, SECRET_FIELDS));
+  match read {
+    Ok((mut t, _)) => {
+      let now = Utc::now();
+      for task in t.tasks.iter_mut().filter(|t| t.enabled) {
+        if task.next_run_at.is_none_or(|n| n <= now) {
+          task.next_run_at = next_run(&task.schedule, now);
+        }
+      }
+      let _ = save(&t);
+      *TASKS.lock() = t;
+    }
+    Err(e) => tracing::warn!("automation-tasks.json is unreadable: {e}"),
+  }
+  emit();
+}
+
 pub fn init() {
   if let Ok(bytes) = std::fs::read(file()) {
-    match serde_json::from_slice::<Tasks>(&bytes) {
-      Ok(t) => *TASKS.lock() = t,
+    // Secrets written plain before the vault are sealed by the save below.
+    match crate::vault::from_slice_sealed::<Tasks>(&bytes, SECRET_FIELDS) {
+      Ok((t, _)) => *TASKS.lock() = t,
       Err(e) => tracing::warn!("automation-tasks.json is unreadable: {e}"),
     }
   }
@@ -315,6 +341,11 @@ pub fn recipe_deleted(recipe_id: &str) -> Vec<String> {
   names
 }
 
+/// What a task does: "recipe" or "agent"; None when there is no such task.
+pub fn kind_of(id: &str) -> Option<String> {
+  TASKS.lock().tasks.iter().find(|t| t.id == id).map(|t| t.kind.clone())
+}
+
 /// Runs a task now; returns the run's id (an agent task: its chat's id).
 pub fn start(id: &str, source: &str) -> Result<String> {
   if let Some(run) = RUNNING.lock().get(id) {
@@ -409,5 +440,32 @@ pub fn agent_finished(task_id: &str, chat: &Chat, stop: &str) {
       (_, true) => format!("error: {}", chat.error.clone().unwrap_or_default()),
     };
     agent::notify(&n, Report { task: name, kind: "agent".into(), ok, state, summary, text: chat.result.clone(), run_id: chat.id.clone() });
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn notice_secrets_are_sealed_in_the_file() {
+    crate::vault::init_for_tests();
+    let mut telegram = Task { id: "t1".into(), name: "Prices".into(), kind: "agent".into(), ..Default::default() };
+    telegram.notify = Notify { kind: "telegram".into(), token: "123456:AAE-bot-token".into(), chat_id: "42".into(), ..Default::default() };
+    let mut slack = Task { id: "t2".into(), name: "Login".into(), ..Default::default() };
+    slack.notify = Notify { kind: "slack".into(), url: "https://hooks.slack.com/services/T0/B0/s3cr3t".into(), ..Default::default() };
+    let tasks = Tasks { tasks: vec![telegram, slack] };
+    let bytes = crate::vault::to_vec_sealed(&tasks, SECRET_FIELDS).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(!text.contains("AAE-bot-token") && !text.contains("s3cr3t"), "{text}");
+    assert!(text.contains("\"Prices\"") && text.contains("\"42\""), "names and chat ids stay readable: {text}");
+    let (back, found) = crate::vault::from_slice_sealed::<Tasks>(&bytes, SECRET_FIELDS).unwrap();
+    assert_eq!(found.plain, 0);
+    assert_eq!(back.tasks[0].notify, tasks.tasks[0].notify);
+    assert_eq!(back.tasks[1].notify, tasks.tasks[1].notify);
+    // A file from before: read as it is, its secrets counted as plain (sealed by the next save).
+    let old = serde_json::to_vec(&tasks).unwrap();
+    let (back, found) = crate::vault::from_slice_sealed::<Tasks>(&old, SECRET_FIELDS).unwrap();
+    assert_eq!((back.tasks[0].notify.token.as_str(), found.plain), ("123456:AAE-bot-token", 2));
   }
 }

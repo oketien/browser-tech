@@ -255,7 +255,8 @@ export const syncApi = {
   restoreSnapshot: (id: string) => invoke<{ restored: number }>("sync_snapshot_restore", { id }),
   usage: () => invoke<SyncUsage>("sync_usage"),
   activity: (before?: number, team?: string | null) =>
-    invoke<{ items: SyncActivityItem[]; more?: boolean }>("sync_activity", { before: before ?? null, team: team ?? null }),
+    /** `everyone`: false for a team's members and viewers, who see their own actions only. */
+    invoke<{ items: SyncActivityItem[]; more?: boolean; everyone?: boolean }>("sync_activity", { before: before ?? null, team: team ?? null }),
   teams: () => invoke<TeamInfo[]>("sync_teams"),
   teamCreate: (name: string) => invoke<{ id: string }>("sync_team_create", { name }),
   teamRename: (team: string, name: string) => invoke<TeamInfo[]>("sync_team_rename", { team, name }),

@@ -53,7 +53,7 @@ C1 đã làm: 19 đến 26, 29, 30, 33, cùng phần lưu trữ và cài đặt 
 C2 đã làm cùng nhóm E (18/12/2026):
 - 27: ảnh xem trước chụp lúc chạy (8 giây sau khi mở, rồi mỗi phút) và lúc đóng, bỏ qua tab trống. Đã thử trong ứng dụng.
 - 28: số lần mở, lần mở cuối, tổng thời gian chạy, lưu lượng tổng; lịch sử mở, đóng, crash, buộc dừng, treo, mở lỗi. Đã thử trong ứng dụng.
-- 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Thử lại 18/12/2026 trên cả hai nhân: thư mục tạm chỉ có lúc chạy, đóng là mất, không ghi gì vào thư mục dữ liệu thật; xóa cookie, lịch sử, bộ nhớ đệm, dữ liệu trang, phiên xong mở lại thì trang không còn thấy cookie nào.
+- 31: profile tạm nằm trong /dev/shm (Linux) và xóa dữ liệu theo loại khi đóng đã gắn vào lúc mở và đóng. Thử lại 18/12/2026 trên cả hai nhân: thư mục tạm chỉ có lúc chạy, đóng là mất, không ghi gì vào thư mục dữ liệu thật; xóa cookie, lịch sử, bộ nhớ đệm, dữ liệu trang, phiên xong mở lại thì trang không còn thấy cookie nào. Xóa phiên của Camouwolf gồm cả `Sessions_Encrypted`; xóa lịch sử của Camoucat gồm cả các trang web đã vào trong `moz_origins` và biểu tượng của các trang đã xóa trong `favicons.sqlite` (trang có bookmark giữ lại).
 
 C2 phần còn lại, xong 18/12/2026:
 - 32: thư mục bookmark của nhóm nằm trên thanh bookmark, ghi lại mỗi lần mở (đổi tên, thêm, bớt; profile rời nhóm thì thư mục bị gỡ); bookmark riêng của người dùng giữ nguyên. Chromium: file `Default/Bookmarks` có checksum; Firefox: `places.sqlite` (tự tính `url_hash`, đã đối chiếu với Firefox thật). Profile Firefox mới được chạy ẩn một lần để có `places.sqlite`. Đã thử cả hai nhân.
@@ -148,7 +148,10 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 64. Xem, sửa, xóa cookie từng profile (xong: trang Cookie, nhóm theo tên miền, lọc còn hạn, sắp hết hạn, hết hạn, phiên; engine/src/cookies.ts)
    - Profile đang mở: đọc và ghi qua trình duyệt, có hiệu lực ngay. Profile đang đóng: ghi thẳng vào file cookie (Firefox moz_cookies, Chromium Cookies có mã hóa v10 như trình duyệt), cookie phiên vào hàng chờ camou-import.json và được thêm ở lần mở tới.
    - Chromium xóa cookie theo has_cross_site_ancestor=1: hàng chèn vào lấy giá trị theo các hàng sẵn có (mặc định 1), nếu không xóa trong trình duyệt sẽ không ăn.
-   - Cookie tên miền trên địa chỉ IP (.127.0.0.1) được đổi thành cookie host (Chromium bỏ qua dạng kia); SameSite=None luôn kèm Secure.
+   - Cookie tên miền trên địa chỉ IP (.127.0.0.1) được đổi thành cookie host (Chromium bỏ qua dạng kia). SameSite=None mà không có Secure được ghi thành Lax (trình duyệt không nhận None thiếu Secure); không bao giờ tự thêm Secure, vì thêm vào thì trang http mất cookie.
+   - Camoucat đang mở (Juggler) báo cookie không đặt SameSite là "None": đọc lại theo file cookies.sqlite (không đặt = Lax, như khi profile đóng); sửa giá trị cookie đó thì nó vẫn không đặt SameSite. Juggler không đặt được SameSite=None thật: ghi None vào Camoucat đang mở thành "không đặt".
+   - Hạn cookie tối đa 400 ngày như trình duyệt: hạn xa hơn được rút về 400 ngày khi ghi (Camoucat lặng lẽ bỏ cookie quá hạn đó). Ghi vào profile đang mở thì đọc lại từ trình duyệt, cookie không có trong đó được tính là bị từ chối.
+   - Camouwolf đóng: cookie phiên còn trong file Cookies không được liệt kê (Chromium xóa chúng ở lần mở tới vì không khôi phục phiên); nhập từ Chrome của máy thì vẫn đọc.
 65. Nhập cookie (JSON, Netscape, dán trực tiếp), xuất cookie (xong: JSON của Cookie-Editor, EditThisCookie, Playwright, các antidetect khác, cookies.txt; nhập vào nhiều profile cùng lúc, tùy chọn xóa cookie cũ của các trang đó; xuất ra clipboard hoặc file, xuất hàng loạt mỗi profile một file)
 66. Sao chép cookie từ profile này sang profile khác (xong: chọn cookie hoặc cả profile, sang nhiều profile, khác nhân cũng được)
 67. Kiểm tra cookie còn hạn hay đã hết hạn (xong: tab Kiểm tra đăng nhập, đếm cookie hết hạn và sắp hết hạn, nhận ra đang đăng nhập Google, Facebook, Instagram, TikTok, X, LinkedIn, Amazon, GitHub, Reddit, Microsoft, Shopee; lọc profile chưa đăng nhập)
@@ -266,10 +269,16 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
 ## L. Đóng gói, kiểm thử, phát hành
 
 Ghi chú từ nhóm E:
-- Ubuntu 24.04 trở lên chặn user namespace (AppArmor), nên sandbox của Chromium không chạy; ứng dụng tự chuyển sang chạy không sandbox và ghi cảnh báo. Gói .deb nên kèm hồ sơ AppArmor cho Camouwolf để bật lại sandbox.
+- Ubuntu 23.10 trở lên (kể cả bản LTS 24.04) chặn user namespace (AppArmor), nên sandbox của Chromium không chạy; ứng dụng tự chuyển sang chạy không sandbox và ghi cảnh báo. Gói .deb nên kèm hồ sơ AppArmor cho Camouwolf để bật lại sandbox.
 - Khi thử trên Xvfb phải bỏ WAYLAND_DISPLAY, nếu không cửa sổ trình duyệt mở lên màn hình thật.
 
-92. Kiểm thử tự động cho lõi (unit test) và giao diện (e2e test)
+92. Kiểm thử tự động cho lõi (unit test) và giao diện (e2e test) (L3: e2e/, docs/TESTING.md)
+   - Unit test có từ các nhóm trước: engine 100 test, lõi Rust 74 test, hai SDK, script phát hành, máy chủ đồng bộ.
+   - Giao diện (e2e/tests, 35 test): Playwright chạy bản build của giao diện trong Chromium, phía Rust được thay bằng backend giả (e2e/fake, dựng trên @tauri-apps/api/mocks: trả lời lệnh, giữ trạng thái, gửi sự kiện). Phủ: mở mọi trang không lỗi, bảng lệnh, đổi ngôn ngữ và giao diện, lần chạy đầu và "có gì mới"; tạo profile (một và nhiều theo mẫu tên), báo lỗi khi tạo hỏng, tìm, sửa, thùng rác, khôi phục, dọn thùng rác, mở và đóng, nhóm; nhập proxy (bỏ dòng trùng và dòng hỏng), kiểm tra, thêm, xóa; tải trình duyệt có tiến độ, tải lỗi, gỡ; nhật ký (lọc, dòng mới, xóa); phím tắt (dùng và đổi); cài đặt (lưu ngay, thông tin hệ thống, cập nhật ứng dụng, xuất báo cáo lỗi, khôi phục mặc định); cookie; tạo kịch bản. Mỗi test còn kiểm trang không báo lỗi và không gọi lệnh lạ. Chạy lặp 3 lần đều đạt, khoảng 8 giây một lượt.
+   - Ứng dụng thật (e2e/app/smoke.test.mjs): tauri-driver mở bản debug ở chế độ cầm tay trong thư mục tạm, chờ engine thật chạy, tạo profile Camoucat bằng giao diện (engine sinh vân tay, ghi fingerprint.json), mở lại ứng dụng thấy profile còn. Client WebDriver tự viết (e2e/app/webdriver.mjs), không thêm thư viện. Đã thử trên máy: đạt 3/3 trên Xvfb với D-Bus, HOME và XDG_RUNTIME_DIR riêng. tauri-driver chưa hỗ trợ macOS nên macOS chỉ có lớp giao diện.
+   - CI: thêm bước test giao diện trên cả 3 hệ điều hành và job "Real app" trên Ubuntu và Windows (msedgedriver tải đúng bản WebView2 của máy).
+   - Thấy khi viết test: nhấp đúp vào nửa phải của một dòng profile lúc bảng chi tiết đang đóng không mở form sửa, vì cú nhấp đầu mở bảng chi tiết làm danh sách hẹp lại.
+   - Chưa thử: job "Real app" trên Windows (chạy lần đầu khi đẩy lên).
 93. Đóng gói Linux: AppImage, .deb, .rpm (xong L1: scripts/bundle-engine.mjs, src-tauri/tauri.release.conf.json, src-tauri/linux/)
    - `npm run release`: engine gộp bằng esbuild (10.500 file còn 2.980, phần SDK Anthropic tách riêng, chỉ nạp khi dùng); camoucore, playwright-core, impit và các gói chúng cần được chép nguyên, chỉ lấy bản native hợp với hệ điều hành, CPU và glibc. Node.js 24.24.0 LTS tải từ nodejs.org, đối chiếu SHA-256, đi kèm thành `camou-node` cạnh file chạy (không đặt tên `node` để khỏi đè Node của máy trong /usr/bin); ứng dụng dùng bản này trước Node của máy.
    - .deb (66 MB) kèm hồ sơ AppArmor cho Camouwolf: postinst cài và nạp khi hệ thống có AppArmor abi 4.0, prerm gỡ. Khai báo các thư viện trình duyệt cần (nss, gbm, alsa, cups…, cả tên t64 của Ubuntu 24.04). .rpm (66 MB) cùng các gói tương ứng của Fedora. AppImage 145 MB.
@@ -278,10 +287,12 @@ Ghi chú từ nhóm E:
 94. Đóng gói Windows: bản cài đặt .exe hoặc .msi, ký số (cần mua chứng chỉ) (L2: cấu hình xong, build trên GitHub Actions)
    - Bộ cài NSIS cài cho người dùng hiện tại (không cần quyền quản trị), chọn tiếng Việt hoặc tiếng Anh; thêm .msi. Node.js đi kèm thành camou-node.exe, engine chạy không hiện cửa sổ console.
    - Ký số: cấu hình sẵn hai cách, bật khi có secret. Cách 1 là lệnh ký (WINDOWS_SIGN_COMMAND, ví dụ Azure Artifact Signing). Cách 2 là file .pfx (WINDOWS_CERTIFICATE). Chứng chỉ mới từ 2023 phải giữ khóa trên phần cứng nên thường phải dùng cách 1. docs/RELEASING.md.
+   - Đã build trên GitHub Actions (windows-2025): bộ cài .exe 35 MB và .msi 52 MB, chưa ký. Mở ra kiểm tra: có camou-manager.exe, camou-node.exe (Node.js 24), engine và addon native impit bản win32-x64. Toàn bộ test (engine, Rust, SDK) đạt trên Windows.
    - Chưa thử: cài và chạy trên máy Windows thật; ký số thật (chưa có chứng chỉ); Tauri có ký cả camou-node.exe hay không.
 95. Đóng gói macOS: .dmg, ký số và notarize (cần tài khoản Apple Developer, cần máy Mac để test) (L2: cấu hình xong, build trên GitHub Actions)
    - .dmg riêng cho Apple Silicon và Intel; cần macOS 13.5 trở lên (Node.js 24 đi kèm cần, trước là 11.0).
    - Hardened runtime với quyền trong src-tauri/macos/entitlements.plist (JIT cho Node.js, nạp addon native). bundle-engine.mjs ký trước các file Mach-O trong resources (Tauri không ký resources, Apple từ chối notarize nếu còn file chưa ký). Workflow nạp chứng chỉ Developer ID vào keychain riêng, notarize bằng Apple ID hoặc khóa App Store Connect API. Không có chứng chỉ thì ký ad-hoc.
+   - Đã build trên GitHub Actions (macos-15 cho arm64, macos-15-intel cho Intel), ký ad-hoc: .dmg Intel 57 MB có camou-node bản Mac, engine và addon impit bản darwin. Toàn bộ test đạt trên macOS 15. Máy macOS của GitHub đôi khi lỗi hdiutil "Resource busy" khi tạo .dmg: bước build tự thử lại tối đa 2 lần.
    - Chưa thử: chạy trên máy Mac thật; ký số và notarize thật (chưa có tài khoản Apple Developer).
 - Ghi chú từ nhóm I: nên gộp engine thành một file (esbuild) khi đóng gói; lần đầu dùng Claude hiện phải nạp SDK Anthropic từ nhiều file, chậm trên ổ cứng chậm. (Đã làm ở mục 93.)
 96. CI build tự động cả 3 hệ điều hành (GitHub Actions) (L2: .github/workflows/ci.yml, release.yml, scripts/release-files.mjs)
@@ -290,8 +301,29 @@ Ghi chú từ nhóm E:
    - Cập nhật tự động: có khóa ký (UPDATER_PUBKEY, TAURI_SIGNING_PRIVATE_KEY) thì mọi bộ cài có chữ ký, bản phát hành có latest.json, và ứng dụng mang sẵn nguồn cập nhật là bản phát hành mới nhất của repo (Cài đặt để trống thì dùng nguồn này).
    - Các action bên thứ ba được ghim theo mã commit.
    - Đã thử trên máy: build có ký bản cập nhật, gom file, tạo latest.json; chữ ký của cả 4 mục đối chiếu đúng với khóa công khai (sửa 1 byte thì sai); nguồn cập nhật và khóa nằm trong file chạy. actionlint không báo lỗi.
-   - Chưa thử: chạy thật trên GitHub Actions; ứng dụng tải và cài bản cập nhật từ bản phát hành thật.
+   - Đã chạy thật trên GitHub Actions: CI đạt cả 3 hệ điều hành (sau khi sửa 1 test chỉ đúng trên Linux: trên máy Mac, Camouwolf chỉ được giả làm macOS). Release chạy tay build đủ 4 nền, chưa có khóa ký nên không có latest.json và chữ ký.
+   - Chưa thử: Release từ tag (tạo bản nháp, latest.json); ứng dụng tải và cài bản cập nhật từ bản phát hành thật.
 97. Tài liệu hướng dẫn sử dụng
+   - Bản đầu: docs/HUONG-DAN.md (14 phần, nhãn nút đối chiếu với giao diện tiếng Việt). Phải sửa lại sau nhóm M: hướng dẫn đang chỉ cách lách vài lỗi (mở link bằng profile, xuất/nhập làm mất dữ liệu bí mật, sao lưu thiếu dữ liệu).
+
+## M. Sửa lỗi từ kiểm thử chức năng thật và bổ sung tính năng còn thiếu (ghi 22/12/2026; M1 xong, M2 và M3 chưa làm)
+
+Thứ tự đã thống nhất: sửa hết lỗi trước, rồi mới bổ sung tính năng.
+
+M1. (XONG 22/12/2026, xem trạng thái trong docs/bugs/2026-12-22-functional.md) Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (2 nghiêm trọng, 25 lớn, 44 nhỏ). Danh sách: docs/bugs/2026-12-22-functional.md; chi tiết từng lỗi kèm nguyên nhân và cách sửa: docs/bugs/2026-12-22-functional.json. Nặng nhất:
+   - Camoucat dùng proxy vẫn lộ IP thật qua WebRTC (gói STUN đi thẳng, không qua proxy).
+   - Xuất/nhập profile, sao lưu/khôi phục làm mất ghi chú, tài khoản proxy, mã 2FA.
+   - Vân tay app hiển thị khác vân tay trang web thấy; số nhân CPU (và GPU của Camoucat trên Linux) là của máy thật; canvas Camouwolf đổi sau mỗi lần mở.
+   - Hộp "mở link bằng profile nào" không mở link.
+   Cách làm: 8 nhóm sửa song song theo file (fingerprint, proxy, browsers, cookies, api, profiles, sync, app), rồi build một lần và chạy lại toàn bộ test (npm run test:functional, test:e2e, unit test).
+M2. Bổ sung tính năng Donut có mà Camou Manager chưa có:
+   - Proxy Hysteria2.
+   - Cài đặt chặn mở profile khi chưa có proxy hoặc VPN.
+   - Kiểm tra proxy có đi được UDP không.
+   - Nhập mật khẩu đã lưu (logins) từ Chrome, Edge, Brave.
+   - Thêm ngôn ngữ giao diện (Donut có 11, ta mới có tiếng Việt và tiếng Anh).
+   - Trợ lý AI hỏi lại người dùng giữa chừng; người dùng giành quyền điều khiển profile rồi trả lại.
+M3. Rà các tùy chọn của camoucore chưa đưa ra giao diện.
 
 ---
 

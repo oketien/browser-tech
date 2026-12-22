@@ -471,7 +471,7 @@ function CookieDialog({ cookie, onClose, onSave }: { cookie: Cookie | null; onCl
       footer={
         <>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button variant="primary" disabled={saving || !domainOk || (c.sameSite === "None" && !c.secure)} onClick={() => void save()}>
+          <Button variant="primary" disabled={saving || !domainOk} onClick={() => void save()}>
             {t("common.save")}
           </Button>
         </>
@@ -535,11 +535,14 @@ function CookieDialog({ cookie, onClose, onSave }: { cookie: Cookie | null; onCl
             )}
           </div>
           {session && <div className="text-xs text-muted">{t("cookies.sessionHint")}</div>}
+          {!session && c.expires > Date.now() / 1000 + 400 * 86400 && <div className="text-xs text-muted">{t("cookies.maxLifetimeHint")}</div>}
         </div>
         <div className="flex gap-5">
-          <Checkbox checked={c.secure} disabled={c.sameSite === "None"} onChange={(v) => patch({ secure: v })} label={t("cookies.secure")} />
+          <Checkbox checked={c.secure} onChange={(v) => patch({ secure: v })} label={t("cookies.secure")} />
           <Checkbox checked={c.httpOnly} onChange={(v) => patch({ httpOnly: v })} label={t("cookies.httpOnly")} />
         </div>
+        {/* The engine saves it as Lax: forcing Secure would hide it from an http site. */}
+        {c.sameSite === "None" && !c.secure && <div className="text-xs text-warning">{t("cookies.noneNeedsSecure")}</div>}
       </div>
     </Dialog>
   );

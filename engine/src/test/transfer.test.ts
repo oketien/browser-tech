@@ -97,6 +97,8 @@ describe("cookies", () => {
     const enc = Buffer.concat([Buffer.from("v10"), c.update(plain), c.final()]);
     const expires = (BigInt(Math.floor(Date.now() / 1000) + 3600) + 11644473600n) * 1000000n;
     db.prepare("INSERT INTO cookies VALUES (?, ?, '', ?, '/', ?, 1, 1, 0, 1)").run(".a.example", "sid", enc, expires);
+    // A session cookie Chromium left in the file: Camouwolf deletes it when it starts again.
+    db.prepare("INSERT INTO cookies VALUES (?, ?, 'v', X'', '/', 0, 0, 0, 1, 0)").run(".a.example", "session");
     db.close();
     const got = await tr.readProfile({ engine: "camouwolf", dir });
     assert.equal(got.cookies.length, 1);
@@ -107,6 +109,16 @@ describe("cookies", () => {
 
   it("refuses folders outside the app's data", async () => {
     await assert.rejects(tr.readProfile({ engine: "camoucat", dir: os.homedir() }), /outside/);
+  });
+});
+
+describe("cookie lifetime", () => {
+  it("caps an expiry at 400 days, as browsers do, and leaves the others alone", () => {
+    const now = 1_800_000_000;
+    const c = { name: "a", value: "1", domain: "a.example", path: "/", httpOnly: false, secure: false, sameSite: "Lax" as const };
+    assert.equal(tr.capped({ ...c, expires: now + 5 * 365 * 86400 }, now).expires, now + 400 * 86400);
+    assert.equal(tr.capped({ ...c, expires: now + 399 * 86400 }, now).expires, now + 399 * 86400);
+    assert.equal(tr.capped({ ...c, expires: -1 }, now).expires, -1);
   });
 });
 

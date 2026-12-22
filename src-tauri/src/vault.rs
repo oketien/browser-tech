@@ -336,25 +336,48 @@ pub struct Opened {
 /// before the vault). One that does not open is dropped when the vault has
 /// its key (it was sealed with a key that is gone), else kept sealed.
 pub fn open_str(value: &mut String, found: &mut Opened) {
-  let Some(body) = value.strip_prefix(PREFIX) else {
-    if !value.is_empty() {
-      found.plain += 1;
-    }
-    return;
-  };
-  let Some(v) = VAULT.get() else { return };
-  let opened = {
-    let v = v.read();
-    v.key.as_ref().map(|key| secure::unb64(body).ok().and_then(|b| secure::open(key, &b).ok()).and_then(|p| String::from_utf8(p.to_vec()).ok()))
-  };
-  match opened {
-    Some(Some(plain)) => *value = plain,
-    Some(None) => {
+  match try_open(value) {
+    Some(Tried::Plain) => found.plain += 1,
+    Some(Tried::Lost) => {
       found.lost += 1;
-      v.write().lost_values += 1;
+      if let Some(v) = VAULT.get() {
+        v.write().lost_values += 1;
+      }
       value.clear();
     }
-    None => {}
+    _ => {}
+  }
+}
+
+/// What became of one value `try_open` looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tried {
+  /// Not sealed (left as it is).
+  Plain,
+  /// Sealed with this vault's key: now plain.
+  Opened,
+  /// Sealed with a key this vault does not have (left as it is).
+  Lost,
+  /// Sealed, and this vault has no key to try (left as it is).
+  NoKey,
+}
+
+/// Open `value` in place if it is sealed with this vault's key; None for an
+/// empty value.
+fn try_open(value: &mut String) -> Option<Tried> {
+  if value.is_empty() {
+    return None;
+  }
+  let Some(body) = value.strip_prefix(PREFIX) else { return Some(Tried::Plain) };
+  let Some(v) = VAULT.get() else { return Some(Tried::NoKey) };
+  let v = v.read();
+  let Some(key) = v.key.as_ref() else { return Some(Tried::NoKey) };
+  match secure::unb64(body).ok().and_then(|b| secure::open(key, &b).ok()).and_then(|p| String::from_utf8(p.to_vec()).ok()) {
+    Some(plain) => {
+      *value = plain;
+      Some(Tried::Opened)
+    }
+    None => Some(Tried::Lost),
   }
 }
 
@@ -419,6 +442,57 @@ pub fn open_fields(doc: &mut Value, fields: &[&str]) -> Opened {
     });
   }
   found
+}
+
+/// Open the strings at `fields` of a document that comes from elsewhere: a
+/// file exported or backed up on another computer (or by a version that left
+/// them sealed with that computer's key). What is sealed with this vault's key
+/// opens; what is sealed with another key cannot, and is cleared without being
+/// counted as this vault's loss (its own files are fine). Without a key (the
+/// key store did not answer) sealed values stay as they are. Returns the
+/// fields that kept no readable value, once each, for the caller to report.
+pub fn open_foreign_fields(doc: &mut Value, fields: &[&str]) -> Vec<String> {
+  let mut unopened = Vec::new();
+  for field in fields {
+    let path: Vec<&str> = field.split('.').collect();
+    let hide = hidden_in_log(field);
+    let mut missed = false;
+    walk(doc, &path, &mut |x| {
+      if let Value::String(s) = x {
+        match try_open(s) {
+          Some(Tried::Lost) => {
+            s.clear();
+            missed = true;
+          }
+          Some(Tried::NoKey) => missed = true,
+          _ => {}
+        }
+        if hide && !s.is_empty() && !s.starts_with(PREFIX) {
+          crate::logging::hide(s);
+        }
+      }
+    });
+    if missed {
+      unopened.push(field.to_string());
+    }
+  }
+  unopened
+}
+
+/// Values at `fields` of `doc` still sealed (a document opened while the
+/// vault had no key): they can be read on this computer only.
+pub fn count_sealed(doc: &Value, fields: &[&str]) -> usize {
+  let mut doc = doc.clone();
+  let mut n = 0;
+  for field in fields {
+    let path: Vec<&str> = field.split('.').collect();
+    walk(&mut doc, &path, &mut |x| {
+      if x.as_str().is_some_and(|s| s.starts_with(PREFIX)) {
+        n += 1;
+      }
+    });
+  }
+  n
 }
 
 /// Serialize `value` with its secrets at `fields` sealed.
@@ -556,6 +630,24 @@ mod tests {
     let mut found = Opened::default();
     open_str(&mut s, &mut found);
     assert_eq!((s.as_str(), found.lost), ("", 1));
+  }
+
+  #[test]
+  fn foreign_documents_open_what_they_can_and_name_the_rest() {
+    init_for_tests();
+    let other: SecretKey = Zeroizing::new([1u8; 32]);
+    let foreign = format!("{PREFIX}{}", secure::b64(&secure::seal(&other, b"from-another-machine")));
+    let mut doc = json!({
+      "proxy": { "password": seal_str("ours-long-pass") },
+      "totp": [{ "secret": "PLAINSECRET" }, { "secret": foreign }],
+    });
+    let unopened = open_foreign_fields(&mut doc, FIELDS);
+    assert_eq!(unopened, vec!["totp.*.secret".to_string()]);
+    assert_eq!(doc["proxy"]["password"], "ours-long-pass");
+    assert_eq!(doc["totp"][0]["secret"], "PLAINSECRET");
+    assert_eq!(doc["totp"][1]["secret"], "");
+    assert_eq!(count_sealed(&doc, FIELDS), 0);
+    assert_eq!(count_sealed(&json!({ "proxy": { "password": seal_str("x") } }), FIELDS), 1);
   }
 
   #[test]

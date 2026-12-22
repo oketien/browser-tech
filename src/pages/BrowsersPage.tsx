@@ -18,7 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Button, Card, cx, Dialog, IconButton, Input, PageHeader, Switch } from "@/components/ui";
-import { defaultBuild, formatBytes, formatDate, type JobState, useBrowsers } from "@/lib/browsers";
+import { defaultBuild, formatBytes, formatDate, type JobState, runningOn, useBrowsers } from "@/lib/browsers";
 import {
   type AvailableList,
   api,
@@ -60,7 +60,14 @@ export function BrowsersPage() {
     setChecking(true);
     const r = await checkUpdates();
     setChecking(false);
-    if (r && !r.some((u) => u.updateAvailable)) useApp.getState().toast("info", t("browsers.allCurrent"));
+    if (!r) return;
+    // An engine GitHub did not answer for is not "on its newest build".
+    const failed = r.filter((u) => u.supported && u.error);
+    for (const u of failed) {
+      const name = descriptors.find((d) => d.id === u.engine)?.title ?? u.engine;
+      useApp.getState().toast("error", t("browsers.checkFailed", { name, message: u.error }));
+    }
+    if (!failed.length && !r.some((u) => u.updateAvailable)) useApp.getState().toast("info", t("browsers.allCurrent"));
   };
 
   return (
@@ -308,6 +315,8 @@ function BuildRow({
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // Profiles open on this build when the Remove dialog opened: it is not removed under them.
+  const [running, setRunning] = useState<string[]>([]);
   // Profiles pinned to this build fall back to the engine's default once it is gone.
   // A new array every call: compared by its items, or each store change re-renders without end.
   const users = useProfiles(
@@ -324,7 +333,9 @@ function BuildRow({
     try {
       const r = await engineApi.verify(build.engine, build.id);
       setResult(r);
-      toast(r.ok ? "success" : "error", r.ok ? t("browsers.verifyOk", { count: r.checked }) : t("browsers.verifyBad"));
+      if (!r.ok) toast("error", t("browsers.verifyBad"));
+      // Builds installed by older versions of the app have no hashes: only sizes were compared.
+      else toast("success", r.hashed ? t("browsers.verifyOk", { count: r.checked }) : t("browsers.verifyOkSizes", { count: r.checked }));
     } catch (e) {
       toast("error", t("errors.generic", { message: errorMessage(e) }));
     } finally {
@@ -382,7 +393,16 @@ function BuildRow({
       <IconButton label={t("browsers.openFolder")} onClick={() => void api.revealPath(build.executable).catch(() => {})}>
         <FolderOpen size={15} />
       </IconButton>
-      <IconButton label={t("browsers.remove")} disabled={busy} onClick={() => setConfirmRemove(true)} className="hover:text-danger">
+      <IconButton
+        label={t("browsers.remove")}
+        disabled={busy}
+        onClick={() => {
+          setRunning([]);
+          setConfirmRemove(true);
+          void runningOn(build.engine, build.id).then(setRunning);
+        }}
+        className="hover:text-danger"
+      >
         <Trash2 size={15} />
       </IconButton>
       <Dialog
@@ -408,6 +428,11 @@ function BuildRow({
         {users.length > 0 && (
           <p className="mt-2 text-sm text-warning">
             {t("browsers.removeUsedBy", { count: users.length, names: users.slice(0, 5).join(", ") + (users.length > 5 ? "…" : "") })}
+          </p>
+        )}
+        {running.length > 0 && (
+          <p className="mt-2 text-sm text-danger">
+            {t("browsers.removeRunning", { names: running.slice(0, 5).join(", ") + (running.length > 5 ? "…" : "") })}
           </p>
         )}
       </Dialog>
@@ -646,7 +671,11 @@ function ToolsCard() {
   const load = async (check: boolean) => {
     setChecking(check);
     try {
-      setTools(await engineApi.tools(check));
+      const list = await engineApi.tools(check);
+      setTools(list);
+      // A check GitHub refused leaves "latest" empty: the rows would read as current.
+      const failed = list.filter((x) => x.checkError);
+      if (failed.length) toast("error", t("tools.checkFailed", { message: failed.map((x) => `${x.title}: ${x.checkError}`).join("; ") }));
     } catch (e) {
       toast("error", errorMessage(e));
     } finally {
@@ -730,6 +759,11 @@ function ToolsCard() {
                         : t("tools.notInstalled")}
                     {outdated && <span className="ml-2 text-warning">{t("tools.newer", { version: tool.latest })}</span>}
                     {tool.installed && !outdated && tool.latest && <span className="ml-2 text-success">{t("tools.upToDate")}</span>}
+                    {tool.checkError && (
+                      <span className="ml-2 text-warning" title={tool.checkError}>
+                        {t("tools.checkFailedShort")}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

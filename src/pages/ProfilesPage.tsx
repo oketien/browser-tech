@@ -1231,6 +1231,8 @@ function Cell({ col, p }: { col: ColumnId; p: Profile }) {
         </span>
       );
     case "fingerprint":
+      // Passthrough: the stored record is not what sites see.
+      if (p.fingerprintOptions?.passthrough === true) return <span className="truncate text-xs text-muted">{t("profiles.fp.passthrough")}</span>;
       return p.fingerprint ? (
         <span
           className="truncate text-xs text-muted"
@@ -1545,6 +1547,7 @@ function Table({
               return (
                 <div
                   key={p.id}
+                  data-profile={p.id}
                   draggable
                   onDragStart={(e) => onDragStart(e, p)}
                   onDragOver={(e) => {

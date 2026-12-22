@@ -1,0 +1,1818 @@
+[
+ {
+  "title": "Camouwolf updates are never found: version compare looks only at the build part",
+  "severity": "major",
+  "repro": "Camouwolf 158.0.8127.36-1 is installed. GitHub offers v159.0.8200.10-1 with a Linux x86_64 asset. Click 'Check for updates' on the Browsers page (browsers.checkUpdates), or let the timer run.",
+  "expected": "Camouwolf updateAvailable: true, and the banner offers 159.0.8200.10-1.",
+  "actual": "{\"updateAvailable\":false,\"latest\":{\"version\":\"159.0.8200.10\",\"id\":\"159.0.8200.10-1\",\"build\":\"1\"},\"newestInstalled\":\"158.0.8127.36-1\",\"engine\":\"camouwolf\"}. No banner, no auto-update.",
+  "rootCause": "engine/src/browsers.ts:432 compares releases with camoucore Version.compare. That compares only sortedRel, which is built from the 'build' string (engine/node_modules/camoucore/dist/core/src/launcher/pkgman.js:67-88). Every Camouwolf stable build is \"1\", so they all compare equal. The same compare sorts installed builds 'newest first' (browsers.ts:224-228), so with two Camouwolf builds the 'newest' is probably arbitrary.",
+  "suggestedFix": "Compare the dotted version numerically first, then the build, in checkUpdates and in listInstalled sorting. Add a unit test for 158.0.8127.36-1 < 159.0.8200.10-1.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/node_modules/camoucore/dist/core/src/launcher/pkgman.js"
+  ],
+  "testName": "browsers-releases.test.mjs › update check (item 16) › finds a newer Camoucat and a newer Camouwolf and tells the window",
+  "userImpact": "Camouwolf users are never told about new builds, and 'Update browsers automatically' never updates Camouwolf.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 1
+ },
+ {
+  "title": "Changing Telemetry, the GitHub token or the Node path in Settings closes every open profile",
+  "severity": "major",
+  "repro": "Open a profile (browser running). Then change telemetry in Settings (update_settings {telemetryEnabled: true/false}).",
+  "expected": "Open browsers keep running. The engine restarts once no profile is open, the way it already waits for downloads, or the window says the change applies later.",
+  "actual": "Within seconds the engine pid changes (2243992 → 2254136), the profile shows as not running, and the browser disconnects. Its windows close with no warning.",
+  "rootCause": "src-tauri/src/commands.rs:166-171 calls browser_updates::restart_engine_when_idle when telemetry_enabled, github_token or node_path changes. restart_engine_when_idle (src-tauri/src/browser_updates.rs:156-177) counts the engine as busy only when browsers.jobs is not empty (lines 164-167). Running profiles are not counted, and the engine's exit ends the browsers it launched.",
+  "suggestedFix": "Also treat profiles::launcher::running_count() > 0 (launcher.rs:43) as busy. Set RESTART_PENDING and restart when the last profile closes, and tell the user the change applies after open profiles close.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/commands.rs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/browser_updates.rs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "browsers-telemetry.test.mjs › telemetry turned on in Settings › switching it off again while a profile is open does not close that profile",
+  "userImpact": "Every open browser is closed and unsaved work is lost when the user changes one of these settings. Tested with Telemetry; the GitHub token and Node path take the same code path.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 2
+ },
+ {
+  "title": "A build can be removed while a profile runs on it, and that browser crashes",
+  "severity": "major",
+  "repro": "Install Camoucat 158.0.1-beta.41. Pin profile 'On the older' to it and open it. On the Browsers page click Remove on 158.0.1-beta.41, then Remove in the dialog.",
+  "expected": "Removal is refused ('in use by On the older; close it first') or waits, and the running browser keeps working.",
+  "actual": "Toast 'Removed 158.0.1-beta.41.' and the folder is deleted. The next page.goto in the running browser fails with 'Page crashed', while the profile still shows as running.",
+  "rootCause": "engine/src/browsers.ts:368-383 remove() refuses only while that version is being installed (line 375). It does not check the launch sessions in engine/src/launch.ts. The dialog (src/pages/BrowsersPage.tsx:385-413) lists only profiles pinned to the build, not running ones. Auto 'Remove old builds' (browser_updates.rs:135-152) uses the same remove().",
+  "suggestedFix": "In browsers.remove, refuse with code 'busy' when a running session's executable is under the build folder. Show running profiles in the dialog and disable Remove there, and skip such builds in remove_older.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/launch.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/pages/BrowsersPage.tsx"
+  ],
+  "testName": "browsers-versions.test.mjs › removing builds that profiles use (item 15) › removing a build while a profile runs on it is refused, or at least does not break that browser",
+  "userImpact": "Open tabs crash, and the profile stays marked as running.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 3
+ },
+ {
+  "title": "A profile last opened with a newer Camoucat build hangs 180 s and fails on an older build (Firefox downgrade protection)",
+  "severity": "major",
+  "repro": "Install Camoucat 159.0-beta.48 and 158.0.1-beta.41. Open an unpinned profile (it runs 159.0-beta.48), then close it. Star 158.0.1-beta.41 as default (or pin the profile to it) and open the profile again.",
+  "expected": "The profile opens with 158.0.1-beta.41, or the app warns that the profile was last used by a newer build and asks first.",
+  "actual": "After 180 s: POST /api/v1/profiles/{id}/start answers 504 {\"code\":\"timeout\",\"message\":\"the engine did not answer profile.launch in 180 s\"}. At that moment 2 processes of 158.0.1-beta.41 were still running, and the profile is not running. The profile's compatibility.ini still says LastVersion 159.0-beta.48_20261214084233. A scratch probe ran the same steps with MOZ_ALLOW_DOWNGRADE=1 in the environment, and the launch succeeded in 5.6 s with version() 158.0.1-beta.41.",
+  "rootCause": "Firefox refuses to start a profile written by a newer version and waits on its downgrade dialog. src-tauri/src/profiles/launcher.rs:224-246 (pick_build) chooses the pinned or default build without looking at which build last wrote the profile (history 'opened' already records it, launcher.rs:511). engine/src/launch.ts:609-630 starts Camoucat without -allow-downgrade or MOZ_ALLOW_DOWNGRADE (camoucore buildLaunchOptions accepts args/env). The 180 s timeout (launcher.rs:504) only says the engine did not answer.",
+  "suggestedFix": "For Camoucat launches pass args ['-allow-downgrade'] (or env MOZ_ALLOW_DOWNGRADE=1). First warn the user once that the profile was used with a newer build, since Firefox blocks this to protect profile data. On a launch timeout, kill the half-started browser and return a clear error.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/launch.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "browsers-versions.test.mjs › an older build next to the newest (item 15) › a profile last opened with the newer build also opens with the older default",
+  "userImpact": "After the user stars or pins an older build, every profile already used with the newer build spins for 3 minutes and then fails with an unclear timeout.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 4
+ },
+ {
+  "title": "'Remove old builds after an update' deletes builds that profiles are pinned to",
+  "severity": "major",
+  "repro": "Turn on autoUpdateBrowsers and removeOldBrowsers. Pin a profile to Camoucat 159.0-beta.48. GitHub offers 159.0-beta.99. Let the timed check run.",
+  "expected": "The new build is installed, and builds that profiles are pinned to (or running on) are kept. Removing such a build by hand also warns first.",
+  "actual": "159.0-beta.99 is installed and 159.0-beta.48 is deleted (left: 159.0-beta.99). The pinned profile now opens the newest build with no notice.",
+  "rootCause": "src-tauri/src/browser_updates.rs:135-152 remove_older keeps only 'keep' and settings.default_browser_versions[engine]. That variable is named 'pinned', but per-profile pins (profile.browserVersion) are never checked. It then calls browsers.remove, which also does not check running sessions (see the remove-while-running bug).",
+  "suggestedFix": "Build the set of build ids used by any profile's browserVersion, plus builds that running profiles use, and skip them in remove_older. Log or notify which builds were kept and why.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/browser_updates.rs"
+  ],
+  "testName": "browsers-releases.test.mjs › updates on a timer (item 16) › downloads the new build by itself, and does not remove a build a profile is set to use",
+  "userImpact": "Pinned profiles silently change browser version, which in an anti-detect tool changes their fingerprint. A pinned profile running at update time would likely crash. Both settings are off by default.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 5
+ },
+ {
+  "title": "A failed browser update check is shown as 'Every browser is on its newest build.'",
+  "severity": "minor",
+  "repro": "GitHub answers 403 'rate limit exceeded' (or 502) to the release lists. Click 'Check for updates' on the Browsers page.",
+  "expected": "A warning that the check failed, with GitHub's message, for each engine that could not be checked.",
+  "actual": "Toast 'Every browser is on its newest build.' An engine whose list was fetched earlier in the session returns the old list with no error and no stale flag (camouwolf: updateAvailable false, no error).",
+  "rootCause": "src/pages/BrowsersPage.tsx:59-64 (runCheck) shows allCurrent when no entry has updateAvailable and ignores entries that have 'error'. engine/src/browsers.ts:105-117 fetchAvailable returns the cached list with stale: true when a refresh fails. checkUpdates (browsers.ts:424) drops 'stale' and reports success.",
+  "suggestedFix": "In checkUpdates, give an error or stale field when the refresh failed. In runCheck, show a warning toast for entries with error/stale, and show allCurrent only when every supported engine was checked.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/pages/BrowsersPage.tsx",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts"
+  ],
+  "testName": "browsers-releases.test.mjs › update check (item 16) › a check GitHub refuses is not answered from the list the engine fetched earlier / a check GitHub refuses (rate limit) is reported as failed, not as 'all current'",
+  "userImpact": "Users who are rate-limited or offline are told they are up to date.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 6
+ },
+ {
+  "title": "Camoucat release-list errors name a repo that does not exist (camoufox/camoufox 404), not GitHub's real answer",
+  "severity": "minor",
+  "repro": "GitHub answers 502 (or 403 rate limit) for /repos/daijro/camoucat/releases, and the engine has no cached list. Call browsers.available camoucat, or open the version list.",
+  "expected": "The error names daijro/camoucat and GitHub's 502 or 403.",
+  "actual": "'cannot list Camoucat releases: 404 Client Error: Not Found for url: https://api.github.com/repos/camoufox/camoufox/releases'. With a rate limit: '403 … camoufox/camoufox'.",
+  "rootCause": "camoucore tries each repo in the Camoucat repos.yml (daijro/camoucat, then camoufox/camoufox, which no longer exists) and throws only the last repo's error (engine/node_modules/camoucore/dist/core/src/launcher/pkgman.js:593-604). engine/src/browsers.ts:131 passes that message on.",
+  "suggestedFix": "Keep the first (primary) repo's error, or join both errors. Drop the dead fallback repo.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/node_modules/camoucore/dist/core/src/launcher/pkgman.js",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts"
+  ],
+  "testName": "browsers-releases.test.mjs › update check (item 16) › when GitHub fails, the Camoucat list error is GitHub's answer, not a 404 from a repo that does not exist",
+  "userImpact": "Rate limits and outages look like a missing repo, which misleads troubleshooting.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 7
+ },
+ {
+  "title": "'Check files' compares only file sizes but says files are 'present and unchanged'",
+  "severity": "minor",
+  "repro": "In an installed build, replace a file with other bytes of the same size. Click 'Check files' (browsers.verify).",
+  "expected": "The file is reported as changed, or the message says only presence and size were checked.",
+  "actual": "verify ok, 'All 3 files present and unchanged.'",
+  "rootCause": "engine/src/browsers.ts:384-410 (verify) compares sizes only. The manifest .camou-install.json (written at browsers.ts:336-338) stores [path, size] with no hash. src/locales/en.json:1000 (verifyOk) claims 'unchanged'.",
+  "suggestedFix": "Store a per-file SHA-256 at install and compare it in verify (perhaps as a deeper option), or reword verifyOk.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/locales/en.json"
+  ],
+  "testName": "browsers-releases.test.mjs › checking and repairing an install (item 16) › 'Check files' notices a file whose content changed but not its size",
+  "userImpact": "A corrupted or tampered binary passes the check, so the user does not Repair.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 8
+ },
+ {
+  "title": "Opening a profile on a damaged build gives a raw Playwright log, with no hint about the damage or Repair",
+  "severity": "minor",
+  "repro": "Delete libxul.so from data/browsers/camoucat/158.0.1-beta.41 and open a profile pinned to it.",
+  "expected": "'Camoucat 158.0.1-beta.41 is damaged (1 file missing). Use Repair on the Browsers page.'",
+  "actual": "500 {\"code\":\"launch\",\"message\":\"the browser did not start: browserType.launchPersistentContext: Failed to launch the browser process.\\nBrowser logs:\\n\\n<launching> …/camoufox-bin -no-remote … XPCOMGlueLoad error for file …/libxul.so: cannot open shared object file…\"}. The build still shows as healthy until 'Check files' is run.",
+  "rootCause": "Builds count as healthy when the executable exists (engine/src/browsers.ts:207). pick_build (src-tauri/src/profiles/launcher.rs:224-246) launches the build and passes the Playwright error through unchanged.",
+  "suggestedFix": "When a launch fails, run browsers.verify on that build. If files are missing or changed, return a coded 'damaged' error that names Repair, and offer Repair from the toast.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/browsers.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "browsers-versions.test.mjs › a damaged build and Repair (item 16) › opening a profile on it fails with an error that says what is wrong",
+  "userImpact": "Users see a technical log and do not learn that Repair would fix it.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 9
+ },
+ {
+  "title": "Removing the default build leaves it in settings as the default",
+  "severity": "minor",
+  "repro": "Star Camoucat 158.0.1-beta.41 as default, then remove it on the Browsers page.",
+  "expected": "settings.defaultBrowserVersions.camoucat is cleared.",
+  "actual": "After removal the settings still hold {\"camoucat\":\"158.0.1-beta.41\"}.",
+  "rootCause": "src/lib/browsers.ts:116-124 deletes the key from a copy of the map and sends {defaultBrowserVersions: next}. The settings patch merge (src-tauri/src/settings.rs:242-262) merges objects key by key and removes a key only when its value is null, so the old key stays.",
+  "suggestedFix": "Send {defaultBrowserVersions: {[engine]: null}}.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/lib/browsers.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/settings.rs"
+  ],
+  "testName": "browsers-versions.test.mjs › removing builds that profiles use (item 15) › removing the default build clears the default",
+  "userImpact": "Launches fall back to the newest build, but if the user later installs that version again it silently becomes the default.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 10
+ },
+ {
+  "title": "The star says 'Use this version for new profiles' but moves every unpinned profile to that build",
+  "severity": "minor",
+  "repro": "Two Camoucat builds are installed, and an existing unpinned profile was used with the newer one. Click the star 'Use this version for new profiles' on the older build and open the existing profile.",
+  "expected": "Only new profiles use it, as the text says, or the text says it applies to every profile without a pinned version.",
+  "actual": "The existing profile launches the starred older build, which then runs into the downgrade hang.",
+  "rootCause": "src/locales/en.json:989-990 ('The version new profiles use' / 'Use this version for new profiles'), while launcher.rs:236-238 uses the default for every unpinned profile at every launch.",
+  "suggestedFix": "Reword it as 'Default for profiles without a pinned version' in all locales, or pin existing profiles to their current build when the default changes.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/locales/en.json",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "browsers-versions.test.mjs › an older build next to the newest (item 15) › a profile last opened with the newer build also opens with the older default",
+  "userImpact": "Users change the browser version of all existing profiles without meaning to.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 11
+ },
+ {
+  "title": "The 'GeoIP missing' notice is wrong for Camoucat behind a proxy: Camoucat turns GeoIP on by itself and uses it",
+  "severity": "minor",
+  "repro": "No GeoIP database is installed. Open a Camoucat profile with an HTTP proxy and timezone set to auto.",
+  "expected": "The notice and history match what the launch did.",
+  "actual": "Notice geoip_missing and a toast appear, and history 'opened' says geoip:false. Yet the page's timezone is Europe/Berlin, the proxy IP's zone: Camoucat turned GeoIP on and got a database itself.",
+  "rootCause": "src-tauri/src/profiles/launcher.rs:433/511/517-518 decides geoip and notifies when the database is missing. engine/src/launch.ts:630 passes geoip only when it is true, never false. camoucore's Camoucat utils.js:1659-1665 then turns geoip on when a proxy is set and geoip is undefined.",
+  "suggestedFix": "Always pass opts.geoip = (p.geoip === true), or let the app download the database before launch and skip the notice.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src-tauri/src/profiles/launcher.rs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/launch.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/node_modules/camoucore/dist/camoucat/src/utils.js"
+  ],
+  "testName": "browsers-geoip.test.mjs › before the database is downloaded › a Camoucat profile behind a proxy: the window's 'GeoIP missing' notice matches what the launch did",
+  "userImpact": "A misleading warning, and a database download outside the app's GeoIP management.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 12
+ },
+ {
+  "title": "The tools 'Check for updates' gives no feedback when the check fails",
+  "severity": "minor",
+  "repro": "GitHub answers 403 or 502 for the Xray-core and wireproxy-awg latest-release API. On the Browsers page Tools card, click 'Check for updates'.",
+  "expected": "A toast or row text saying the check failed.",
+  "actual": "The rows show 'v26.11.9, installed …' as if up to date, with no toast and no error.",
+  "rootCause": "engine/src/tools.ts:115 latestTag(def).catch(() => null) swallows the error, so status has no error field and ToolsCard (src/pages/BrowsersPage.tsx:646-656) cannot tell.",
+  "suggestedFix": "Return a checkError for each tool and show a warning toast.",
+  "confidence": "confirmed",
+  "files": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/engine/src/tools.ts",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/src/pages/BrowsersPage.tsx"
+  ],
+  "testName": "browsers-tools.test.mjs › remove and install for real › a failed update check says so on the card",
+  "userImpact": "Users think Xray and wireproxy are current when the check could not run.",
+  "area": "browsers",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-releases.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-download.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-versions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-tools.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-geoip.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-telemetry.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-net.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/browsers-util.mjs"
+  ],
+  "id": 13
+ },
+ {
+  "title": "The app shows a fingerprint sites never see (version, CPU cores, screen, GPU, languages, RAM)",
+  "severity": "major",
+  "repro": "Create any profile, e.g. Camoucat Windows, and read profiles_list fingerprint (the same values appear in the details panel, the list tooltip and the edit form). Open it and read navigator.* and the User-Agent header on a local page.",
+  "expected": "The shown values are what sites get. The User-Agent should be at the installed build's version (Firefox 159 / Chrome 158); that launched value is the correct one.",
+  "actual": "Shown 'rv:146.0 Firefox/146.0' (also 140/145) vs page 'rv:159.0 Firefox/159.0' (Linux also gets 'Ubuntu;'). Shown Chrome/143.0.0.0 vs Chrome/158.0.0.0. Cores 4/8/16/32 vs 12 (this machine). Screen 3840x2160 / 2560x1440 / 1800x1169@2 vs 1280x800@1. Camoucat GPU 'Intel(R) HD Graphics 400' vs 'llvmpipe' (Linux) and 'Intel(R) HD Graphics' vs 'NVIDIA GeForce GTX 980' (Windows). Languages nl/en-GB vs en-US. Camouwolf RAM 2 GB vs 8 GB. Same in all 3 runs.",
+  "rootCause": "engine/src/fingerprint.ts:267-299 (generate) saves the raw fpgen record; summarize() (:139-160) and summarizePreset() (:162-184) report its values. engine/src/launch.ts:626-628 hands the record to camoucore at every launch, and camoucore rebuilds the identity:\n- Version: Camoucat replaces every '1xx.0' with the installed build's major (camoucat/src/fingerprints.js:1498-1500; version read from the executable at camoucat/src/utils.js:1430, merged at :1468) and adds 'Ubuntu;' (fingerprints.js:1509). Camouwolf retargets the UA to the binary's version (camouwolf/src/fingerprints.js:646).\n- CPU cores: replaced by this machine's count because pin_cpu_cores is never passed (camoucat/src/utils.js:1507 -> fingerprints.js:690-718; camouwolf/src/utils.js:1661-1663).\n- Screen and window: clamped to the real display (camoucat/src/utils.js:1520; camouwolf/src/utils.js:1728-1736).\n- GPU (Camoucat): a same-OS identity claims this machine's GPU, and an incoherent GPU is dropped and re-drawn from a seed (camoucat/src/utils.js:1817-1852).\n- RAM (Camouwolf): redrawn at launch (camouwolf/src/utils.js:452-466, 1664).\n- Languages: taken from the locale/IP, not from the record.\nThe UI prints the stored summary (src/components/profiles/ProfileDetails.tsx:734-747, src/pages/ProfilesPage.tsx:1235-1241, src/components/profiles/ProfileForm.tsx:551-553).",
+  "suggestedFix": "Make the summary describe the launched identity. Either have the engine build it with camoucore's own launch-option code for the installed build (a dry run without a browser), or have profile.launch return the final config (navigator.userAgent, hardwareConcurrency, deviceMemory, screen.*, window.outer*, devicePixelRatio, webGl:vendor/renderer, languages) and store it in the profile. Refresh it after a browser update. Also draw within this machine's limits (display size as the max screen; host core count unless pinned) so fewer values change. Minimum fix: rewrite the UA version to the installed build's major when summarizing.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/fingerprint.ts",
+   "engine/src/launch.ts",
+   "src/components/profiles/ProfileDetails.tsx",
+   "src/pages/ProfilesPage.tsx",
+   "src/components/profiles/ProfileForm.tsx"
+  ],
+  "testName": "fingerprint-identity <case>: the User-Agent the app shows for the profile is the one sites get (also: CPU cores, screen, GPU, languages tests; camouwolf deviceMemory test)",
+  "userImpact": "Users see a browser version, CPU, screen, GPU and languages that no site sees, and choose or check profiles based on them.",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 14
+ },
+ {
+  "title": "Camoucat passthrough ('Use this machine's real identity') shows a random fake identity that changes every launch",
+  "severity": "major",
+  "repro": "Create a Camoucat profile with fingerprintOptions.passthrough true (OS linux), open it twice, read navigator.userAgent and navigator.platform.",
+  "expected": "This Linux computer's own Firefox identity (X11; Linux x86_64; rv:159.0), the same at every launch. The hint says 'No fingerprint: sites see this computer'.",
+  "actual": "'Windows NT 10.0; Win64; x64' / Win32, then 'Macintosh; Intel Mac OS X 10.15' / MacIntel on the next launch (3 runs plus an exploration run). Camouwolf passthrough works.",
+  "rootCause": "engine/src/launch.ts:623-625 sets opts.passthrough = true and passes no fingerprint or os. camoucore's Camoucat has no passthrough option: buildLaunchOptions (camoucat/src/utils.js:1293) collects unknown keys in its '...passthrough' rest and passes them on to Playwright (:1943). With no fingerprint it draws a new random one, for any OS, at every launch. Only Camouwolf implements passthrough (core/src/passthrough.js).",
+  "suggestedFix": "For Camoucat, launch passthrough without camoucore's identity: plain playwright firefox.launchPersistentContext with the Camoucat executable and no CAMOU_CONFIG. Or pass a host-matching identity (os = this OS, plus this machine's screen, cores and GPU). Or hide the option for Camoucat until camoucore supports it.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts"
+  ],
+  "testName": "fingerprint-options camoucat: passthrough (this machine's real identity) > the page sees this computer, the same at every launch",
+  "userImpact": "Sites see a different fake Windows/macOS device at every launch, the opposite of what the user chose.",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 15
+ },
+ {
+  "title": "Camouwolf 'CPU cores' option has no effect",
+  "severity": "major",
+  "repro": "Create Camouwolf Windows profiles with CPU cores 4, read the stored fingerprint, open one and read navigator.hardwareConcurrency.",
+  "expected": "The hint says 'The drawn fingerprint reports exactly this many cores': stored 4 and page 4.",
+  "actual": "Stored [16, 6, 28] (run 3), 8 (run 2), 4 (run 1, by chance). The page reads 12 (this machine) every time.",
+  "rootCause": "engine/src/fingerprint.ts:261 passes the count as the 9th argument of camouwolf drawFingerprint, 'fixedCores', which only filters Mac GPUs (camoucore camouwolf/src/utils.js:1409-1430). Nothing writes it to navigator.hardwareConcurrency. At launch the count is replaced by this machine's because engine/src/launch.ts never passes pin_cpu_cores or a hardwareConcurrency value (camouwolf/src/utils.js:1661-1663).",
+  "suggestedFix": "Set fp.navigator.hardwareConcurrency = cores in the record (and redraw memory to fit). At launch pass pin_cpu_cores: true (camoucore pins the browser to that many cores so timing agrees), or config['navigator.hardwareConcurrency'] = cores.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/fingerprint.ts",
+   "engine/src/launch.ts",
+   "src/locales/en.json"
+  ],
+  "testName": "fingerprint-options camouwolf: CPU cores and Windows on ARM > CPU cores 4: the fingerprint and the page report exactly 4 (the form says so)",
+  "userImpact": "The chosen core count is never applied anywhere.",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 16
+ },
+ {
+  "title": "Camouwolf canvas fingerprint changes at every launch for an identity on another OS (item 37)",
+  "severity": "major",
+  "repro": "Create a Camouwolf profile with OS Windows on this Linux machine (canvas noise Auto). Hash the same canvas drawing, close the profile, open it again and hash it again.",
+  "expected": "The same canvas hash at every launch (PLAN 37: the fingerprint stays the same across launches).",
+  "actual": "The same within a launch and after reload, but different after reopening (e.g. 209f69d0... -> 35a2b113...); shapes-only drawings change too. Seen in all 3 runs. A Camouwolf Linux identity stays stable.",
+  "rootCause": "For an identity on another OS, camoucore turns on Brave-style farbling with a token drawn at random at every launch (camouwolf/src/utils.js:100 farblingToken = randomBytes(16), applied at :1710). The app never stores or passes its own token: engine/src/launch.ts passes config only from overrides.",
+  "suggestedFix": "Generate one farbling token per profile (store it with fingerprint.json) and pass config['canvas:farblingToken'] at every launch.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "engine/src/fingerprint.ts"
+  ],
+  "testName": "fingerprint-identity wolf-windows: the canvas reads the same in one page, after a reload and after reopening (item 37)",
+  "userImpact": "Every Windows-identity Camouwolf profile shows sites a new canvas fingerprint each session.",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 17
+ },
+ {
+  "title": "'Human-like input' does nothing for scripts that connect through the API",
+  "severity": "major",
+  "repro": "Create a Camoucat profile with humanize on and open it through /api/v1/profiles/{id}/start. Connect Playwright to the returned wsEndpoint and page.click() a button on a page that counts mousemove events. Then click the same button with the MCP tool browser_click.",
+  "expected": "The hint says 'For automation (API, scripts), the mouse moves and keys are typed like a person': a script's click should move the mouse along a path too.",
+  "actual": "The script's click produced 1 mousemove; the MCP click produced 34-66 (3 runs).",
+  "rootCause": "engine/src/launch.ts:642 passes humanize to camoucore, which attaches it only to the engine's own Playwright client (camoucore core/src/launcher/_humanize_playwright.js:392-427 wraps that client's page and context methods). External scripts connect to the automation endpoint with their own client and send raw input.",
+  "suggestedFix": "Change the hint so it names only the app's own automation (recipes, AI agent/MCP). For scripts, have sdk/node and sdk/python apply camoucore's humanize attach() after connect(); camoucore documents this for connected browsers.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "src/locales/en.json",
+   "sdk/"
+  ],
+  "testName": "fingerprint-run human-like input (49) > camoucat with humanize: a click through the app's MCP tools and through a Playwright script move the mouse like a person",
+  "userImpact": "Users who turn the option on for their own scripts still send robotic input.",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 18
+ },
+ {
+  "title": "Camouwolf redraws navigator.deviceMemory at random at every launch",
+  "severity": "minor",
+  "repro": "Open the same Camouwolf profile several times and read navigator.deviceMemory each time.",
+  "expected": "The same memory at every launch, equal to the shown RAM.",
+  "actual": "8 then 4 GB for the same profile (identity run 2). A profile showing 2 GB read 8 GB on all 5 launches (separate run).",
+  "rootCause": "Pages get this machine's core count (12), which differs from the drawn one. camoucore then redraws the memory with an unseeded random.random() (camouwolf/src/utils.js:452-466, called at :1664; fingerprints.js:154-180). The app passes neither pin_cpu_cores nor navigator.deviceMemory.",
+  "suggestedFix": "Pass the stored memory as config['navigator.deviceMemory'] at launch (a caller key is kept) after checking it fits the core count; or pin the cores; or draw once with a seed per profile and store the result.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts"
+  ],
+  "testName": "fingerprint-identity camouwolf: navigator.deviceMemory across launches (item 37)",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 19
+ },
+ {
+  "title": "Camoucat canvas changes at every launch even with 'Canvas noise: Off'",
+  "severity": "minor",
+  "repro": "Create a Camoucat Linux profile with canvas noise Off (fingerprintOptions.canvasNoise false). Hash a canvas, reopen the profile, hash it again. Also load the same page from localhost in the same session.",
+  "expected": "With Off: no noise and the same canvas at every launch.",
+  "actual": "The same within a launch, different at each launch, shapes-only hash too (3 runs). Within one launch it also differs between 127.0.0.1 and localhost.",
+  "rootCause": "Likely Firefox's own fingerprinting-protection canvas randomization (a key per session and per site), which stays on. 'Off' only stops camoucore's placeholder (planRendering, camoucat/src/utils.js:1074-1100), and nothing turns Firefox's randomization off: CAMOU_PREFS has no privacy.*FingerprintingProtection.overrides.",
+  "suggestedFix": "When canvasNoise is false (and for Auto launches that add no noise), add '-CanvasRandomization' to privacy.baselineFingerprintingProtection.overrides and privacy.fingerprintingProtection.overrides in prefsFor (engine/src/launch.ts:331-365). Or say in the hint that Camoucat's canvas changes per session, as stock Firefox's does.",
+  "confidence": "likely",
+  "files": [
+   "engine/src/launch.ts",
+   "src/locales/en.json"
+  ],
+  "testName": "fingerprint-options camoucat: block location, WebRTC and images; canvas noise off > canvas noise off: the canvas reads the same in one page and after reopening",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 20
+ },
+ {
+  "title": "Camoucat ignores the CPU maker chosen in the form",
+  "severity": "minor",
+  "repro": "Create 3 Camoucat Windows profiles with CPU maker AMD and read cpu:manufacturer in the browser's CAMOU_CONFIG and the WebGL renderer.",
+  "expected": "Each profile claims an AMD CPU; the hint says 'The CPU maker the fingerprint claims'.",
+  "actual": "Launched as 'intel' in 2/3, 2/3 and 3/3 profiles, some with NVIDIA or Intel graphics.",
+  "rootCause": "engine/src/fingerprint.ts:263-264 calls camoucat generateFingerprint with only os and screen, dropping cpu (and locale). engine/src/launch.ts passes no cpu at launch, so camoucore takes the maker from the GPU or draws Intel/AMD at random (camoucat/src/fingerprints.js:918-931).",
+  "suggestedFix": "Pass cpu at launch: Camoucat's buildLaunchOptions accepts cpu and checks it against the GPU. Better, also draw a record whose GPU fits the maker. Otherwise hide the field for Camoucat.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/fingerprint.ts",
+   "engine/src/launch.ts"
+  ],
+  "testName": "fingerprint-options camoucat: CPU maker > CPU maker AMD: what the browser is told and what the page reads",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 21
+ },
+ {
+  "title": "Camoucat: regenerating with 'Graphics card' kept still changes the GPU sites see",
+  "severity": "minor",
+  "repro": "Create a Camoucat Windows profile with keep [screen, gpu, fonts, voices]. Open it and read the WebGL unmasked renderer. Click regenerate, open it again and read it again.",
+  "expected": "The kept GPU is the same in the page.",
+  "actual": "fingerprint.json and the shown GPU keep it, but the page changes: Intel HD 400 -> GTX 980, GTX 980 -> Intel HD, GTX 980 -> Radeon R9 200, Intel HD -> GTX 980 (4 of 4 runs). Fonts and voices stay. Camouwolf keeps everything.",
+  "rootCause": "At launch camoucore drops the record's GPU when it no longer fits this machine's screen and cores, and draws a new one from a seed that is the hash of the whole record (camoucat/src/utils.js:1817 dropIncoherentSourceValues, :1852 sampleWebglForScreen; identitySalt). A regenerated record gives a new seed.",
+  "suggestedFix": "When 'gpu' is kept, pass the launched webGl:vendor/renderer as config at launch. Better, draw within this machine's limits so the GPU is not dropped (same fix as the summary bug).",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/fingerprint.ts",
+   "engine/src/launch.ts"
+  ],
+  "testName": "fingerprint-options camoucat: regenerate keeping groups (item 39)",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 22
+ },
+ {
+  "title": "Camoucat 'Block location' removes navigator.geolocation instead of denying it",
+  "severity": "minor",
+  "repro": "Create a Camoucat profile with geolocation mode 'block' and check 'geolocation' in navigator.",
+  "expected": "As in a real browser where the user blocked location (and as Camouwolf does): the API exists and getCurrentPosition fails with PERMISSION_DENIED (code 1).",
+  "actual": "navigator.geolocation is missing altogether (3 runs), an unusual trait sites can notice.",
+  "rootCause": "engine/src/launch.ts:356 sets geo.enabled = false for Camoucat.",
+  "suggestedFix": "Use permissions.default.geo = 2 (deny) instead of geo.enabled = false.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts"
+  ],
+  "testName": "fingerprint-options camoucat: block location, WebRTC and images; canvas noise off > location blocked: the page is denied",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 23
+ },
+ {
+  "title": "Camouwolf screen limits are sometimes ignored without notice",
+  "severity": "minor",
+  "repro": "Create several Camouwolf Windows profiles with screen limits 1024-1280 x 720-800 and read the stored screen.",
+  "expected": "Every drawn screen is within the limits, or the user gets an error. The hint says 'Bounds for the screen size when drawing the fingerprint'.",
+  "actual": "1366x768 (run 2: 1 of 1; run 3: 1 of 4). Camoucat stays within the limits.",
+  "rootCause": "camoucore's Camouwolf treats the bound as best effort: on InvalidConstraints it draws again without it (camouwolf/src/fingerprints.js:696-703). engine/src/fingerprint.ts:259-261 never checks the result.",
+  "suggestedFix": "In draw(), check the drawn screen against the bounds and retry a few times. If it still misses, report a clear error (or a warning on the profile) instead of saving a screen outside the limits.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/fingerprint.ts"
+  ],
+  "testName": "fingerprint-options camouwolf: screen limits > every fingerprint drawn with screen limits stays within them, stored and in the page",
+  "area": "fingerprint",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-identity.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-options.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-run.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-hang.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/fingerprint-helpers.mjs"
+  ],
+  "id": 24
+ },
+ {
+  "title": "Export/import (.camou) and backup/restore drop the notes, proxy login and 2FA secrets of profiles without a password",
+  "severity": "critical",
+  "confidence": "confirmed",
+  "repro": "1. In sandbox A, make a profile with notes, a proxy username/password and a TOTP secret (no profile password).\n2. Export it (with or without a file password).\n3. Import the file in sandbox B, or restore a backup there.\n4. Open the profile, or ask for its 2FA codes, then restart B.",
+  "expected": "Notes, proxy login and 2FA come along unchanged: the export window says 'to move to another machine'.",
+  "actual": "Right after the import, the fields show the encrypted 'vault1:...' text (e.g. notes \"vault1:4rpp810Q...\"), and 2FA fails with 'profiles_totp_codes: the secret is not valid base32'. After B restarts, or after a backup restore, the values are empty: notes \"\", proxy login [\"\",\"\"], 2FA 'the secret is empty'. Even importing into the same app shows the encrypted text until a restart.",
+  "rootCause": "Secrets in profile.json are sealed with this machine's vault key (PROFILE_SECRETS, profiles/mod.rs:199/234). write_archive zips the profile folder exactly as it is on disk (profiles/archive.rs:139). import_profiles reads profile.json without opening those values (`serde_json::from_slice`, archive.rs:374), so the profile in memory holds the encrypted text. insert_imported (archive.rs:395) then writes it back unchanged, because seal_str keeps already-sealed values (vault.rs:315). At the next load, open_str cannot open them with the other machine's key and drops them (vault.rs:338-357). The only sign is a counter in Security settings: 'values encrypted with the old key were dropped: enter them again', which cannot bring back a 2FA seed.",
+  "suggestedFix": "When exporting, write each profile.json from the opened in-memory Profile (plain secrets) into the zip instead of the on-disk file. Encourage or require a file password whenever a profile has secrets. When importing, parse with vault::from_slice_sealed(&bytes, PROFILE_SECRETS) so older files sealed with this machine's key still open, and report any value that stays sealed instead of keeping it.",
+  "files": [
+   "src-tauri/src/profiles/archive.rs",
+   "src-tauri/src/vault.rs",
+   "src-tauri/src/profiles/mod.rs"
+  ],
+  "testName": "profiles-archive.test.mjs: 'an import into the same app makes copies…', 'notes, proxy login and 2FA … come along', 'after a restart of the other app…', 'after restoring the backup on the other app…'",
+  "userImpact": "Moving profiles to a new machine, or restoring a backup after a reinstall, silently loses proxy credentials (profiles can no longer connect), notes and 2FA seeds (possible account lockout).",
+  "area": "profiles",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-manage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lock.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-data.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-archive.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-import.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lib.mjs"
+  ],
+  "id": 25
+ },
+ {
+  "title": "Clearing a fingerprint override in the edit form does not remove it; the browser keeps using it",
+  "severity": "major",
+  "confidence": "confirmed",
+  "repro": "1. Profile with fingerprintOptions.overrides {\"navigator.hardwareConcurrency\":3}; the page sees 3 cores.\n2. Clear that field in the edit form (or remove it from the raw JSON box) and save. The form sends its whole fingerprintOptions with the key left out.\n3. Launch the profile.",
+  "expected": "The override is gone and the drawn value applies.",
+  "actual": "'the cleared override is still saved ({\"navigator.hardwareConcurrency\":3}) and the browser still reports 3 cores'.",
+  "rootCause": "profiles::update deep-merges the patch, and merge() removes a key only when the patch value is null (profiles/mod.rs:508-521, used at mod.rs:710). FingerprintFields.tsx:155-159 setOverride(key, undefined) deletes the key, and the raw box rebuilds overrides without removed keys (FingerprintFields.tsx:260). ProfileForm.tsx:248 saves this object, so the old key survives in profile.json and launcher.rs:502 passes it to camoucore as config.",
+  "suggestedFix": "Send null for removed keys: in setOverride use next[key] = null; in the raw box, set to null every old key missing from the parsed JSON. Alternatively, have update() replace fingerprintOptions.overrides as a whole instead of merging it.",
+  "files": [
+   "src-tauri/src/profiles/mod.rs",
+   "src/components/profiles/FingerprintFields.tsx",
+   "src/components/profiles/ProfileForm.tsx"
+  ],
+  "testName": "profiles-data.test.mjs: 'a fingerprint override cleared in the edit form stops applying (item 21)'",
+  "userImpact": "A wrong override (GPU, cores, fonts…) cannot be removed. The form shows the field empty, but every launch still uses the old value.",
+  "area": "profiles",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-manage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lock.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-data.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-archive.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-import.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lib.mjs"
+  ],
+  "id": 26
+ },
+ {
+  "title": "Clear on close 'sessions' leaves Camouwolf's Default/Sessions_Encrypted",
+  "severity": "minor",
+  "confidence": "confirmed",
+  "repro": "Camouwolf profile with clearOnClose {siteData, cache, sessions, downloads}: open some pages, close, list Default/.",
+  "expected": "No session files left.",
+  "actual": "'Default/Sessions_Encrypted (4 files)' remains; Sessions, Local Storage, IndexedDB, Session Storage, Cache and Code Cache are gone.",
+  "rootCause": "engine/src/profileData.ts:57 CHROMIUM.sessions lists */Sessions, */Current Session, */Current Tabs, */Last Session and */Last Tabs only. Chromium 158 also writes the encrypted session store in */Sessions_Encrypted. Under --password-store=basic that encryption uses Chromium's fixed built-in password, so the tab records are effectively readable.",
+  "suggestedFix": "Add \"*/Sessions_Encrypted\" to CHROMIUM.sessions (and to the usage totals).",
+  "files": [
+   "engine/src/profileData.ts"
+  ],
+  "testName": "profiles-data.test.mjs: 'camouwolf: site storage, cache, sessions and downloads cleared, cookies kept'",
+  "userImpact": "Data the user chose to wipe at every close (the open tabs' session records) stays on disk.",
+  "area": "profiles",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-manage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lock.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-data.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-archive.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-import.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lib.mjs"
+  ],
+  "id": 27
+ },
+ {
+  "title": "Clear history on close (and Clear data → history) leaves visited addresses in Camoucat's favicons.sqlite and moz_origins",
+  "severity": "minor",
+  "confidence": "confirmed",
+  "repro": "Camoucat profile with clearOnClose {cookies, history}: visit http://127.0.0.1:PORT/iconpage?t=TOKEN (a page with an icon), close, then read places.sqlite and favicons.sqlite.",
+  "expected": "No trace of the visited pages.",
+  "actual": "moz_places and moz_historyvisits are cleared, but 'places.sqlite moz_origins still lists the visited site [\"http://127.0.0.1:41221\"]; favicons.sqlite still lists the visited page [\"http://127.0.0.1:41221/iconpage?t=t5cac4bdcc84d\"]'.",
+  "rootCause": "engine/src/profileData.ts:64 FIREFOX.history only removes formhistory.sqlite. clearFirefoxHistory (profileData.ts:104-140) deletes visits, input history and unbookmarked places with its own SQLite connection. Firefox keeps moz_origins up to date through TEMP triggers that do not exist on that connection, and favicons.sqlite (moz_pages_w_icons.page_url) is never touched.",
+  "suggestedFix": "In clearFirefoxHistory run `DELETE FROM moz_origins WHERE id NOT IN (SELECT origin_id FROM moz_places)`. Also clear favicons: delete moz_pages_w_icons rows whose page is no longer in moz_places, or add favicons.sqlite(-wal,-shm) to the history list.",
+  "files": [
+   "engine/src/profileData.ts"
+  ],
+  "testName": "profiles-data.test.mjs: 'camoucat: cookies and history cleared, site storage kept'",
+  "userImpact": "After 'clear history' the visited sites and full page URLs are still on disk, and moz_origins can still feed URL-bar autofill.",
+  "area": "profiles",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-manage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lock.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-data.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-archive.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-import.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lib.mjs"
+  ],
+  "id": 28
+ },
+ {
+  "title": "A locked profile's 2FA account labels are readable without its password (History and history.jsonl)",
+  "severity": "minor",
+  "confidence": "confirmed",
+  "repro": "Profile with a password; add a 2FA entry labelled acct…@example.com; lock it; open its History (profiles_history) or grep the profile folder.",
+  "expected": "Like the 2FA list (kept in secrets.enc and hidden while locked), the account names are not visible without the password.",
+  "actual": "'the 2FA label \"acct6e9e3ed503@example.com\" of a locked profile is readable without its password: in its History true, in files [\"history.jsonl\"]'.",
+  "rootCause": "profiles/mod.rs:1477 `log_history(id, \"totp_added\", json!({ \"label\": label }))` writes the label in plain text to history.jsonl, and history() (mod.rs:360) serves it without checking the lock.",
+  "suggestedFix": "Log totp_added without the label (or only for profiles without a password), or hide the details of a locked profile's History until it is unlocked.",
+  "files": [
+   "src-tauri/src/profiles/mod.rs"
+  ],
+  "testName": "profiles-lock.test.mjs: 'keeps its 2FA account names out of sight while locked' (both engines)",
+  "userImpact": "The accounts protected by the profile's 2FA can be read without the profile password.",
+  "area": "profiles",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-manage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lock.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-data.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-archive.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-import.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/profiles-lib.mjs"
+  ],
+  "id": 29
+ },
+ {
+  "title": "Camoucat: WebRTC (STUN) packets go around the profile's proxy, so sites with their own STUN server see the machine's real address",
+  "severity": "critical",
+  "repro": "1. Create a Camoucat profile with any proxy (an HTTP proxy with login, or a SOCKS5 proxy with UDP).\n2. Open a page through the proxy.\n3. Run new RTCPeerConnection({iceServers:[{urls:'stun:<a STUN server the site controls>'}]}) and gather candidates. The test's STUN server listens on the LAN address <máy-test-LAN>.\n\nNo app is needed to reproduce it: a bare Playwright launch of the Camoucat 159.0-beta.48 binary leaks the same way with the proxy given through Juggler, through network.proxy.* prefs, and even with media.peerconnection.ice.proxy_only=true.",
+  "expected": "As en.json proxies.form.rotateHint promises: 'UDP (WebRTC, HTTP/3) goes through SOCKS5 proxies that relay it…; through HTTP proxies … it acts as behind a firewall that drops it.' Camouwolf does exactly this: no STUN packet behind HTTP, and behind SOCKS5 the STUN server sees 127.0.0.9 (the proxy).",
+  "actual": "With both proxy types, the STUN server receives Binding requests straight from <máy-test-LAN>:<host candidate port>. The page's SDP shows 'srflx 81.2.69.142 … raddr 0.0.0.0' (the exit IP camoucore writes into the candidate), so leak-test pages look clean. The proxy's UDP relay is never used.",
+  "rootCause": "The Camoucat browser build (159.0-beta.48) does not apply media.peerconnection.ice.proxy_only_if_behind_proxy. camoucat.cfg lines 53-67 claim this pref is 'THE pref that actually prevents the real-IP leak'. nICEr still gathers srflx over direct UDP. The app relies on the browser here: engine/src/launch.ts:676-688 gives Camoucat a SOCKS5 or HTTP relay and assumes 'the browser itself knows UDP is gone'. camoucore camoucat/src/utils.js:1680-1686 only rewrites the candidate IP (webrtc:ipv4), which hides the leak.",
+  "suggestedFix": "Fix ICE proxy enforcement in the Camoucat build: send STUN, TURN and peer UDP through the relay's SOCKS5 UDP ASSOCIATE, and gather no UDP candidates behind an HTTP proxy. Make this test (or the bare-Playwright check) part of the build's release gate.\n\nUntil a fixed build ships, change engine/src/launch.ts so a proxied Camoucat profile launches with block_webrtc. Show a warning on the Camoucat proxy tab and correct the rotateHint text.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "src/locales/en.json",
+   "engine/node_modules/camoucore/dist/camoucat/src/utils.js"
+  ],
+  "testName": "proxy-traffic.test.mjs > camoucat behind an HTTP proxy with a login (58) / camoucat behind a SOCKS5 proxy with a login and UDP (58) > WebRTC shows no real address and sends no UDP around the proxy",
+  "userImpact": "Camoucat is the default engine. Behind every proxy type, any site that runs its own STUN or TURN server learns the user's real public IP, and can see it differs from the IP in the SDP. That is exactly the leak an anti-detect browser exists to prevent, and it can link or ban accounts.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 30
+ },
+ {
+  "title": "Camoucat bypass list: an entry also bypasses every host that merely ends with it, and '*.example.com' entries never match",
+  "severity": "major",
+  "repro": "Create a Camoucat profile with a SOCKS5 proxy and bypass ['only.camou.test', '*.direct.camou.test'].\n1. Open http://notonly.camou.test/: the request never reaches the proxy (the browser goes direct).\n2. Open http://www.direct.camou.test/: the request goes to the proxy.\nCamouwolf with the same list does both correctly.",
+  "expected": "As the form's bypassHint says: 'One host a line; *.example.com covers its subdomains.' 'only.camou.test' covers that host only, and '*.direct.camou.test' covers its subdomains.",
+  "actual": "Camoucat sent notonly.camou.test direct, so a real site would see this machine's address. It sent www.direct.camou.test through the proxy, so the wildcard bypass does nothing.",
+  "rootCause": "engine/src/launch.ts:262-268 (bypassOf) passes the entries unchanged. Playwright hands them to Juggler as-is (playwright-core coreBundle.js:45264, toJugglerProxyOptions). Camoucat's Juggler (omni.ja modules/juggler/TargetRegistry.js, getProxyInfo) matches with channel.URI.host.endsWith(entry). '*.direct.camou.test' is a literal suffix no host has, and 'only.camou.test' is a suffix of 'notonly.camou.test'.",
+  "suggestedFix": "Implement Chromium-style matching in Juggler's getProxyInfo: an exact host, '*.' or '.' prefixes for subdomains, IP/CIDR. Until then, have bypassOf in engine/src/launch.ts turn '*.d' into '.d' for Camoucat and refuse or warn on bare entries that would over-match, or set the bypass through network.proxy.no_proxies_on, which has proper host matching.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts"
+  ],
+  "testName": "proxy-traffic.test.mjs > camoucat: the bypass list (62) > an entry covers that host, not every name that ends with it / a *.domain entry covers its subdomains, as the form says",
+  "userImpact": "Users who bypass e.g. 'bank.com' also send 'mybank.com' or 'evil-bank.com' straight from their real IP. Wildcard entries meant to keep heavy sites off a paid proxy still use it.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 31
+ },
+ {
+  "title": "Camoucat refuses to open behind a proxy or VPN whose exit cannot reach the IP-lookup sites, even with timezone, language and position all set by hand",
+  "severity": "major",
+  "repro": "Create a Camoucat profile with an AmneziaWG (or WireGuard) config that only reaches an office network: the test peer offers only 10.77.0.1:80. Set timezone Europe/Berlin, language de-DE and position by hand, then open it. Camouwolf with the same profile opens and loads http://10.77.0.1/.",
+  "expected": "With every 'from the IP' value set by hand there is nothing to look up. The profile opens, as on Camouwolf.",
+  "actual": "After about 60 s the start fails with 400 {code:'proxy', message:'the browser did not start: Failed to get IP address: proxy refused CONNECT: 502 Bad Gateway'}. camoucore looked up the exit IP through the tunnel anyway.",
+  "rootCause": "camoucore 0.8.3, camoucat/src/utils.js:1659-1665, turns geoip on when '!isDomainSet(config, \"geolocation\")'. isDomainSet (core/src/launcher/utils.js:59-69) treats a name without a trailing ':' as an exact key. The engine's hand-set position is stored as 'geolocation:latitude' etc., so the check is always true. engine/src/launch.ts:630 ('if (p.geoip === true) opts.geoip = true;') never passes false, so for every proxied Camoucat profile camoucore calls publicIp through the proxy (utils.js:1671-1674) and throws InvalidIP when it fails.",
+  "suggestedFix": "In engine/src/launch.ts:630 pass the launcher's decision explicitly: opts.geoip = p.geoip === true. In camoucore, use isDomainSet(config, 'geolocation:'). If the WebRTC candidate masking should stay, pass webrtc_ip separately only when the exit is known.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "engine/node_modules/camoucore/dist/camoucat/src/utils.js",
+   "engine/node_modules/camoucore/dist/core/src/launcher/utils.js"
+  ],
+  "testName": "proxy-tunnels.test.mjs > VPN configs (60) > camoucat: pages go through an AmneziaWG config (wireproxy-awg)",
+  "userImpact": "Split-tunnel VPNs (office networks) and proxies with egress allow-lists cannot be used with Camoucat at all. The error message blames the proxy.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 32
+ },
+ {
+  "title": "Camouwolf: Location 'Block' still gives pages a position (the proxy exit's) when timezone or language are automatic",
+  "severity": "major",
+  "repro": "Create a Camouwolf profile with a proxy (exit 133.242.0.3), Location set to Block, and timezone and language left on Auto, with the GeoIP database installed. Open an HTTPS page and call navigator.geolocation.getCurrentPosition.",
+  "expected": "The position is refused (PERMISSION_DENIED), as on Camoucat, and as 'Block' in the profile form promises (ProfileDialogs.tsx:336).",
+  "actual": "The page gets {latitude: 35.689497, longitude: 139.692317, accuracy: 0} without a prompt, on two runs.",
+  "rootCause": "For Camouwolf, 'block' only sets the content setting profile.default_content_setting_values.geolocation=2 (engine/src/launch.ts:332-344). The launcher still passes geoip true, because timezone and locale are auto (src-tauri/src/profiles/launcher.rs:433). camoucore camouwolf/src/utils.js:1515-1520 then adds geolocation:latitude/longitude/accuracy from GeoIP, and Camouwolf serves those keys without asking the permission system.",
+  "suggestedFix": "When geolocation is 'block', keep camoucore from adding geolocation:* for Camouwolf, for example with an option in drawIdentity or by deleting the keys before launch. Make the browser deny the permission through a setting its geolocation override honours (e.g. policy DefaultGeolocationSetting=2 checked in the patch).",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "engine/node_modules/camoucore/dist/camouwolf/src/utils.js",
+   "src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "proxy-geo.test.mjs > camouwolf: values set by hand win over the proxy's, and \"block\" refuses the position",
+  "userImpact": "Users who block location still hand every site a position, with an unrealistic accuracy of 0, and without the permission prompt a real browser shows. That contradicts their setting and is a detectable fingerprint.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 33
+ },
+ {
+  "title": "With no GeoIP database, the first proxied Camoucat launch silently downloads the 125 MB database and uses it, while the app says it is missing",
+  "severity": "minor",
+  "repro": "Use a fresh data folder (geoip.status installed:false). Open a Camoucat profile with a proxy and timezone/language/position on Auto.",
+  "expected": "As the app's notice says ('The GeoIP database is not downloaded: time zone, language and location from the IP follow this computer. Download it on the Browsers page.') and as Camouwolf does: no download, values follow this computer.",
+  "actual": "The launch takes 15-95 s, downloads the database (installed: true, 125251644 bytes), and the page shows Asia/Tokyo from the exit IP. Meanwhile the history records 'opened' with geoip=false and the geoip_missing notice is sent. This happened on 4 launches over 3 runs.",
+  "rootCause": "Same root cause as the exit-lookup bug: engine/src/launch.ts:630 leaves geoip undefined. camoucore camoucat/src/utils.js:1659-1665 then switches GeoIP on by itself for proxied launches, and getGeolocation downloads the database inside the launch. src-tauri/src/profiles/launcher.rs:433-518 believes GeoIP is off.",
+  "suggestedFix": "Pass opts.geoip = p.geoip === true in engine/src/launch.ts, and fix isDomainSet(config, 'geolocation:') in camoucore. If downloading on first use is wanted, do it through geoip.update with the app's progress UI and record geoip=true.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "engine/node_modules/camoucore/dist/camoucat/src/utils.js",
+   "src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "proxy-geo.test.mjs > with no GeoIP database, a proxied Camoucat profile opens as the app says: no download, nothing taken from the IP",
+  "userImpact": "The first launch hangs without progress (worse on slow links) and pulls an unrequested 125 MB file. Camoucat and Camouwolf behave differently, and the app's toast and history contradict what happened.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 34
+ },
+ {
+  "title": "A wrong proxy password is reported as 'Failed to get IP address: proxy refused CONNECT: 502 Bad Gateway'",
+  "severity": "minor",
+  "repro": "Create a profile (either engine) with an HTTP proxy and a wrong password, then open it.",
+  "expected": "The error says the proxy refused the username or password. The relay knows it: its lastError is 'the proxy refused the login (407)'.",
+  "actual": "400 {code:'proxy', message:'the browser did not start: Failed to get IP address: proxy refused CONNECT: 502 Bad Gateway'}, shown in the UI as 'Proxy problem: …'.",
+  "rootCause": "engine/src/relay.ts:331-335 (CONNECT) and 371-375 (plain HTTP) answer every upstream failure with 502 Bad Gateway, even though connect() raised 'the proxy refused the login (407)' (relay.ts:143) and stored it in r.lastError. engine/src/launch.ts wraps camoucore's lookup error without consulting relay.stats(id).lastError.",
+  "suggestedFix": "When the launch fails and the relay has a lastError, report it: throw RpcError(lastError, 'proxy_auth') for 407 and add a UI string such as 'The proxy refused the username or password'. Optionally carry the reason in the 502 body.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/relay.ts",
+   "engine/src/launch.ts",
+   "src/locales/en.json"
+  ],
+  "testName": "proxy-traffic.test.mjs > camoucat: a wrong proxy password is reported as a login problem / camouwolf: …",
+  "userImpact": "Users debug a 'broken' proxy instead of fixing a typo in the password.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 35
+ },
+ {
+  "title": "Import does not understand IPv6 proxies without a login (http://[2001:db8::1]:8012, [2001:db8::3]:8014)",
+  "severity": "minor",
+  "repro": "In Proxies, Import, paste:\nhttp://[2001:db8::1]:8012\nuser:pw@[2001:db8::2]:8013\n[2001:db8::3]:8014",
+  "expected": "3 added. The importer strips [ ] from hosts (clean(), proxies.rs:207), so IPv6 is meant to work.",
+  "actual": "Only 1 added (the line with a login). Lines 1 and 3 are reported as not understood.",
+  "rootCause": "src-tauri/src/profiles/proxies.rs:388-406: without '@', parse_line splits on every ':', so a bracketed IPv6 host yields 5+ fields and falls to '_ => return None'. The '@' branch works only because it uses rsplit_once. label() (proxies.rs:59-61) and export (proxies.rs:509-512) also print IPv6 hosts without brackets.",
+  "suggestedFix": "In parse_line, when rest starts with '[', split at ']:' for host and port before the colon split. In label() and export, wrap hosts that contain ':' in [ ].",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/profiles/proxies.rs"
+  ],
+  "testName": "proxy-library.test.mjs > proxy import and export (54) > imports IPv6 proxies with and without a login",
+  "userImpact": "IPv6 proxy lists from providers import partly, with confusing 'not understood' lines.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 36
+ },
+ {
+  "title": "Import stores a change-IP link that the edit form refuses (e.g. 'javascript:alert(1)'), and it is then silently ignored",
+  "severity": "minor",
+  "repro": "Import a list with the change-IP link field set to 'javascript:alert(1)' (or 'ftp://…').",
+  "expected": "Refused, or not stored, as proxies_save does: 'the change-IP link must start with http:// or https://'.",
+  "actual": "Result {added:1, duplicates:0, bad:[]} and the entry keeps rotateUrl 'javascript:alert(1)'. The profile's 'Change-IP link' switch becomes available. The engine drops the link (rotationOf, launch.ts:256), so 'change now' fails with 'no proxy rotation', and the entry cannot be edited and saved until the link is fixed.",
+  "rootCause": "src-tauri/src/profiles/proxies.rs:486 sets e.rotate_url = input.rotate_url.trim().into() without the http(s) check and 2000-character clip that clean() applies (proxies.rs:226-229).",
+  "suggestedFix": "Validate input.rotate_url once at the top of import() with the same rule as clean(), returning bad_request, or run clean() on each entry after setting group and rotate_url.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/profiles/proxies.rs"
+  ],
+  "testName": "proxy-library.test.mjs > proxy import and export (54) > refuses a change-IP link that is not http(s) on import, as the edit form does",
+  "userImpact": "A mistyped change-IP link at import time is accepted and then does nothing, with no message.",
+  "area": "proxy",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-library.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-traffic.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-check-rotation.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-tunnels.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-geo.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-servers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/proxy-app.mjs"
+  ],
+  "id": 37
+ },
+ {
+  "title": "Cookies of a running Camoucat become Secure when edited, copied or exported, so plain-http sites lose them",
+  "severity": "major",
+  "repro": "Open a Camoucat profile and visit a plain-http site that is not localhost (test: http://172.17.0.1:<port>/set-cookies sets h_srv by header and h_js by script, neither with SameSite or Secure). While the profile runs:\n(a) cookies_write {set:[{...listed h_js, value:'editedLive'}]} (exactly what the cookie editor sends);\n(b) cookies_copy from it to a Camouwolf and a Camoucat profile;\n(c) cookies_export_file format json.",
+  "expected": "Secure and SameSite stay as the site set them (the closed file reads secure=false, SameSite Lax), and all three browsers keep sending the cookies to the http site.",
+  "actual": "The running Camoucat's cookies_list reports sameSite 'None' for these cookies; its closed file says 'Lax'.\n- (a) h_js turns into secure=true and the page's Cookie header drops it.\n- (b) Copies land as secure=true / SameSite=None, and neither target browser sends them (empty Cookie header).\n- (c) The export file says \"secure\": true, \"sameSite\": \"no_restriction\".\nControl: copying from the same profile after closing it works. Same result in runs 2, 3 and 4.",
+  "rootCause": "- engine/src/cookies.ts:118-130: list() returns Playwright's Firefox (Juggler) sameSite unchanged, and Juggler reports a cookie with no SameSite attribute as 'None'. The disk reader (engine/src/transfer.ts:54-56) maps the same cookie to 'Lax'.\n- engine/src/cookies.ts:79-80: cleanCookies forces `secure: o.secure === true || ss === \"None\"` on every write.\n- format() (engine/src/cookies.ts:447, 464) also goes through cleanCookies.\n- So the edit (sitedata.rs cookies_write), the copy (sitedata.rs:137 cookies_copy lists the running source, then writes) and the export all make these cookies Secure.\n- The UI matches: src/components/cookies/CookieEditor.tsx:474 disables Save for None + !Secure, and lines 506 and 540 force Secure when SameSite is None.",
+  "suggestedFix": "- In list() for a live Camoucat, report SameSite 'None' with secure=false as 'Lax', which is what the cookie file says.\n- In cleanCookies, stop adding Secure silently. Either downgrade None to Lax for a non-Secure cookie (the rule engine/src/launch.ts:820 already uses for Camouwolf addCookies) or refuse it with a reason.\n- The editor should then allow saving such cookies.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/cookies.ts",
+   "engine/src/transfer.ts",
+   "src-tauri/src/profiles/sitedata.rs",
+   "src/components/cookies/CookieEditor.tsx"
+  ],
+  "testName": "editing only a cookie's value in a running Camoucat keeps it working on the http site / cookies copied from a running Camoucat reach the http site in the target profiles / exporting a running Camoucat's cookies keeps their Secure flag and SameSite as the site set them",
+  "userImpact": "On http sites (routers, intranets, local dev, small sites), editing, copying or exporting cookies of an open Camoucat profile silently breaks them, for example a copied login stops working. On https sites the copies change meaning: cookies the site left on Lax-by-default become SameSite=None in the target and are sent on cross-site requests. In the cookie dialog, Save is greyed out for these cookies.",
+  "area": "cookies-ext",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-cookies.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-robot-storage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-extensions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-lib.mjs"
+  ],
+  "id": 38
+ },
+ {
+  "title": "A closed Camouwolf profile lists session cookies that the browser throws away at its next start",
+  "severity": "minor",
+  "repro": "1. Open a Camouwolf profile and visit /set-cookies, which sets srv_s and js_s with no expiry.\n2. Close the profile.\n3. cookies_list shows srv_s and js_s (expires -1, not queued), and cookies_check counts 2 session cookies.\n4. Open the profile again: the Cookie header has only srv_p and js_p.",
+  "expected": "The closed list, and the sign-in check, copy and export built on it, show only cookies the browser will still have. That is how Camoucat's closed list already behaves.",
+  "actual": "Session rows that Chromium left in its Cookies database are listed as live session cookies. Chromium deletes them when it starts, because session restore is off. Same result in runs 3 and 4.",
+  "rootCause": "engine/src/transfer.ts:244-279 reads every row of Chromium's cookies table, including is_persistent=0 rows (line 248), and turns them into session cookies (line 274: `expires: is_persistent ? ... : -1`). Line 279 (`if (all || live(c))`) keeps them, because live() never drops session cookies. engine/src/cookies.ts list() uses this for a closed Camouwolf profile.",
+  "suggestedFix": "When listing a closed Camouwolf profile (the app's own Chromium, which does not restore sessions), skip rows with is_persistent = 0, or flag them as 'ends at next start'. Keep reading them only when importing from a user's Chrome that restores sessions.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/transfer.ts",
+   "engine/src/cookies.ts"
+  ],
+  "testName": "a closed Camouwolf lists only cookies its browser will still have at the next launch",
+  "userImpact": "The cookie editor and the sign-in check can show a closed Camouwolf profile as signed in to a site whose login cookie is a session cookie, but the profile opens signed out. Copying from such a profile brings dead session cookies back to life in the target.",
+  "area": "cookies-ext",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-cookies.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-robot-storage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-extensions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-lib.mjs"
+  ],
+  "id": 39
+ },
+ {
+  "title": "The local API answers 500 Internal Server Error to malformed cookies sent by the client",
+  "severity": "minor",
+  "repro": "Send either of these:\n- POST /api/v1/profiles/{id}/cookies with {\"text\":\"nothing to see\"}\n- the same route with [{\"name\":\"bad;name\",\"value\":\"x\",\"domain\":\"127.0.0.1\"}]",
+  "expected": "400 Bad Request with the reason. The route has its own 400 'no cookies found in the text' for this case.",
+  "actual": "- 500 {\"error\":{\"code\":\"error\",\"message\":\"no cookies found (JSON or Netscape cookies.txt expected)\"}}\n- 500 {\"error\":{\"code\":\"bad_cookie\",\"message\":\"cookie “bad;name” for “127.0.0.1” is not valid\"}}\nSame in runs 2, 3 and 4.",
+  "rootCause": "- src-tauri/src/api/routes.rs:355 calls engine::get().call(), which drops the engine's error code (bad_cookies). split_code then yields 'error', which maps to 500, and the route's own 400 at routes.rs:356-357 is never reached.\n- For writes, src-tauri/src/profiles/sitedata.rs:29-35 does keep the code 'bad_cookie', but status_of() in src-tauri/src/api/mod.rs:289-301 does not know bad_cookie or bad_cookies and falls back to 500.",
+  "suggestedFix": "Use call_coded at routes.rs:355, and map the engine's bad_* codes (bad_cookie, bad_cookies, bad_archive, ...) to 400 in status_of.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/routes.rs",
+   "src-tauri/src/api/mod.rs"
+  ],
+  "testName": "lists and sets cookies of closed and open profiles in every body shape",
+  "userImpact": "API clients cannot tell their own mistake from a server failure. Retry logic may keep retrying, and monitoring counts client errors as server errors.",
+  "area": "cookies-ext",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-cookies.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-robot-storage.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-extensions.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/cookies-ext-lib.mjs"
+  ],
+  "id": 40
+ },
+ {
+  "title": "Force close (kill) then opening the profile again within 1.5 s leaves a browser the app cannot control",
+  "severity": "major",
+  "repro": "Start a Camoucat profile (POST /api/v1/profiles/{id}/start). Call POST /api/v1/profiles/{id}/kill, then start it again right away (under 1.5 s). The same happens in the window with the toast's Force close followed by Open.",
+  "expected": "The new browser session starts and stays under control (tabs, stop and cookies work). The kill only ends the old session.",
+  "actual": "The second start answered 409 {\"code\":\"not_running\",\"message\":\"the profile is not running\"}, while GET /profiles/{id} says running=true and 1 browser process stays up. In a debug run the start answered 200, but 1.5 s later GET /tabs gave 409, /stop answered stopped:true with the browser still alive, and the next start failed 500 'Failed to launch the browser process' because the profile folder was still in use.",
+  "rootCause": "engine/src/launch.ts:898-913: kill() schedules setTimeout(() => finish(s, \"closed\", \"killed\"), 1500). finish() (launch.ts:527-533) only checks sessions.has(s.id) and then calls sessions.delete(s.id), relay.stop(s.id) and tunnels.stop by profile id. If the profile was opened again within 1.5 s, the delayed finish removes the NEW session (and its relay) and reports it closed, so the engine forgets a browser that is still running.",
+  "suggestedFix": "In finish(), return unless the map still holds this exact session: `if (sessions.get(s.id) !== s) return;` (it already guards relay and tunnel stops after that). Keep the kill timer on the session and clear it when the close event finishes the session first. Optionally make start answer 409 busy while a kill of the same id is still pending.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts"
+  ],
+  "testName": "automation-api.test.mjs: kill (force close) closes a profile, and the profile opens again right away under control",
+  "userImpact": "After a force close, which the app itself offers when closing hangs, opening the profile again quickly leaves a zombie browser on the profile folder. The app cannot control or close it, and the profile cannot be opened until the user kills the process by hand.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 41
+ },
+ {
+  "title": "Recipe runs, recording stop and stop-all say done/closed while the profile is still closing",
+  "severity": "major",
+  "repro": "(a) POST /api/v1/recipes/{id}/run on a closed Camouwolf profile, poll GET /api/v1/runs/{id} every 10 ms, and as soon as state is 'done' call DELETE /api/v1/profiles/{pid} (or start it, or run another recipe on it). (b) Start two profiles, call POST /api/v1/stop-all, then POST /api/v1/profiles/{id}/fingerprint on one of them.",
+  "expected": "When a run reports done, or stop-all answers, the profiles they closed are down and the next call on them works, as POST /profiles/{id}/stop and the MCP stop_profile tool already guarantee.",
+  "actual": "At 'done' the profile was running=true with run.state 'closing', and DELETE got 409 busy 'the profile is open, locked or busy; close it first'; its history logs 'closed' 108-126 ms after the run's finishedAt (3 runs out of 3). Other symptoms seen: a back-to-back run on the same profile failed with '[busy] the profile is starting or closing'; a start right after a run gave 409 'the profile closed while it was opening'; a replay right after recipe_record_stop (closed:true) failed busy; after POST /stop-all both profiles were still running and fingerprint got 409 '“API Cat” is open; close it first'.",
+  "rootCause": "src-tauri/src/profiles/launcher.rs:530-544: close() returns as soon as the engine's profile.close call answers. The app-side teardown (after_close, launcher.rs:133+: clear-on-close, reseal, removing run_info) only runs later, on the 'closed' event. These callers treat the return as 'closed': src-tauri/src/automation/runs.rs:528-532 (then finish() marks the run done), src-tauri/src/automation/recipes.rs:369 (record_stop reports closed:true) and src-tauri/src/api/routes.rs:334-342 stop_all(). Only routes.rs:292-302 (POST /stop) and tools.rs:529-535 (MCP stop_profile) wait for run_info to go away.",
+  "suggestedFix": "Move the wait into launcher::close: after the engine call, poll (for up to about 60 s) until run_info(id) is None and the profile is not busy. Reuse the loop already in routes.rs stop_profile so every caller gets the same guarantee. Or add that wait to runs.rs, recipes::record_stop and stop_all.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/profiles/launcher.rs",
+   "src-tauri/src/automation/runs.rs",
+   "src-tauri/src/automation/recipes.rs",
+   "src-tauri/src/api/routes.rs"
+  ],
+  "testName": "automation-recipes.test.mjs: a run reports done only once the profiles it opened are closed (so the next step on them works); automation-api.test.mjs: stop-all closes every open profile before it answers",
+  "userImpact": "Scripts and the SDKs that run a recipe and then delete, start or run the same profile again fail from time to time with busy/409. After Stop all, editing a profile fails with 'is open; close it first'. Flaky automation is hard for users to diagnose.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 42
+ },
+ {
+  "title": "Cookies that expire more than 400 days ahead are silently dropped by an open Camoucat profile while the API reports them as set",
+  "severity": "major",
+  "repro": "Start a Camoucat profile. POST /api/v1/profiles/{id}/cookies with [{name:'sid', expires: now+3600}, {name:'long', expires: now+5 years}] (a 399-day cookie as a control), then GET /api/v1/profiles/{id}/cookies.",
+  "expected": "Either the cookie is stored (with its expiry capped at 400 days, as browsers do) or the answer counts it as failed.",
+  "actual": "The answer is {\"set\":2,\"removed\":0,\"failed\":0,\"queued\":0,\"live\":true}, but the browser only has sid and short_life; the 5-year cookie is gone. The 399-day cookie is kept.",
+  "rootCause": "engine/src/launch.ts:817-845 addCookies() is used for live writes (engine/src/cookies.ts:218) and for cookies imported at launch (launch.ts:800). It passes c.expires through unchanged and counts a cookie as set whenever context.addCookies() does not throw. Camoucat (Firefox) refuses cookies beyond its 400-day limit without raising an error.",
+  "suggestedFix": "In addCookies, clamp expires to now + 400 days when shaping the cookies. Or read the cookies back after the write and count the missing ones in cookiesFailed, so the API and UI report what really happened.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/launch.ts",
+   "engine/src/cookies.ts"
+  ],
+  "testName": "automation-api.test.mjs: Camoucat: a cookie that lasts longer than 400 days, written into the open browser, is really there",
+  "userImpact": "Imported cookies with far-future expiries (common in exports from other tools) disappear while the app reports success, so the accounts are not logged in and nothing explains why. Confirmed for live writes into Camoucat; the import at launch uses the same function, so it is likely affected too. Camouwolf was not checked.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 43
+ },
+ {
+  "title": "AI agent: Stop waits for the tool that is running",
+  "severity": "minor",
+  "repro": "In an agent chat, have the model call browser_wait for 20 s on a profile (the fake model's WAITTOOL), then press Stop (agent_stop) 2 s later.",
+  "expected": "The chat stops within a few seconds.",
+  "actual": "The chat stays running (agent_busy) for 19.9-20.2 s until the tool ends (24.9 s while exploring). run_recipe waits 300 s by default and up to 1800 s, so Stop can hang for minutes.",
+  "rootCause": "engine/src/agent.ts:395-406 (runOpenAi, and the same loop in runClaude near line 254) checks signal.aborted only between tool calls. callTool(p.session, call.id, …) gets no abort signal, and the work behind the tool is not cancelled.",
+  "suggestedFix": "Pass the AbortSignal to callTool and race it with an abort promise. Cancel the work behind the tool (recipe.cancel for run_recipe's run, end browser_wait early) and mark the chat stopped right away.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/agent.ts",
+   "src-tauri/src/automation/tools.rs"
+  ],
+  "testName": "automation-agent.test.mjs: Stop ends the agent promptly while a tool is running",
+  "userImpact": "The Stop button looks broken for 20 s to several minutes.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 44
+ },
+ {
+  "title": "POST /api/v1/tasks/{id}/run answers 404 for an AI agent task that did start",
+  "severity": "minor",
+  "repro": "Create an agent task (task_save with kind agent), then POST /api/v1/tasks/{id}/run.",
+  "expected": "200 with what was started, for example {kind:'agent', chatId}.",
+  "actual": "404 {\"error\":{\"code\":\"not_found\",\"message\":\"no such run\"}}. The task did start: its chat ran to the end and lastRunAt/runId were updated.",
+  "rootCause": "src-tauri/src/api/routes.rs:573-576: run_task() calls tasks::start(), which returns the chat id for agent tasks (tasks.rs:319-349), then looks that id up with runs::get(), which only knows recipe runs.",
+  "suggestedFix": "Branch on the task's kind: for agent tasks return {started:true, kind:'agent', chatId}; keep runs::get for recipe tasks.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/routes.rs",
+   "src-tauri/src/automation/tasks.rs"
+  ],
+  "testName": "automation-agent.test.mjs: running an agent task through the REST API answers with what it started",
+  "userImpact": "Scripts conclude the start failed and may retry, which runs the agent twice.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 45
+ },
+ {
+  "title": "A dead proxy gives HTTP 500 with only host:port as the message",
+  "severity": "minor",
+  "repro": "Create a profile with proxy socks5://127.0.0.1:<closed port>, then POST /api/v1/profiles/{id}/start.",
+  "expected": "A client-side error, such as 502 or 424, with a message like 'the proxy 127.0.0.1:43411 does not answer'.",
+  "actual": "HTTP 500 {\"error\":{\"code\":\"proxy_down\",\"message\":\"127.0.0.1:37217\"}}. The code is right and the browser does not open.",
+  "rootCause": "src-tauri/src/profiles/launcher.rs:257 and :267 create coded(\"proxy_dns\"|\"proxy_down\", target) with only the target as the message. src-tauri/src/api/mod.rs:289-302 status_of() has no case for proxy_down or proxy_dns, so they fall through to 500.",
+  "suggestedFix": "Map proxy_down and proxy_dns to 502 (or 424) in status_of, and give a full message such as 'the proxy {target} does not answer' or 'cannot resolve the proxy host {target}'.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/mod.rs",
+   "src-tauri/src/profiles/launcher.rs"
+  ],
+  "testName": "automation-api.test.mjs: a profile whose proxy is down gives a clear client error, not a 500",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 46
+ },
+ {
+  "title": "Unreadable cookie text gives HTTP 500 with code 'error'",
+  "severity": "minor",
+  "repro": "POST /api/v1/profiles/{id}/cookies with {\"text\":\"garbage\"}.",
+  "expected": "400 bad_request (routes.rs even has its own 'no cookies found in the text' 400).",
+  "actual": "500 {\"error\":{\"code\":\"error\",\"message\":\"no cookies found (JSON or Netscape cookies.txt expected)\"}}.",
+  "rootCause": "src-tauri/src/api/routes.rs:352-356 set_cookies calls engine.call(\"transfer.parseCookies\") with map_err(ApiError::from). The engine raises RpcError code bad_cookies (engine/src/transfer.ts:483 and :510), but that code is lost and becomes 'error'/500, so the route's own 400 check is never reached.",
+  "suggestedFix": "Use call_coded and map bad_cookies to ApiError::bad (400), or add \"bad_cookies\" to status_of as BAD_REQUEST.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/routes.rs",
+   "engine/src/transfer.ts",
+   "src-tauri/src/api/mod.rs"
+  ],
+  "testName": "automation-api.test.mjs: cookies: import Netscape text, a bare array, replace; unreadable text is a 400",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 47
+ },
+ {
+  "title": "A wrong HTTP method gives 405 with an empty, non-JSON body",
+  "severity": "minor",
+  "repro": "PUT /api/v1/status (or DELETE /api/v1/groups) with a valid token.",
+  "expected": "405 with {\"error\":{\"code\":\"method_not_allowed\",\"message\":…}}, like every other error.",
+  "actual": "405 with no content-type and an empty body.",
+  "rootCause": "src-tauri/src/api/routes.rs:64-95: router() sets no method-not-allowed fallback, so axum's default empty 405 is sent.",
+  "suggestedFix": "Add .method_not_allowed_fallback(...) (or a layer) that returns the JSON error envelope with status 405.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/routes.rs"
+  ],
+  "testName": "automation-api.test.mjs: a wrong HTTP method gets a JSON error like every other error",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 48
+ },
+ {
+  "title": "An unknown engine name silently makes a Camouwolf profile",
+  "severity": "minor",
+  "repro": "POST /api/v1/profiles with {\"name\":\"X\",\"engine\":\"netscape\"}, or a typo such as 'camoucatt'.",
+  "expected": "400 'unknown engine'.",
+  "actual": "200; the profile is created with engine camouwolf.",
+  "rootCause": "src-tauri/src/profiles/model.rs:392-396 sanitize() replaces any engine not in ENGINES with camouwolf, and src-tauri/src/api/routes.rs:198+ create_profiles_value does not validate the engine first.",
+  "suggestedFix": "In create_profiles_value (and PATCH), reject engines that are not camoucat or camouwolf with ApiError::bad; keep the sanitize fallback only for old stored data.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/routes.rs",
+   "src-tauri/src/profiles/model.rs"
+  ],
+  "testName": "automation-api.test.mjs: an unknown engine name is refused instead of making a profile of another engine",
+  "userImpact": "A typo in a script quietly makes a Chromium profile when the user wanted Firefox, with a different fingerprint.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 49
+ },
+ {
+  "title": "The cURL sample's last command fails out of the box (group \"Shop\" does not exist)",
+  "severity": "minor",
+  "repro": "Automation > API, choose cURL, copy the 4 commands and run them in bash against a fresh app.",
+  "expected": "Every command in the sample works as shown.",
+  "actual": "The first 3 work. The 4th ('A new profile with a proxy, in a group') answers {\"error\":{\"code\":\"not_found\",\"message\":\"no group “Shop”\"}}.",
+  "rootCause": "src/lib/automation.ts:226-229: the sample posts \"group\": \"Shop\", which a fresh install does not have, and POST /profiles does not create missing groups. The same 'Shop' group is used in sdk/README.md:23 and in the Node/Python sample comments (automation.ts:153, :191).",
+  "suggestedFix": "Remove \"group\" from the sample, or say that the group must exist, or let POST /profiles create a missing group.",
+  "confidence": "confirmed",
+  "files": [
+   "src/lib/automation.ts",
+   "sdk/README.md"
+  ],
+  "testName": "automation-connect.test.mjs: the cURL sample's commands run as shown",
+  "userImpact": "A new user's first copy-paste fails.",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 50
+ },
+ {
+  "title": "The API page says other Playwright versions are refused, but Playwright 1.66.1 connects and works",
+  "severity": "minor",
+  "repro": "Start a Camoucat or Camouwolf profile through the API and call playwright-core 1.66.1 firefox.connect / chromium.connect on automation.playwright.wsEndpoint.",
+  "expected": "As the page says ('Playwright must be 1.62.x … (other versions are refused)'): a clear refusal. Or the text should not claim that.",
+  "actual": "It connects on both engines and a page loads ('Items'). The text is wrong. Version drift may only fail later, without a clear error; only basic actions were checked.",
+  "rootCause": "src/locales/en.json:1663 (automation.samples.versionNote, shown by src/components/automation/CodeSamples.tsx:34) and sdk/README.md:101 say mismatched versions are refused. The engine hands out the 1.62 server's wsEndpoint (engine/src/launch.ts:1118-1122) and adds no version check of its own; the 1.62 server's own check did not refuse the 1.66.1 client. The Python SDK refuses on the client side (sdk/python/camou_manager.py:336-347).",
+  "suggestedFix": "Change the text to 'use 1.62.x like the app's engine; other versions are not supported and may fail', or have the engine check the client's version on upgrade and refuse it clearly.",
+  "confidence": "confirmed",
+  "files": [
+   "src/locales/en.json",
+   "src/components/automation/CodeSamples.tsx",
+   "sdk/README.md"
+  ],
+  "testName": "automation-connect.test.mjs: a Playwright other than 1.62 (here 1.66.1) is refused on the Playwright endpoint, as the API page says",
+  "area": "automation",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-api.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-connect.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-recipes.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-agent.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/automation-helpers.mjs"
+  ],
+  "id": 51
+ },
+ {
+  "title": "In a same-field conflict, an older edit made offline beats a newer edit from the other device",
+  "severity": "major",
+  "repro": "1. Two devices of one account are in sync.\n2. Cut device B off the server.\n3. On B, rename profile P2 to 'P2 name from B (earlier)'.\n4. 2.5 s later, on A, rename P2 to 'P2 name from A (later)'. A uploads it (server version goes up).\n5. Reconnect B and press Sync now.",
+  "expected": "As PLAN 84 and docs/HUONG-DAN.md say, the later edit wins: both devices end with 'P2 name from A (later)'. B's value is kept as a version and listed as a conflict.",
+  "actual": "Both devices end with 'P2 name from B (earlier)'. A's newer name is lost everywhere (runs 2 and 4).",
+  "rootCause": "src-tauri/src/sync/engine.rs:419 decides the winner with `prefer_local = !first && DIRTY_SINCE.lock().get(&key).is_none_or(|t| t.to_rfc3339() > r.updated_at)`. DIRTY_SINCE (engine.rs:84) is an in-memory map, filled only at engine.rs:531 in the push step of a pass that reached the server. An offline pass stops earlier, at spaces() (engine.rs:274). So an edit made offline has no time recorded, and `is_none_or` makes the local side win however old it is. Even online, the map records when a pass first saw the change, not when the edit was made, and it is empty after a restart.",
+  "suggestedFix": "Compare the time of the edit itself. Use the object's own edit time (Profile.updated_at, src-tauri/src/profiles/model.rs:234, set on every update at profiles/mod.rs:721), or store the time on disk with the dirty mark when the change is made. Compare that with r.updated_at. When the local time is unknown, do not default to the local side: take the remote value and keep the local one as a version and a conflict.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/sync/engine.rs"
+  ],
+  "testName": "lets the later edit of the same field win (A edited P2 last, B was offline)",
+  "userImpact": "A person who edits on a laptop while offline and syncs later silently overwrites newer edits (names, notes, proxy and so on) made on their other devices, on every device.",
+  "area": "sync",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-teams.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-live.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-helpers.mjs"
+  ],
+  "id": 52
+ },
+ {
+  "title": "A profile stays locked by a device after it was closed, when sending its data failed (closed offline, or after a take-over)",
+  "severity": "major",
+  "repro": "Case (a):\n1. A opens a synced profile.\n2. Cut A off the server and close the profile on A.\n3. Reconnect A and wait until it is idle, then 60 s more.\n4. Open the profile on B.\n\nCase (b):\n1. A opens the profile.\n2. On B, use 'Lấy quyền mở' (sync_force_unlock), then open and close the profile.\n3. Close the profile on A and wait 60 s.",
+  "expected": "Once the profile is closed, its lock is released. At the latest it should run out after its 120 s life, as the comment at engine.rs:891 says. Then B (or a teammate) can open the profile.",
+  "actual": "The server keeps a lock held by A's session, renewed every 45 s for as long as A's app runs. B is refused with '[sync_locked] <A's device> (Alice)'. In case (b), A takes the lock again 5 s after its failed close.\nA's log:\n- 'could not send the browser data after closing: [sync_offline] …'\n- 'could not send the browser data after closing: the browser data changed on another device meanwhile'\nReproduced in runs 2, 4 and 5 for (a), and runs 4 and 5 for (b).",
+  "rootCause": "engine.rs:876-900 after_close returns early in two places: `ctx_for(...).await?` at line 879 when offline, and the data_push error branch at lines 889-893 ('Keep the lock: it runs out by itself'). Both are before `super::held(id, false)` at line 899, so the profile stays in HELD.\nmod.rs:504-521 renew_loop re-POSTs /spaces/{s}/locks/{id} every 45 s for every id in HELD and never checks that the profile is still running. So the lock never runs out, and nothing DELETEs it later: the pass's step 4 (engine.rs:602-629) sends the data again but never unlocks.\nAfter a take-over, data_push on the overtaken device always fails (engine.rs:735), so every take-over leaves this stuck lock.",
+  "suggestedFix": "In renew_loop, renew only profiles where profiles::is_running(id) is true, and remove the others from HELD, so a lock left behind runs out after 120 s.\nBetter still:\n- When a later pass sends the data of a closed profile that is still in HELD (engine.rs:619, the Ok case), DELETE the lock and call held(id, false).\n- When the push fails because the other device's data is newer ('changed on another device meanwhile'), release the lock at once, since there is nothing newer to protect.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/sync/engine.rs",
+   "src-tauri/src/sync/mod.rs"
+  ],
+  "testName": "frees the lock of a profile closed while the server was out of reach, once it is back (82) / leaves nobody holding the profile once both devices closed it after a take-over (82)",
+  "userImpact": "No other device or teammate can open the profile until someone forces a take-over or the first device's app is restarted. Teammates see 'open on <device>' for a profile nobody has open.",
+  "area": "sync",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-teams.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-live.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-helpers.mjs"
+  ],
+  "id": 53
+ },
+ {
+  "title": "REST API answers HTTP 500 when the profile is open on another device",
+  "severity": "minor",
+  "repro": "While device A has a synced profile open, on device B send POST /api/v1/profiles/{id}/start with B's API token.",
+  "expected": "A 4xx answer a script can act on, such as 423 Locked or 409 Conflict, with code sync_locked.",
+  "actual": "HTTP 500 {\"error\":{\"code\":\"sync_locked\",\"message\":\"tienht-H610M-H-V2-DDR4 (Alice)\"}} (runs 2 and 4).",
+  "rootCause": "src-tauri/src/api/mod.rs:289-301 status_of maps 'locked' to 423, but sync errors carry 'sync_*' codes: split_code (api/mod.rs:278) yields 'sync_locked', which falls through to `_ => INTERNAL_SERVER_ERROR`.",
+  "suggestedFix": "Map these codes in status_of, or strip the 'sync_' prefix before matching:\n- sync_locked: 423 (or 409)\n- sync_offline: 503\n- sync_forbidden and sync_team_forbidden: 403",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/api/mod.rs"
+  ],
+  "testName": "answers a REST API start of a profile open on another device with a clear refusal, not a server error",
+  "userImpact": "Scripts and the SDK treat it as an app failure and may retry or give up wrongly, instead of waiting or picking another profile.",
+  "area": "sync",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-teams.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-live.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-helpers.mjs"
+  ],
+  "id": 54
+ },
+ {
+  "title": "The team Activity tab always shows 'no activity' for members and viewers",
+  "severity": "minor",
+  "repro": "1. Owner Alice adds Bob to a team as a member.\n2. Bob opens and edits the team's profiles.\n3. Bob opens Team → Activity (sync_activity with the team id).",
+  "expected": "Bob sees at least his own actions. The server allows this with user=<own id>, and PLAN 87 says non-managers see their own. Otherwise the tab should not be offered to him.",
+  "actual": "The call fails with '[sync_forbidden] only the team's owner and admins see everyone's activity'. The page swallows the error and shows 'no activity' (runs 1 and 2).",
+  "rootCause": "src-tauri/src/sync/commands.rs:424-429 sync_activity never sends a `user` parameter. sync-server/src/objects.rs:809-811 refuses team members who are not managers unless user is their own id. src/pages/TeamsPage.tsx:381-389 turns any error into an empty list, and the tab is shown to every role.",
+  "suggestedFix": "For members and viewers, pass user=<own userId>: add it to the command, or add it automatically when the role is not owner or admin. Show the error instead of an empty list, or hide the tab for these roles.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/sync/commands.rs",
+   "src/pages/TeamsPage.tsx",
+   "sync-server/src/objects.rs"
+  ],
+  "testName": "shows a member the team's Activity tab with at least his own actions (87)",
+  "userImpact": "Members and viewers believe nothing was logged. The tab is useless for every role except owner and admin.",
+  "area": "sync",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-teams.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-live.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-helpers.mjs"
+  ],
+  "id": 55
+ },
+ {
+  "title": "Mirroring: closing a tab in the main profile does not close it in the followers",
+  "severity": "minor",
+  "repro": "1. Start mirroring with Camouwolf as the main profile and Camoucat following.\n2. In the main profile, open a new tab and go to a page. The follower opens it too.\n3. Close that tab in the main profile.",
+  "expected": "The follower closes its matching tab. mirror.ts has a 'closeTab' step for this, and recipes.ts:93 maps the recorder's closePage to closeTab.",
+  "actual": "20 s later the follower still has the tab. The engine sends no mirror 'step' event, and mirror_status is unchanged (missed 0, waiting 0). Reproduced in 3 runs.",
+  "rootCause": "playwright-core 1.62.1 drops the recorder's closePage action before it reaches the engine's sink. ProgrammaticRecorderApp (engine/node_modules/playwright-core/lib/coreBundle.js:51009-51012) looks the page up with findPageByGuid, which searches context.pages() (coreBundle.js:50701-50702). But the browser removes the page from its page map before Page Close fires (coreBundle.js:38204-38207 for Chromium, 45347-45349 for Firefox), so the lookup fails and the action is discarded (`if (!page) return`). engine/src/mirror.ts:349 relies only on that sink (onAction, mirror.ts:244), so the closeTab case at mirror.ts:199 never runs.",
+  "suggestedFix": "In mirror.ts start(), watch the main profile's pages directly: for every page in lead.context, and for each new one via context.on('page'), add page.once('close'). On close, if the context is not closing (so a whole-profile close does not close every follower tab), enqueue {tab: m.pages.indexOf(page), step: {action: 'closeTab'}}, send a 'step' event and fix m.current. Recipe recording of 'đóng tab' goes through the same recorder path (recipes.ts:93) and may have the same problem; I did not check this.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/mirror.ts"
+  ],
+  "testName": "closes in the follower a tab closed in the main profile",
+  "userImpact": "Followers keep collecting tabs the person already closed. Tabs opened later are matched by position, so the profiles drift apart.",
+  "area": "sync",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-teams.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-live.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/sync-helpers.mjs"
+  ],
+  "id": 56
+ },
+ {
+  "title": "Default browser: the link dialog's Open button never opens the link",
+  "severity": "major",
+  "repro": "Register as default browser (or start the app again with a URL argument while it runs). The dialog 'Mở link bằng profile nào?' lists the link. Pick 'B link profile' and click 'Mở'.",
+  "expected": "Profile B opens on the link (or opens it in a new tab if B already runs). PLAN A13.",
+  "actual": "The dialog closes and nothing else happens: the profile stays closed and the local server never receives the request (waited 120 s). 2 runs.",
+  "rootCause": "src/components/Overlays.tsx:273-283: the Open button's onClick only does `if (remember) updateSettings({defaultLinkProfile, askProfileForLinks:false}); clear();`. Nothing launches the profile or calls openUrl.",
+  "suggestedFix": "On Open: for a running profile call profile_control(id, 'openUrl', {url}) for each link; otherwise launch it with the links as start URLs (or launch, then openUrl). Then clear the dialog. Show an error toast if the launch fails.",
+  "confidence": "confirmed",
+  "files": [
+   "src/components/Overlays.tsx"
+  ],
+  "testName": "default browser (13) > opens the link in the profile picked in the dialog",
+  "userImpact": "Making the app the system browser is useless: every link clicked in other apps is lost.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 57
+ },
+ {
+  "title": "'Always open links with this profile' / 'Ask which profile' setting is ignored",
+  "severity": "major",
+  "repro": "Set askProfileForLinks=false and defaultLinkProfile=<A> (what the dialog's 'Luôn mở link bằng profile này' checkbox saves), then send a link to a second start of the app.",
+  "expected": "The link opens directly in profile A without asking.",
+  "actual": "The dialog asks again and nothing opens. 5 runs.",
+  "rootCause": "src/App.tsx:85-88 (link event) and src/App.tsx:114 (pending links) always call addLinks (src/lib/store.ts:113). No code reads askProfileForLinks or defaultLinkProfile; they are only written (SettingsPage.tsx:298-302, Overlays.tsx:277).",
+  "suggestedFix": "In the link handler: if !askProfileForLinks and defaultLinkProfile names an existing, non-deleted profile, open the links there (same function as the Open fix). Otherwise show the dialog.",
+  "confidence": "confirmed",
+  "files": [
+   "src/App.tsx",
+   "src/lib/store.ts"
+  ],
+  "testName": "default browser (13) > opens links straight in the remembered profile when the app is told not to ask",
+  "userImpact": "The remember option does nothing; users are asked every time and still get no page.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 58
+ },
+ {
+  "title": "Engine restart race: the old engine's exit marks the new one stopped, fails its calls and blocks later setting changes",
+  "severity": "major",
+  "repro": "Call engine_restart twice in a row (double click on restart, or two setting changes in a row). Or change the GitHub token in Settings and immediately make an engine call, e.g. save a VLESS proxy.",
+  "expected": "engine_status shows running with the new pid, calls to the new engine succeed, and later setting changes restart the engine.",
+  "actual": "engine_status shows {running:false, pid:null, error:'the engine stopped (exit code none)'} (run 1) or error null (run 2) while engine pid N runs and answers. The next GitHub-token change did not restart the engine. The log shows 'command failed: the engine stopped' for a call made to the new engine. In security-1, proxies_save of a VLESS link right after a token change failed with '[bad_request] the engine stopped'. In settings-2 the telemetry toggle never reached the engine (timed out after 180 s). 2 dedicated runs plus these observations.",
+  "rootCause": "src-tauri/src/engine.rs:453-472: stop() drops stdin and only schedules a kill 3 s later; it does not wait. restart() spawns a new engine after 300 ms, and any engine call in between also spawns one through ensure_started. When the old process exits later, on_exit (engine.rs:377-404) checks the generation only before clearing `running`. It still drains ALL pending requests (the new engine's too), fires the 'engine-exit' listeners (launcher marks every run crashed) and sets status running=false, pid=None (+error, restarts++ when killed). browser_updates.rs:160 then skips restarts because status().running is false. profiles/live.rs:56,91 and API /api/v1/status read the same stale status.",
+  "suggestedFix": "In on_exit, do nothing but log when generation != the current generation (or keep pending requests per generation). Make stop() wait for the old child to exit (3 s, then kill and wait) before restart() or ensure_started() spawns a new one. Recompute status from the live Running entry.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/engine.rs",
+   "src-tauri/src/browser_updates.rs"
+  ],
+  "testName": "the engine and the end of a session > two restarts in a row: the status still matches the engine, and a setting that needs a restart still gets one",
+  "userImpact": "Random 'the engine stopped' errors after settings changes. Changes to GitHub token, telemetry or Node path silently stop applying. The status and API report the engine as down while it runs.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 59
+ },
+ {
+  "title": "Changing GitHub token, telemetry or Node.js path in Settings kills all open browsers",
+  "severity": "major",
+  "repro": "Open a profile and load a page. Then change the GitHub token in Settings (telemetry or Node.js path do the same).",
+  "expected": "Open browsers keep running; the engine restart waits until no profile runs, or the user is told the change applies later.",
+  "actual": "Within seconds the engine restarts, the browser process exits, and the profile is marked closed with history {kind:'crashed', reason:'engine stopped'}. 2 runs.",
+  "rootCause": "src-tauri/src/commands.rs:166-172 calls browser_updates::restart_engine_when_idle on these changes. browser_updates.rs:156-177 only checks download jobs (browsers.jobs), never running profiles (launcher::running_count()). The engine's exit kills the Playwright-launched browsers.",
+  "suggestedFix": "Treat running profiles as busy: set RESTART_PENDING and restart when the last profile closes (call restart_engine_when_idle from launcher after_close). Tell the user the change applies after closing profiles.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/browser_updates.rs",
+   "src-tauri/src/commands.rs"
+  ],
+  "testName": "the engine and the end of a session > changing a setting that restarts the engine leaves open browsers alone",
+  "userImpact": "Unsaved work and sessions in every open profile are lost without warning, and they show up as crashes.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 60
+ },
+ {
+  "title": "Clear logs deletes the open log file when the local date differs from the UTC date; nothing is logged afterwards",
+  "severity": "minor",
+  "repro": "Run in a time zone whose date differs from UTC (Vietnam UTC+7 between 00:00 and 07:00 local; the test uses Etc/GMT+12). Logs → Clear, then log anything.",
+  "expected": "Today's file is emptied and new lines go to it.",
+  "actual": "The file being written (camou-manager.log.2026-12-22, UTC date) is deleted, no log file is left, and later lines reach no file until the next UTC midnight. 2 runs.",
+  "rootCause": "src-tauri/src/logging.rs:348-360 clear_files() builds 'today' with chrono::Local, but tracing-appender's DAILY rotation (logging.rs:236-237) names files by the UTC date. The open file therefore does not match 'today' and is removed, and the appender keeps writing to the unlinked inode. scrub_old_files (logging.rs:141) has the same Local/UTC mismatch and can rewrite the open file once via rename.",
+  "suggestedFix": "Compute 'today' with chrono::Utc (same as tracing-appender), or always truncate the newest file instead of deleting it.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/logging.rs"
+  ],
+  "testName": "logs, diagnostics and the bug report (12) > clears the logs and keeps logging into today's file",
+  "userImpact": "After clearing logs at night (UTC+7), up to 7 hours of logs are lost, so bug reports miss the evidence.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 61
+ },
+ {
+  "title": "Portable mode leaves browser and app data outside data/ (crash dumps, NSS DB, config dirs, window state)",
+  "severity": "minor",
+  "repro": "Portable mode (CAMOU_MANAGER_PORTABLE=1 or a 'portable' file). Open a Camoucat and a Camouwolf profile, quit, then list HOME.",
+  "expected": "README: data lives in the data folder next to the executable; only OS/WebKit caches outside.",
+  "actual": "HOME gets .camoucat, .config/camouwolf, '.config/chromium/Crash Reports' (pending .dmp crash dumps), .local/share/pki/nssdb (cert9.db, key4.db), Downloads, and the app's .config/dev.camoumanager.desktop/.window-state.json (plus WebView storage in .local/share/dev.camoumanager.desktop). 2 runs. On a real machine this means the user's real ~/.config/chromium and ~/.local/share/pki, which the user's own Chromium shares.",
+  "rootCause": "src-tauri/src/engine.rs:259 redirects only XDG_CACHE_HOME for the engine and its browsers; HOME, XDG_CONFIG_HOME and XDG_DATA_HOME stay the user's (camoucore userConfigDir; Chromium crashpad and NSS; Camoucat's ~/.camoucat). src-tauri/src/lib.rs:74-75 the window-state plugin writes to app_config_dir. The main WebView uses the default data directory.",
+  "suggestedFix": "In portable mode give the engine (and so the browsers) HOME/XDG_CONFIG_HOME/XDG_DATA_HOME under data/ (or pass Chromium --crash-dumps-dir / disable the crash reporter). Use tauri_plugin_window_state .with_filename(<data>/window-state.json) (an absolute path replaces the base). Set the WebView data_directory under data/.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/engine.rs",
+   "src-tauri/src/lib.rs"
+  ],
+  "testName": "the engine and the end of a session > a portable session leaves nothing of its own in HOME",
+  "userImpact": "A portable copy run from USB leaves crash dumps, which may contain page memory, plus certificates and settings on the host machine.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 62
+ },
+ {
+  "title": "Telegram bot token of scheduled-task notifications stored in plain text",
+  "severity": "minor",
+  "repro": "Create a task with notify {kind:'telegram', token, chatId}, then search data/.",
+  "expected": "Sealed like other secrets (vault1:). PLAN 89 seals passwords and secret keys; its plain-text exceptions are only api.json, recipes and AI chat history.",
+  "actual": "automation-tasks.json contains the token in clear. 5 runs. Slack/Discord webhook URLs in notify.url are stored the same way.",
+  "rootCause": "src-tauri/src/automation/tasks.rs:97-100 save() writes serde_json::to_vec_pretty(tasks) without vault sealing; Notify.token and url are defined in automation/agent.rs:754-763.",
+  "suggestedFix": "Seal notify.token and notify.url with the vault on save and open them on load, as profiles and proxies do with SECRET_FIELDS.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/automation/tasks.rs"
+  ],
+  "testName": "security (89-91) > keeps a scheduled task's notification secret (Telegram bot token) out of the data folder in plain text",
+  "userImpact": "Anyone who copies the data folder can control the user's Telegram bot or post to their webhooks.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 63
+ },
+ {
+  "title": "Files extracted by camoucore (Camouwolf uBlock Origin addon) are world-writable (0666) in data/cache/engine",
+  "severity": "minor",
+  "repro": "Open a Camouwolf profile once, then stat data/cache/engine/camouwolf/addons/UBO/**.",
+  "expected": "PLAN 91: umask 077, so new files are owner-only.",
+  "actual": "More than 100 files are mode 0666 and data/cache/engine/fontconfig is 0755. 2 runs. The data/ folder at 0700 limits exposure.",
+  "rootCause": "camoucore's unzip (engine/node_modules/camoucore/dist/core/src/download.js:229-240, adm-zip extractEntryTo) chmods each file to the archive's mode, which bypasses the umask set in engine/src/config.ts:12.",
+  "suggestedFix": "After the default addons are installed, chmod -R go-rwx data/cache/engine in the engine. Or wrap or patch unzip to mask modes with ~umask.",
+  "confidence": "confirmed",
+  "files": [
+   "engine/src/config.ts",
+   "engine/node_modules/camoucore/dist/core/src/download.js"
+  ],
+  "testName": "security (89-91) > keeps the data folder private: folders 0700, files without group or other access (91)",
+  "userImpact": "Extension code that runs in every Camouwolf profile becomes writable by others if the data folder's permissions are ever loosened (copied, shared, unpacked).",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 64
+ },
+ {
+  "title": "Link dialog: Open stays disabled for the profile the list shows as chosen (with one profile the link cannot be opened at all)",
+  "severity": "minor",
+  "repro": "Send a link with profiles present. The dropdown shows 'A link profile' as chosen; pick it.",
+  "expected": "Open becomes enabled.",
+  "actual": "Open stays disabled (3+ runs). Only picking another profile enables it, so with exactly one profile it can never be enabled.",
+  "rootCause": "src/components/Overlays.tsx:257 sets `picked` to useState(''), and the Select (src/components/ui.tsx:90-115) has no empty option. The browser shows option 1 as selected while the state is ''; choosing the shown option fires no change event.",
+  "suggestedFix": "Start `picked` at the first (or the default) profile, or add a placeholder option 'Chọn profile…' with value ''.",
+  "confidence": "confirmed",
+  "files": [
+   "src/components/Overlays.tsx"
+  ],
+  "testName": "default browser (13) > Open can be clicked for the profile the list shows as chosen",
+  "userImpact": "Users with one profile see an Open button that never works.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 65
+ },
+ {
+  "title": "Link dialog with no profiles shows developer text ('Profile management is group C of the plan')",
+  "severity": "minor",
+  "repro": "With no profile, send a link to the app.",
+  "expected": "User-facing text, ideally with a 'Create profile' action.",
+  "actual": "'Chưa có profile nào để mở link. Quản lý profile thuộc nhóm C của kế hoạch.' 5 runs.",
+  "rootCause": "src/locales/vi.json:939 and src/locales/en.json:945 (links.noProfiles).",
+  "suggestedFix": "Rewrite the string, e.g. 'Chưa có profile nào. Tạo profile để mở link.', and add a create button.",
+  "confidence": "confirmed",
+  "files": [
+   "src/locales/vi.json",
+   "src/locales/en.json"
+  ],
+  "testName": "default browser (13) > with no profile yet, the link dialog says so in words for users",
+  "userImpact": "Confusing internal planning text shown to users.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 66
+ },
+ {
+  "title": "An invalid Node.js path in Settings is ignored silently",
+  "severity": "minor",
+  "repro": "Settings → Node.js path = /nonexistent/node.",
+  "expected": "A warning in Settings, engine_status or the log that the path is not usable.",
+  "actual": "The engine restarts on /usr/bin/node; engine_status has no error and nothing is logged. 2 runs.",
+  "rootCause": "src-tauri/src/engine.rs:144-150 pick_node() skips candidates that are not files (`if !candidate.is_file() … continue`) without logging. The settings path is only the first candidate (engine.rs:106-112).",
+  "suggestedFix": "If node_path is set but missing, not executable or too old, log a warning and report it in engine_status (e.g. nodePathError) so Settings can show it.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/engine.rs"
+  ],
+  "testName": "settings > says so when the Node.js path in Settings is not a Node.js (it is used silently otherwise)",
+  "userImpact": "Users believe a chosen Node.js is used when it is not.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 67
+ },
+ {
+  "title": "Update check says 'no update server is set' when the server is set and only the signing key is missing",
+  "severity": "minor",
+  "repro": "Settings → Updates: enter a server URL, leave the public key empty, click 'Kiểm tra ngay'.",
+  "expected": "A message that the public key is missing.",
+  "actual": "Toast 'Chưa cấu hình máy chủ cập nhật.' 2 runs.",
+  "rootCause": "src-tauri/src/updater.rs:51-59 returns configured:false when endpoint OR pubkey is empty. src/lib/actions.ts:34 maps that to settings.updateNotConfigured.",
+  "suggestedFix": "Return which part is missing (e.g. missing:'pubkey') and show a specific message.",
+  "confidence": "confirmed",
+  "files": [
+   "src-tauri/src/updater.rs",
+   "src/lib/actions.ts"
+  ],
+  "testName": "app updates (6) > tells the user what is missing when the feed has no key",
+  "userImpact": "Misleading message while setting up a private update server.",
+  "area": "app",
+  "areaTestFiles": [
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-helpers.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-settings.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-logs.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-updater.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-default-browser.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-security.test.mjs",
+   "/mnt/DULIEU/code/browser_tech/camoucat-manager/e2e/functional/app-engine.test.mjs"
+  ],
+  "id": 68
+ },
+ {
+  "id": 69,
+  "area": "guide",
+  "severity": "minor",
+  "confidence": "confirmed",
+  "title": "Command palette 'Team' entry does nothing",
+  "repro": "Ctrl+K, choose Team",
+  "expected": "Team page opens",
+  "actual": "nothing happens",
+  "rootCause": "src/components/CommandPalette.tsx NAV_ACTION has no 'teams' key, so item(undefined, ...) runs runAction(undefined). There is no goTeams shortcut action either (src/lib/shortcuts.ts).",
+  "suggestedFix": "Add a goTeams action (shortcut optional, no default combo needed) wired like the other go* actions, or make the palette navigate directly for pages without an action.",
+  "files": [
+   "src/components/CommandPalette.tsx",
+   "src/lib/shortcuts.ts"
+  ]
+ },
+ {
+  "id": 70,
+  "area": "guide",
+  "severity": "major",
+  "confidence": "likely",
+  "title": "'Backup everything' leaves out the proxy library, extension library, recipes, data tables, schedules and cookie robots",
+  "repro": "Settings -> backup, restore into an empty install",
+  "expected": "PLAN item 33 / CHANGELOG: 'sao lưu và khôi phục toàn bộ' restores everything the user made",
+  "actual": "only profiles, groups/library and settings come back (per code reading by the guide writer)",
+  "rootCause": "Backup/restore code (src-tauri/src/profiles/archive.rs and the backup command) only collects some files of the data folder.",
+  "suggestedFix": "Include proxies.json, extensions.json (+ extension files), recipes.json, tables/, automation tasks/schedules, robots.json (and their secrets opened/re-sealed as in bug 25) in the backup and restore them; verify with a real round trip.",
+  "files": [
+   "src-tauri/src/profiles/archive.rs"
+  ]
+ },
+ {
+  "id": 71,
+  "area": "guide",
+  "severity": "minor",
+  "confidence": "confirmed",
+  "title": "Unused locale key settings.sections.about; PLAN says Ubuntu 24.04 where README says 23.10 for the user-namespace restriction",
+  "repro": "grep",
+  "expected": "no dead strings; consistent docs",
+  "actual": "dead key; inconsistent docs",
+  "rootCause": "leftovers",
+  "suggestedFix": "Remove the key from vi.json and en.json if nothing uses it; make PLAN.md and README agree (Ubuntu 23.10 introduced the AppArmor restriction; 24.04 enables it by default).",
+  "files": [
+   "src/locales/vi.json",
+   "src/locales/en.json",
+   "PLAN.md",
+   "README.md"
+  ]
+ }
+]

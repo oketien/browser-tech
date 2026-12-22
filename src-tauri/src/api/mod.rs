@@ -286,32 +286,69 @@ pub fn split_code(text: &str) -> (String, String) {
   ("error".to_string(), text.to_string())
 }
 
+/// The HTTP status of an app or engine error code: 4xx for what the caller can
+/// fix or wait out, 5xx only for failures of the app or of what it depends on.
 pub fn status_of(code: &str) -> StatusCode {
   match code {
-    "bad_request" | "fingerprint" | "proxy" => StatusCode::BAD_REQUEST,
+    // The caller's input: the engine's bad_cookie, bad_cookies, bad_archive, bad_file, …
+    "bad_request" | "fingerprint" | "proxy" | "proxy_auth" | "proxy_missing" | "share_link" | "share_key" => StatusCode::BAD_REQUEST,
+    c if c.starts_with("bad_") => StatusCode::BAD_REQUEST,
     "unauthorized" => StatusCode::UNAUTHORIZED,
-    "forbidden" => StatusCode::FORBIDDEN,
-    "not_found" => StatusCode::NOT_FOUND,
-    "running" | "busy" | "exists" | "not_running" => StatusCode::CONFLICT,
-    "locked" => StatusCode::LOCKED,
-    "unsupported" => StatusCode::NOT_IMPLEMENTED,
-    "no_build" | "engine_stopped" | "disk_full" => StatusCode::SERVICE_UNAVAILABLE,
+    "forbidden" | "team_forbidden" | "sync_forbidden" | "sync_team_forbidden" | "wrong_password" | "password_required" => StatusCode::FORBIDDEN,
+    "not_found" | "team_gone" => StatusCode::NOT_FOUND,
+    "running" | "busy" | "exists" | "not_running" | "agent_busy" | "stale_ref" => StatusCode::CONFLICT,
+    "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+    // Open on another device (sync), or locked by its password here.
+    "locked" | "sync_locked" | "vault_locked" => StatusCode::LOCKED,
+    "unsupported" | "unsupported_os" => StatusCode::NOT_IMPLEMENTED,
+    // Something the app talks to failed: the profile's proxy, a server.
+    "proxy_down" | "proxy_dns" | "network" | "http" | "provider" => StatusCode::BAD_GATEWAY,
+    // The app cannot do it now: no (or a damaged) browser build, the engine down, …
+    "no_build" | "damaged" | "engine_stopped" | "disk_full" | "sync_offline" | "not_installed" | "tool_missing" => StatusCode::SERVICE_UNAVAILABLE,
     "timeout" => StatusCode::GATEWAY_TIMEOUT,
     _ => StatusCode::INTERNAL_SERVER_ERROR,
+  }
+}
+
+/// Some codes carry only a name in their message, which the window words
+/// in its language ("The proxy {{message}} does not answer"); a script
+/// reading the API gets the whole sentence.
+fn explain(code: &str, message: String) -> String {
+  match code {
+    "proxy_down" => format!("the proxy {message} does not answer; check it, then open the profile again"),
+    "proxy_dns" => format!("the proxy host {message} cannot be found"),
+    "sync_locked" => format!("the profile is open on {message}; close it there first"),
+    _ => message,
+  }
+}
+
+impl ApiError {
+  /// An error with its app or engine code: the status follows the code.
+  pub fn coded(code: impl Into<String>, message: impl Into<String>) -> Self {
+    let code = code.into();
+    let message = explain(&code, message.into());
+    Self { status: status_of(&code), code, message }
   }
 }
 
 impl From<anyhow::Error> for ApiError {
   fn from(e: anyhow::Error) -> Self {
     let (code, message) = split_code(&format!("{e:#}"));
-    Self { status: status_of(&code), code, message }
+    Self::coded(code, message)
   }
 }
 
 impl From<String> for ApiError {
   fn from(e: String) -> Self {
     let (code, message) = split_code(&e);
-    Self { status: status_of(&code), code, message }
+    Self::coded(code, message)
+  }
+}
+
+/// An engine call's (code, message).
+impl From<(String, String)> for ApiError {
+  fn from((code, message): (String, String)) -> Self {
+    Self::coded(code, message)
   }
 }
 
@@ -359,5 +396,33 @@ mod tests {
     let e: ApiError = "plain failure".to_string().into();
     assert_eq!((e.status, e.code.as_str()), (StatusCode::INTERNAL_SERVER_ERROR, "error"));
     assert_eq!(split_code("[Weird] x").0, "error");
+  }
+
+  #[test]
+  fn client_mistakes_and_upstream_failures_are_not_server_errors() {
+    // The engine's codes for unreadable input: the caller's mistake.
+    for code in ["bad_cookie", "bad_cookies", "bad_archive", "bad_file", "bad_request"] {
+      assert_eq!(status_of(code), StatusCode::BAD_REQUEST, "{code}");
+    }
+    let e: ApiError = ("bad_cookies".to_string(), "no cookies found".to_string()).into();
+    assert_eq!((e.status, e.code.as_str()), (StatusCode::BAD_REQUEST, "bad_cookies"));
+    // Open on another device: wait or pick another profile.
+    let e: ApiError = anyhow::anyhow!("[sync_locked] Office PC (Alice)").into();
+    assert_eq!((e.status, e.code.as_str()), (StatusCode::LOCKED, "sync_locked"));
+    assert_eq!(e.message, "the profile is open on Office PC (Alice); close it there first");
+    assert_eq!(status_of("sync_offline"), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status_of("sync_forbidden"), StatusCode::FORBIDDEN);
+    assert_eq!(status_of("sync_team_forbidden"), StatusCode::FORBIDDEN);
+    // The profile's proxy is down: a bad gateway, with a whole sentence.
+    let e: ApiError = anyhow::anyhow!("[proxy_down] 127.0.0.1:43411").into();
+    assert_eq!((e.status, e.code.as_str()), (StatusCode::BAD_GATEWAY, "proxy_down"));
+    assert_eq!(e.message, "the proxy 127.0.0.1:43411 does not answer; check it, then open the profile again");
+    let e: ApiError = anyhow::anyhow!("[proxy_dns] nowhere.invalid:1080").into();
+    assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_GATEWAY, "the proxy host nowhere.invalid:1080 cannot be found"));
+    assert_eq!(status_of("agent_busy"), StatusCode::CONFLICT);
+    assert_eq!(status_of("timeout"), StatusCode::GATEWAY_TIMEOUT);
+    // Other codes keep their message as it is.
+    let e: ApiError = anyhow::anyhow!("[busy] the profile is starting or closing").into();
+    assert_eq!((e.status, e.message.as_str()), (StatusCode::CONFLICT, "the profile is starting or closing"));
   }
 }

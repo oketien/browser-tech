@@ -54,7 +54,8 @@ const CHROMIUM: Record<Kind, string[]> = {
     "*/Storage",
     "*/shared_proto_db",
   ],
-  sessions: ["*/Sessions", "*/Current Session", "*/Current Tabs", "*/Last Session", "*/Last Tabs"],
+  // Sessions_Encrypted: the tab records again (newer Chromium), encrypted with the fixed key Camouwolf runs with.
+  sessions: ["*/Sessions", "*/Sessions_Encrypted", "*/Current Session", "*/Current Tabs", "*/Last Session", "*/Last Tabs"],
   downloads: [],
 };
 
@@ -100,14 +101,20 @@ function sizeOf(p: string): number {
   return total;
 }
 
-/** Firefox: history out of places.sqlite, bookmarks kept. */
+/**
+ * Firefox: history out of places.sqlite, bookmarks kept, and the icons of the
+ * pages that are gone out of favicons.sqlite (it lists their full addresses).
+ */
 function clearFirefoxHistory(dir: string): number {
   const file = path.join(dir, "places.sqlite");
   if (!fs.existsSync(file)) return 0;
-  const before = sizeOf(file);
+  const icons = path.join(dir, "favicons.sqlite");
+  const withIcons = fs.existsSync(icons);
+  const before = sizeOf(file) + (withIcons ? sizeOf(icons) : 0);
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA busy_timeout = 3000");
+    if (withIcons) db.prepare("ATTACH DATABASE ? AS favicons").run(icons);
     db.exec("BEGIN");
     db.exec("DELETE FROM moz_historyvisits");
     db.exec("DELETE FROM moz_inputhistory");
@@ -123,8 +130,17 @@ function clearFirefoxHistory(dir: string): number {
       db.exec(keepBookmarked);
     }
     db.exec("UPDATE moz_places SET visit_count = 0, last_visit_date = NULL, frecency = 0");
+    // Firefox drops an origin with its last page through TEMP triggers of its own connection, which
+    // this one does not have: the visited sites would stay (and feed the address bar's autofill).
+    try {
+      db.exec("DELETE FROM moz_origins WHERE id NOT IN (SELECT origin_id FROM moz_places WHERE origin_id IS NOT NULL)");
+    } catch {
+      /* older schema */
+    }
+    if (withIcons) clearFirefoxIcons(db);
     db.exec("COMMIT");
     db.exec("VACUUM");
+    if (withIcons) db.exec("VACUUM favicons");
   } catch (e) {
     try {
       db.exec("ROLLBACK");
@@ -135,7 +151,36 @@ function clearFirefoxHistory(dir: string): number {
   } finally {
     db.close();
   }
-  return Math.max(0, before - sizeOf(file));
+  return Math.max(0, before - sizeOf(file) - (withIcons ? sizeOf(icons) : 0));
+}
+
+/** The icons of pages no longer in places.sqlite (attached as "favicons"), in its open transaction. */
+function clearFirefoxIcons(db: DatabaseSync) {
+  db.exec("DELETE FROM favicons.moz_pages_w_icons WHERE page_url NOT IN (SELECT url FROM main.moz_places WHERE url IS NOT NULL)");
+  db.exec("DELETE FROM favicons.moz_icons_to_pages WHERE page_id NOT IN (SELECT id FROM favicons.moz_pages_w_icons)");
+  // A site's own icon (/favicon.ico, "root") belongs to no page: it goes with the site's last page.
+  let origins = new Set<string>();
+  try {
+    origins = new Set((db.prepare("SELECT prefix || host AS o FROM moz_origins").all() as { o: string }[]).map((r) => r.o));
+  } catch {
+    /* older schema: no site is kept */
+  }
+  const del = db.prepare("DELETE FROM favicons.moz_icons WHERE id = ?");
+  const used = db.prepare("SELECT 1 FROM favicons.moz_icons_to_pages WHERE icon_id = ? LIMIT 1");
+  for (const r of db.prepare("SELECT id, icon_url, root FROM favicons.moz_icons").all() as { id: number; icon_url: string; root: number }[]) {
+    let keep: boolean;
+    if (Number(r.root)) {
+      try {
+        const u = new URL(r.icon_url);
+        keep = origins.has(`${u.protocol}//${u.host}`);
+      } catch {
+        keep = false;
+      }
+    } else {
+      keep = used.get(r.id) !== undefined;
+    }
+    if (!keep) del.run(r.id);
+  }
 }
 
 /** Folders must be inside the app's data dir. */
@@ -191,7 +236,7 @@ export function usage(p: ClearParams): Record<Kind | "total", number> {
   for (const kind of KINDS) {
     out[kind] = table[kind].flatMap((rel) => expand(engine, dir, rel)).reduce((n, t) => n + sizeOf(t), 0);
   }
-  if (engine === "camoucat") out.history += sizeOf(path.join(dir, "places.sqlite"));
+  if (engine === "camoucat") out.history += sizeOf(path.join(dir, "places.sqlite")) + sizeOf(path.join(dir, "favicons.sqlite"));
   if (p.downloadsDir) out.downloads = sizeOf(inside(p.downloadsDir, "downloadsDir"));
   return out;
 }

@@ -19,6 +19,7 @@ import {
   on,
   type UpdateCheck,
 } from "@/lib/ipc";
+import { useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 
 export interface JobState extends BrowserJobEvent {
@@ -116,11 +117,18 @@ export const useBrowsers = create<BrowsersState>((set, get) => ({
   remove: async (engine, id) => {
     try {
       await engineApi.remove(engine, id);
+    } catch (e) {
+      // The engine refuses a build a browser runs from: name the profiles.
+      const names = await runningOn(engine, id);
+      if (names.length) useApp.getState().toast("error", t("browsers.removeRefusedRunning", { version: id, names: names.join(", ") }));
+      else fail(e);
+      return;
+    }
+    try {
       const { settings, updateSettings } = useApp.getState();
       if (settings?.defaultBrowserVersions[engine] === id) {
-        const next = { ...settings.defaultBrowserVersions };
-        delete next[engine];
-        await updateSettings({ defaultBrowserVersions: next });
+        // Settings merge this map key by key: only null takes the key away.
+        await updateSettings({ defaultBrowserVersions: { ...settings.defaultBrowserVersions, [engine]: null } });
       }
       useApp.getState().toast("success", t("browsers.removed", { version: id }));
       await get().refresh();
@@ -198,6 +206,17 @@ export function subscribeBrowserEvents(): () => void {
 }
 
 /* ------------------------------------------------------------ helpers */
+
+/** Names of the profiles whose browser runs from a build now (asked fresh: the page's list is older). */
+export async function runningOn(engine: EngineId, id: string): Promise<string[]> {
+  try {
+    const build = (await engineApi.installed(engine)).find((b) => b.id === id);
+    const profiles = useProfiles.getState().profiles;
+    return (build?.inUseBy ?? []).map((p) => profiles[p]?.name ?? p);
+  } catch {
+    return [];
+  }
+}
 
 export function formatBytes(n: number | null | undefined): string {
   if (!n || n <= 0) return "—";

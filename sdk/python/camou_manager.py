@@ -305,6 +305,7 @@ class CamouManager:
         return self.request("GET", "/tasks")["tasks"]
 
     def run_task(self, task_id):
+        """A recipe task: its run. An AI agent task: {"started", "kind": "agent", "taskId", "chatId"}."""
         return self.request("POST", "/tasks/{}/run".format(_q(task_id)))
 
     # ------------------------------------------------------------ Playwright
@@ -334,7 +335,8 @@ class CamouManager:
 
 
 def _check_version(server):
-    """Playwright refuses a client of another major.minor; say so before it does."""
+    """Refuse a Playwright of another major.minor than the app's engine. It may
+    connect, but it is not supported and can fail later without a clear error."""
     try:
         from importlib.metadata import version
 
@@ -343,5 +345,5 @@ def _check_version(server):
         return
     if client.split(".")[:2] != server.split(".")[:2]:
         want = ".".join(server.split(".")[:2])
-        raise ApiError(0, "version", "Playwright {} cannot connect to the app's engine (Playwright {}): "
+        raise ApiError(0, "version", "Playwright {} is not supported with the app's engine (Playwright {}): "
                        "pip install \"playwright=={}.*\"".format(client, server, want))

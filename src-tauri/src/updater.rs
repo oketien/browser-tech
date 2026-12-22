@@ -15,6 +15,9 @@ static PENDING: Mutex<Option<Update>> = Mutex::new(None);
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
   pub configured: bool,
+  /// What keeps updates off when not configured: "endpoint" (no feed) or
+  /// "pubkey" (a feed but no key to check its signatures).
+  pub missing: Option<&'static str>,
   pub available: bool,
   pub current_version: String,
   pub version: Option<String>,
@@ -44,13 +47,25 @@ fn feed(own_endpoint: &str, own_pubkey: &str, built: (Option<&str>, Option<&str>
   (built.0.unwrap_or("").trim().to_string(), built.1.unwrap_or("").trim().to_string())
 }
 
+/// The part of the feed that is missing, if any.
+fn missing_part(endpoint: &str, pubkey: &str) -> Option<&'static str> {
+  if endpoint.is_empty() {
+    Some("endpoint")
+  } else if pubkey.is_empty() {
+    Some("pubkey")
+  } else {
+    None
+  }
+}
+
 pub async fn check(app: &AppHandle) -> anyhow::Result<UpdateInfo> {
   let current_version = app.package_info().version.to_string();
   let s = settings::get();
   let (endpoint, pubkey) = feed(&s.update_endpoint, &s.update_pubkey, (BUILT_ENDPOINT, BUILT_PUBKEY));
-  if endpoint.is_empty() || pubkey.is_empty() {
+  if let Some(missing) = missing_part(&endpoint, &pubkey) {
     return Ok(UpdateInfo {
       configured: false,
+      missing: Some(missing),
       available: false,
       current_version,
       version: None,
@@ -66,6 +81,7 @@ pub async fn check(app: &AppHandle) -> anyhow::Result<UpdateInfo> {
   let update = updater.check().await?;
   let info = UpdateInfo {
     configured: true,
+    missing: None,
     available: update.is_some(),
     current_version,
     version: update.as_ref().map(|u| u.version.clone()),
@@ -100,7 +116,15 @@ pub async fn install(app: &AppHandle) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-  use super::feed;
+  use super::{feed, missing_part};
+
+  #[test]
+  fn says_which_part_of_the_feed_is_missing() {
+    assert_eq!(missing_part("", ""), Some("endpoint"));
+    assert_eq!(missing_part("", "KEY"), Some("endpoint"));
+    assert_eq!(missing_part("https://mine/latest.json", ""), Some("pubkey"));
+    assert_eq!(missing_part("https://mine/latest.json", "KEY"), None);
+  }
 
   #[test]
   fn own_feed_wins_and_keeps_its_own_key() {
