@@ -71,9 +71,15 @@ describe("check", () => {
     assert.ok(codes.includes("os_mismatch"));
     assert.ok(codes.includes("bad_timezone"));
   });
-  it("passes a consistent profile", async () => {
+  // Camouwolf can claim Windows on Windows and Linux hosts, not on a Mac.
+  const windowsAllowed = fp.osTargets().camouwolf.includes("windows");
+  it("passes a consistent profile", { skip: !windowsAllowed && "Camouwolf cannot claim Windows on this host" }, async () => {
     const r = await fp.check({ engine: "camouwolf", dir, os: "windows", timezone: "Asia/Ho_Chi_Minh", locale: "en-US" });
     assert.deepEqual(r.issues.filter((i) => i.level === "error"), []);
+  });
+  it("refuses a Windows identity where Camouwolf cannot claim one", { skip: windowsAllowed && "Camouwolf can claim Windows on this host" }, async () => {
+    const r = await fp.check({ engine: "camouwolf", dir, os: "windows", timezone: "Asia/Ho_Chi_Minh", locale: "en-US" });
+    assert.deepEqual(r.issues.filter((i) => i.level === "error").map((i) => i.code), ["os_not_allowed"]);
   });
   it("refuses folders outside the data dir", async () => {
     await assert.rejects(fp.check({ engine: "camouwolf", dir: os.tmpdir() }), /outside/);
