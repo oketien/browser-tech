@@ -113,6 +113,9 @@ const KEEP_IDENTITY: Record<string, (key: string) => boolean> = {
   screen: (k) => k.startsWith("screen.") || k.startsWith("window."),
   gpu: (k) => k.startsWith("webGl:"),
   hardware: (k) => k === "navigator.hardwareConcurrency" || k === "navigator.deviceMemory" || k.startsWith("cpu:"),
+  // Camoucat: the lists camoucore drew (a Camouwolf launch reads the record's).
+  fonts: (k) => k === "fonts",
+  voices: (k) => k === "voices" || k === "voices:speechd",
 };
 
 /** Marks a record that is a real-device preset rather than an fpgen draw. */
@@ -135,11 +138,21 @@ export interface Identity {
 }
 
 /** Whether a launched config key is one the identity keeps. Not the user
- * agent: its version follows the installed build. */
+ * agent: its version follows the installed build. Camoucat's fonts and
+ * voices are not the record's: camoucore draws them from a seed of the whole
+ * record, so a regenerate that keeps them must carry the drawn lists. */
 function identityKey(engine: string, key: string): boolean {
   if (key === "navigator.hardwareConcurrency" || key.startsWith("screen.") || key.startsWith("window.")) return true;
   if (engine === "camouwolf") return key === "navigator.deviceMemory";
-  return key === "webGl:vendor" || key === "webGl:renderer" || key === "cpu:arch" || key === "cpu:manufacturer";
+  return (
+    key === "webGl:vendor" ||
+    key === "webGl:renderer" ||
+    key === "cpu:arch" ||
+    key === "cpu:manufacturer" ||
+    key === "fonts" ||
+    key === "voices" ||
+    key === "voices:speechd"
+  );
 }
 
 export interface FingerprintSummary {
@@ -339,11 +352,19 @@ function firefoxLanguages(c: Record<string, any>): string[] {
   return region ? [`${language}-${region}`, language] : [language];
 }
 
+/** window.devicePixelRatio of Camoucat's Firefox for a ratio set: Firefox
+ * keeps it as a whole number of app units (60 to a CSS pixel) per device
+ * pixel, so 1.75 reads as 60/34 = 1.7647... in a page. */
+export function firefoxPixelRatio(dpr: number): number {
+  return 60 / Math.max(1, Math.round(60 / dpr));
+}
+
 /** What a page reads of the identity these launch options present. */
 export function summarizeLaunch(engine: string, built: Record<string, any>, size: number, preset = false): FingerprintSummary {
   const c = launchedConfig(engine, built);
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
   const ua = String(c["navigator.userAgent"] ?? "");
+  const dpr = num(c["window.devicePixelRatio"]);
   const webglOff =
     engine === "camouwolf"
       ? (built.args ?? []).some((a: unknown) => a === "--disable-webgl")
@@ -357,7 +378,7 @@ export function summarizeLaunch(engine: string, built: Record<string, any>, size
     platform: String(c["navigator.platform"] ?? ""),
     screen: { width: num(c["screen.width"]) ?? 0, height: num(c["screen.height"]) ?? 0 },
     window: { width: num(c["window.outerWidth"]) ?? 0, height: num(c["window.outerHeight"]) ?? 0 },
-    devicePixelRatio: num(c["window.devicePixelRatio"]),
+    devicePixelRatio: dpr !== null && engine === "camoucat" ? firefoxPixelRatio(dpr) : dpr,
     gpu: webglOff ? { vendor: "", renderer: "" } : { vendor: String(c["webGl:vendor"] ?? ""), renderer: String(c["webGl:renderer"] ?? "") },
     cores: num(c["navigator.hardwareConcurrency"]),
     // Firefox has no navigator.deviceMemory.
@@ -581,7 +602,22 @@ export function keptIdentity(oldRaw: Record<string, any>, groups: string[]): Ide
   const old = splitRecord(oldRaw).identity;
   const covers = groups.map((g) => KEEP_IDENTITY[g]).filter(Boolean);
   if (!old || !covers.length) return null;
-  return { config: Object.fromEntries(Object.entries(old.config).filter(([k]) => covers.some((c) => c(k)))) };
+  const config = Object.fromEntries(Object.entries(old.config).filter(([k]) => covers.some((c) => c(k))));
+  return Object.keys(config).length ? { config } : null;
+}
+
+/**
+ * A record whose identity was resolved before it kept Camoucat's fonts and
+ * voices, with them added: what its launches drew (the same seed, so the same
+ * lists), for a regenerate that keeps them.
+ */
+async function withDrawnLists(engine: string, raw: Record<string, any>, executable: string, s: IdentitySettings, keep: string[]): Promise<Record<string, any>> {
+  const { identity } = splitRecord(raw);
+  const wanted = keep.filter((g) => g === "fonts" || g === "voices");
+  if (engine !== "camoucat" || !identity || !wanted.length) return raw;
+  if (wanted.every((g) => Object.keys(identity.config).some(KEEP_IDENTITY[g]))) return raw;
+  const drawn = await resolveIdentity(engine, raw, executable, s, { kept: identity });
+  return { ...raw, [IDENTITY_KEY]: { ...identity, config: { ...drawn.config, ...identity.config } } };
 }
 
 /** The folder must sit inside the app's data dir: the app names it, but a
@@ -664,7 +700,8 @@ export async function generate(p: GenerateParams): Promise<FingerprintSummary> {
   const oldFile = dir ? path.join(dir, "fingerprint.json") : null;
   let raw: Record<string, any> | null = null;
   try {
-    const old = keep.length && oldFile && fs.existsSync(oldFile) ? (JSON.parse(fs.readFileSync(oldFile, "utf8")) as Record<string, any>) : null;
+    const stored = keep.length && oldFile && fs.existsSync(oldFile) ? (JSON.parse(fs.readFileSync(oldFile, "utf8")) as Record<string, any>) : null;
+    const old = stored && executable ? await withDrawnLists(engine, stored, executable, settings, keep) : stored;
     for (let attempt = 1; !raw; attempt++) {
       let fp: Record<string, any>;
       if (preset) {
@@ -828,7 +865,7 @@ export async function check(p: CheckParams): Promise<{ issues: Issue[]; ip: Reco
       if (p.proxy && !upstream) throw new Error("the proxy is not valid");
       if (upstream) {
         const { check } = await import("./proxycheck.js");
-        const r = await check({ proxy: upstream, lookup: false });
+        const r = await check({ proxy: upstream, lookup: false, udp: false });
         if (!r.ok) throw new Error(r.error ?? "the proxy did not answer");
         address = r.ip;
       } else {

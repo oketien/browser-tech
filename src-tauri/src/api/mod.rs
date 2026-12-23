@@ -297,7 +297,12 @@ pub fn status_of(code: &str) -> StatusCode {
     "forbidden" | "team_forbidden" | "sync_forbidden" | "sync_team_forbidden" | "wrong_password" | "password_required" => StatusCode::FORBIDDEN,
     "not_found" | "team_gone" => StatusCode::NOT_FOUND,
     "running" | "busy" | "exists" | "not_running" | "agent_busy" | "stale_ref" => StatusCode::CONFLICT,
+    // An agent's question already settled; a profile nobody has taken over.
+    "question_gone" | "not_held" => StatusCode::CONFLICT,
     "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+    // The launch guard: the profile has no proxy or VPN. Not worth a retry
+    // until its proxy or the setting changes (409 is for "wait and retry").
+    "no_proxy" => StatusCode::PRECONDITION_FAILED,
     // Open on another device (sync), or locked by its password here.
     "locked" | "sync_locked" | "vault_locked" => StatusCode::LOCKED,
     "unsupported" | "unsupported_os" => StatusCode::NOT_IMPLEMENTED,
@@ -420,6 +425,8 @@ mod tests {
     let e: ApiError = anyhow::anyhow!("[proxy_dns] nowhere.invalid:1080").into();
     assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_GATEWAY, "the proxy host nowhere.invalid:1080 cannot be found"));
     assert_eq!(status_of("agent_busy"), StatusCode::CONFLICT);
+    assert_eq!(status_of("question_gone"), StatusCode::CONFLICT);
+    assert_eq!(status_of("no_proxy"), StatusCode::PRECONDITION_FAILED);
     assert_eq!(status_of("timeout"), StatusCode::GATEWAY_TIMEOUT);
     // Other codes keep their message as it is.
     let e: ApiError = anyhow::anyhow!("[busy] the profile is starting or closing").into();

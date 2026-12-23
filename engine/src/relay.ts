@@ -565,6 +565,47 @@ class StandIns {
 
 const PRIVATE = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0$|::$|::1$|f[cd]|fe80)/i;
 
+export interface UdpAssociation {
+  /** The control connection: the association lives as long as it does. */
+  ctl: net.Socket;
+  /** Where datagrams for the proxy go. */
+  address: string;
+  port: number;
+  family: 4 | 6;
+}
+
+/** The address resolving the relay's host failed for (the caller answers SOCKS code 4). */
+class RelayUnreachable extends Error {}
+
+/** Asks a SOCKS5 upstream for UDP ASSOCIATE and finds where its relay listens. */
+export async function udpAssociation(u: Upstream): Promise<UdpAssociation> {
+  const { socket: ctl, bind } = await socks5Command(u, 3, "0.0.0.0", 0);
+  // An unspecified address means "where you reached me" (RFC 1928); a proxy
+  // behind NAT may answer one of its own network: both mean the proxy's host.
+  const unspecified = !bind.host || bind.host === "0.0.0.0" || /^[0:]+$/.test(bind.host);
+  const relayHost = unspecified || (PRIVATE.test(bind.host) && !PRIVATE.test(u.host)) ? u.host : bind.host;
+  try {
+    const target = await lookup(relayHost);
+    return { ctl, address: target.address, port: bind.port, family: target.family === 6 ? 6 : 4 };
+  } catch {
+    ctl.destroy();
+    throw new RelayUnreachable(`the proxy's UDP relay ${relayHost} cannot be found`);
+  }
+}
+
+/** The SOCKS5 UDP header (RSV, FRAG 0, address) before a datagram for host:port. */
+export function udpHeader(host: string, port: number): Buffer {
+  return Buffer.concat([Buffer.from([0, 0, 0]), socksAddr(host), Buffer.from([port >> 8, port & 255])]);
+}
+
+/** A datagram from a SOCKS5 relay: where it came from and its payload; null when it is not one. */
+export function udpUnwrap(msg: Buffer): { host: string; port: number; data: Buffer } | null {
+  if (msg.length < 10 || msg[2] !== 0) return null;
+  const a = readSocksAddr(msg, 3);
+  if (!a || !a.host) return null;
+  return { host: a.host, port: a.port, data: msg.subarray(a.end) };
+}
+
 /**
  * Relays the browser's UDP to the upstream SOCKS5's UDP relay, datagrams
  * unchanged (both ends frame them the same way). Without one, UDP is refused
@@ -577,24 +618,16 @@ async function udpAssociate(r: Relay, client: net.Socket) {
     return void client.end();
   }
   let ctl: net.Socket;
-  let bind: { host: string; port: number };
-  try {
-    ({ socket: ctl, bind } = await socks5Command(u, 3, "0.0.0.0", 0));
-  } catch (e) {
-    failed(r, u, e);
-    socksReply(client, 1);
-    return void client.end();
-  }
-  // An unspecified address means "where you reached me" (RFC 1928); a proxy
-  // behind NAT may answer one of its own network: both mean the proxy's host.
-  const unspecified = !bind.host || bind.host === "0.0.0.0" || /^[0:]+$/.test(bind.host);
-  const relayHost = unspecified || (PRIVATE.test(bind.host) && !PRIVATE.test(u.host)) ? u.host : bind.host;
+  let bind: { port: number };
   let target: { address: string; family: number };
   try {
-    target = await lookup(relayHost);
-  } catch {
-    ctl.destroy();
-    socksReply(client, 4);
+    const a = await udpAssociation(u);
+    ctl = a.ctl;
+    bind = { port: a.port };
+    target = { address: a.address, family: a.family };
+  } catch (e) {
+    socksReply(client, e instanceof RelayUnreachable ? 4 : 1);
+    if (!(e instanceof RelayUnreachable)) failed(r, u, e);
     return void client.end();
   }
   const local = dgram.createSocket("udp4");

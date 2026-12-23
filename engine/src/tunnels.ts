@@ -25,6 +25,8 @@ export interface Tunnel {
   upstream: Upstream;
   /** Whether the SOCKS5 port relays UDP (Xray does; wireproxy-awg does not). */
   udp: boolean;
+  /** Why the last connection through the tunnel failed, as the tool said it (verbose tunnels only). */
+  reason: () => string | null;
 }
 
 interface Running {
@@ -79,8 +81,22 @@ function waitListening(port: number, proc: ChildProcess, errors: () => string, m
   });
 }
 
-/** Builds the config, starts the process and waits for its SOCKS5 port. */
-export async function start(id: string, spec: TunnelSpec): Promise<Tunnel> {
+/**
+ * The cause at the end of Xray's chain ("failed to process outbound traffic >
+ * proxy/hysteria: ... > tls: failed to verify certificate: ..."), which it
+ * logs at info level only.
+ */
+export function failureOf(line: string): string | null {
+  if (!/failed to process outbound traffic|failed to dial|failed to find an available destination/.test(line)) return null;
+  const last = line.split(" > ").pop()?.trim() ?? "";
+  return last.replace(/^[A-Z_]+ \(local\): /, "") || null;
+}
+
+/**
+ * Builds the config, starts the process and waits for its SOCKS5 port.
+ * `verbose` (a check) has Xray log each connection, so a failure can say why.
+ */
+export async function start(id: string, spec: TunnelSpec, opts: { verbose?: boolean } = {}): Promise<Tunnel> {
   stop(id);
   const port = await freePort();
   const username = "camou";
@@ -105,7 +121,7 @@ export async function start(id: string, spec: TunnelSpec): Promise<Tunnel> {
     const outbound = wg ? wireguardOutbound(wg) : parseLink(spec.config).outbound;
     bin = await ensure("xray");
     const config = {
-      log: { loglevel: "warning" },
+      log: { loglevel: opts.verbose ? "info" : "warning" },
       inbounds: [
         {
           listen: "127.0.0.1",
@@ -122,9 +138,17 @@ export async function start(id: string, spec: TunnelSpec): Promise<Tunnel> {
     udp = true;
   }
   let stderr = "";
+  let reason: string | null = null;
+  let partial = "";
   const proc = spawn(bin, args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const keep = (d: Buffer) => {
-    stderr = (stderr + d.toString()).slice(-2000);
+    const text = d.toString();
+    stderr = (stderr + text).slice(-2000);
+    if (!opts.verbose) return;
+    // Whole lines only: a chunk may end inside one.
+    const lines = (partial + text).split("\n");
+    partial = lines.pop()?.slice(-4000) ?? "";
+    for (const line of lines) reason = failureOf(line) ?? reason;
   };
   proc.stdout?.on("data", keep);
   proc.stderr?.on("data", keep);
@@ -142,7 +166,7 @@ export async function start(id: string, spec: TunnelSpec): Promise<Tunnel> {
     stop(id);
     throw e;
   }
-  return { upstream: { kind: "socks5", host: "127.0.0.1", port, username, password }, udp };
+  return { upstream: { kind: "socks5", host: "127.0.0.1", port, username, password }, udp, reason: () => reason };
 }
 
 export function stop(id: string) {
@@ -183,13 +207,13 @@ export function isTunnel(h: Hop): h is TunnelSpec {
   return "config" in h;
 }
 
-/** Runs `fn` with the hop as a plain upstream; a tunnel lives just that long. */
-export async function withHop<T>(h: Hop, fn: (u: Upstream) => Promise<T>): Promise<T> {
-  if (!isTunnel(h)) return fn(h);
+/** Runs `fn` with the hop as a plain upstream; a tunnel (a verbose one) lives just that long. */
+export async function withHop<T>(h: Hop, fn: (u: Upstream, t: Tunnel | null) => Promise<T>): Promise<T> {
+  if (!isTunnel(h)) return fn(h, null);
   const id = `check-${randomUUID()}`;
   try {
-    const t = await start(id, h);
-    return await fn(t.upstream);
+    const t = await start(id, h, { verbose: true });
+    return await fn(t.upstream, t);
   } finally {
     stop(id);
   }

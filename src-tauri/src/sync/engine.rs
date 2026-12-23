@@ -574,6 +574,8 @@ async fn pass_space(ctx: &Ctx, all: &[Ctx], cfg: &Config, full: bool) -> Result<
     }
   }
   for r in data_in {
+    // Held while the data comes in, so a profile opened meanwhile waits for it.
+    let _guard = super::data_guard(&r.id).lock_owned().await;
     match data_incoming(ctx, &mut st, &r, false).await {
       Ok(()) => out.pulled += 1,
       Err(e) => {

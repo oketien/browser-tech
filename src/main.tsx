@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
-import "./lib/i18n";
+import { setLanguage } from "./lib/i18n";
 import App from "./App";
 import { api } from "./lib/ipc";
 import { useApp } from "./lib/store";
@@ -23,6 +23,9 @@ if (!import.meta.env.DEV) {
 
 async function boot() {
   const [info, settings] = await Promise.all([api.appInfo(), api.getSettings()]);
+  // A language outside the main bundle loads before the first render, so the
+  // window does not open in Vietnamese and then switch.
+  await setLanguage(settings.language);
   useApp.getState().init(info, settings);
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

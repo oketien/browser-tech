@@ -30,6 +30,15 @@ export function installedBuild(engine: "camouwolf" | "camoucat"): InstalledBuild
   };
 }
 
+/** The launch guard as launcher.rs decides it (no bypass lists here). */
+function guardLaunch(state: State, p: Profile) {
+  if (!state.settings.requireProxy || p.allowDirect) return;
+  if (state.library.groups.some((g) => g.id === p.groupId && g.allowDirect)) return;
+  const x = p.proxy;
+  if (x.proxyId || (x.kind !== "none" && (x.host || x.config))) return;
+  throw `[no_proxy] “${p.name}” has no proxy or VPN, so it would browse from this computer's real IP, and the launch guard (Settings › Launch protection) blocks that`;
+}
+
 export interface Ctx {
   state: State;
   emit: (event: string, payload: unknown) => void;
@@ -289,6 +298,17 @@ export const handlers: Record<string, Handler> = {
     }, 50);
     return { total: ids.length, alive: ids.length };
   },
+  proxies_check_settings: (a) => checkResult(a.proxy as ProxyEntry),
+  /** A share link's scheme, server and port, as the engine's proxy.describe reads them (enough for the window). */
+  proxies_describe: (a) => {
+    const text = String(a.text ?? "").trim();
+    const m = /^(vmess|vless|trojan|ss|hysteria2|hy2):\/\/(?:[^@/]*@)?([^:/?#]+):(\d+)/i.exec(text);
+    if (!m) throw "[bad_request] not a vmess://, vless://, trojan://, ss:// or hysteria2:// link";
+    const protocol = { hy2: "hysteria2", ss: "shadowsocks" }[m[1].toLowerCase()] ?? m[1].toLowerCase();
+    const name = decodeURIComponent(text.split("#")[1] ?? "");
+    const warnings = /[?&](insecure|allowInsecure)=1/.test(text) && !/[?&](pinSHA256|pcs)=/.test(text) ? ["the link asks to skip the server certificate check (insecure), which Xray 26 no longer does"] : [];
+    return { kind: "xray", protocol, name, host: m[2], port: Number(m[3]), warnings };
+  },
   extensions_list: () => [],
   recipes_list: (_a, { state }) => state.recipes,
   recipe_save: (a, ctx) => {
@@ -336,7 +356,48 @@ export const handlers: Record<string, Handler> = {
   robot_log: () => [],
 
   /* automation */
-  agent_chats: () => [],
+  agent_chats: (_a, { state }) =>
+    state.chats.map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, state: c.state, taskId: c.taskId, taskName: c.taskName, model: c.model })),
+  agent_chat_get: (a, { state }) => {
+    const c = state.chats.find((x) => x.id === a.id);
+    if (!c) throw "[not_found] no such chat";
+    return c;
+  },
+  agent_handoff: (_a, { state }) => state.handoff,
+  agent_answer: (a, ctx) => {
+    const q = ctx.state.handoff.questions.find((x) => x.id === a.questionId);
+    if (!q) throw "[question_gone] no such question: it was answered, timed out or the agent stopped";
+    ctx.state.handoff.questions = ctx.state.handoff.questions.filter((x) => x !== q);
+    ctx.emit("agent://handoff", ctx.state.handoff);
+    const chat = ctx.state.chats.find((c) => c.id === q.chatId);
+    const index = chat?.log.findIndex((e) => e.kind === "question" && e.callId === q.callId) ?? -1;
+    if (chat && index >= 0) {
+      const entry = { ...chat.log[index], outcome: a.dismiss ? "dismissed" : "answered", answer: a.dismiss ? null : String(a.answer) };
+      chat.log[index] = entry;
+      ctx.emit("agent://chat", { chatId: chat.id, op: "update", index, entry });
+    }
+  },
+  agent_take_over: (a, ctx) => {
+    const p = find(ctx.state, String(a.profileId));
+    if (p.run?.state !== "running") throw `[not_running] "${p.name}" is not running: open it first`;
+    const chatId = (a.chatId as string | null) ?? null;
+    const chats = Object.entries(ctx.state.handoff.driving).filter(([, ids]) => ids.includes(p.id)).map(([c]) => c);
+    if (chatId && !chats.includes(chatId)) chats.push(chatId);
+    const hold = { id: `h${ctx.state.nextId++}`, profileId: p.id, profileName: p.name, by: "user" as const, source: "user", reason: "", since: new Date().toISOString(), chatId, chats, waiting: false };
+    ctx.state.handoff.holds = [...ctx.state.handoff.holds.filter((h) => h.profileId !== p.id), hold];
+    ctx.emit("agent://handoff", ctx.state.handoff);
+    return hold;
+  },
+  agent_return_control: (a, ctx) => {
+    const before = ctx.state.handoff.holds.length;
+    ctx.state.handoff.holds = ctx.state.handoff.holds.filter((h) => h.profileId !== a.profileId);
+    if (before === ctx.state.handoff.holds.length) throw "[not_held] nobody has taken over this profile";
+    ctx.emit("agent://handoff", ctx.state.handoff);
+  },
+  agent_show_profile: nothing,
+  agent_stop: nothing,
+  // A running profile's panel asks for its tabs and traffic.
+  profile_control: (a) => (a.action === "tabs" ? [] : null),
   agent_settings_get: () => ({
     provider: "anthropic",
     anthropicModel: "claude-opus-5-5",
@@ -390,6 +451,33 @@ export const handlers: Record<string, Handler> = {
     }
     ctx.emit("profiles://job", { jobId, kind: "create", done: count, total: count, failed: 0, finished: true });
     return { jobId, ids, failed: 0, cancelled: false, error: null };
+  },
+  /* import from browsers on this computer: one Chrome profile, with saved passwords */
+  profiles_import_sources: () => [
+    {
+      key: "chrome|/home/test/.config/google-chrome|Default",
+      browser: "chrome",
+      family: "chromium",
+      name: "Person 1",
+      dir: "/home/test/.config/google-chrome",
+      profile: "Default",
+      cookies: true,
+      bookmarks: true,
+      logins: true,
+    },
+  ],
+  profiles_import_browsers: (a, ctx) => {
+    const input = a.input as { keys: string[]; engine: string; cookies: boolean; bookmarks: boolean; logins?: boolean };
+    const results = input.keys.map((key) => {
+      const id = `p${ctx.state.nextId++}`;
+      const p = makeProfile(id, { name: "Chrome – Person 1", engine: input.engine === "camoucat" ? "camoucat" : "camouwolf" }, ctx.state.profiles.length + 1);
+      ctx.state.profiles.push(p);
+      changed(ctx, [p], []);
+      // As logins.importSource answers: counts only, and why some were skipped.
+      const logins = input.logins ? { logins: 5, loginsSkipped: 2, loginsReasons: { v20: 1, keyring_locked: 1 } } : {};
+      return { key, name: p.name, id, cookies: input.cookies ? 12 : 0, bookmarks: input.bookmarks ? 3 : 0, warnings: [], ...logins };
+    });
+    return { results };
   },
   profiles_update: (a, ctx) => {
     const p = find(ctx.state, String(a.id));
@@ -449,6 +537,7 @@ export const handlers: Record<string, Handler> = {
     ),
   profile_launch: (a, ctx) => {
     const p = find(ctx.state, String(a.id));
+    guardLaunch(ctx.state, p);
     p.running = true;
     p.run = { state: "running", startedAt: Date.now() };
     p.openCount += 1;
@@ -457,6 +546,15 @@ export const handlers: Record<string, Handler> = {
     changed(ctx, [p], []);
     return p;
   },
+  profiles_launch_many: (a, ctx) =>
+    (a.ids as string[]).map((id) => {
+      try {
+        handlers.profile_launch({ id }, ctx);
+        return { id, ok: true };
+      } catch (e) {
+        return { id, ok: false, error: String(e) };
+      }
+    }),
   profile_close: (a, ctx) => {
     const p = find(ctx.state, String(a.id));
     p.running = false;
@@ -466,7 +564,7 @@ export const handlers: Record<string, Handler> = {
   },
   set_running_profiles: nothing,
   groups_save: (a, ctx) => {
-    const input = a.input as { id?: string | null; name: string; color?: string };
+    const input = a.input as { id?: string | null; name: string; color?: string; allowDirect?: boolean };
     const name = input.name.trim();
     if (!name) throw "[bad_request] the group needs a name";
     const lib = ctx.state.library;
@@ -474,6 +572,7 @@ export const handlers: Record<string, Handler> = {
     if (g) {
       g.name = name;
       if (input.color) g.color = input.color;
+      if (input.allowDirect !== undefined) g.allowDirect = input.allowDirect;
     } else {
       g = {
         id: `g${ctx.state.nextId++}`,
@@ -482,6 +581,7 @@ export const handlers: Record<string, Handler> = {
         order: lib.groups.length,
         bookmarks: [],
         extensions: [],
+        allowDirect: input.allowDirect ?? false,
         createdAt: new Date().toISOString(),
       } satisfies Group;
       lib.groups.push(g);
@@ -515,8 +615,9 @@ function parseProxyLine(line: string, kind: string): Partial<ProxyEntry> | null 
   return null;
 }
 
-function checkResult(p: ProxyEntry): NonNullable<ProxyEntry["check"]> {
+function checkResult(p: Pick<ProxyEntry, "kind" | "host">): NonNullable<ProxyEntry["check"]> {
   const ok = !p.host.startsWith("dead.");
+  const udp = ["socks5", "xray", "wireguard"].includes(p.kind);
   return {
     ok,
     ip: ok ? "198.51.100.7" : null,
@@ -529,6 +630,10 @@ function checkResult(p: ProxyEntry): NonNullable<ProxyEntry["check"]> {
     asn: ok ? "AS64500" : null,
     type: ok ? "residential" : "unknown",
     error: ok ? null : "connection refused",
+    // SOCKS5 and tunnels carry UDP (from another address than the TCP exit); an HTTP proxy cannot.
+    udp: ok ? udp : null,
+    udpIp: ok && udp ? "198.51.100.8" : null,
+    udpError: ok && !udp ? "HTTP proxies carry TCP only" : null,
     checkedAt: new Date().toISOString(),
   };
 }

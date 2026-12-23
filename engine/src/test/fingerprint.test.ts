@@ -159,6 +159,11 @@ describe("the kept identity ($identity in fingerprint.json)", () => {
     assert.deepEqual(Object.keys(fp.keptIdentity(old, ["hardware"])!.config).sort(), ["cpu:manufacturer", "navigator.deviceMemory", "navigator.hardwareConcurrency"]);
     assert.equal(fp.keptIdentity(old, ["fonts"]), null);
     assert.equal(fp.keptIdentity(chromeWin(), ["gpu"]), null);
+    // Camoucat's drawn lists: camoucore draws them from a seed of the whole
+    // record, so a new record would get others.
+    const drawn = { ...old, $identity: { config: { ...old.$identity.config, fonts: ["Arial"], voices: [{ name: "Microsoft David" }], "voices:speechd": "grid" } } };
+    assert.deepEqual(fp.keptIdentity(drawn, ["fonts"]), { config: { fonts: ["Arial"] } });
+    assert.deepEqual(Object.keys(fp.keptIdentity(drawn, ["voices"])!.config).sort(), ["voices", "voices:speechd"]);
     const fresh: Record<string, unknown> = chromeWin();
     fp.carryOver(fresh, old, ["screen", "gpu"]);
     assert.equal("$identity" in fresh, false, "the old identity is not copied into the new record");
@@ -201,6 +206,15 @@ describe("summarizeLaunch: what a launch presents, from its options", () => {
     assert.deepEqual(fp.summarizeLaunch("camoucat", catBuilt(base), 0).languages, ["en-US", "en"]);
     assert.deepEqual(fp.summarizeLaunch("camoucat", catBuilt({ ...base, "locale:language": "fr", "locale:region": "FR" }), 0).languages, ["fr-FR", "fr"]);
     assert.deepEqual(fp.summarizeLaunch("camoucat", catBuilt({ ...base, "locale:all": "vi-VN, vi, en-US" }), 0).languages, ["vi-VN", "vi", "en-US"]);
+  });
+  it("gives the pixel ratio Firefox reports: 60 app units over a whole number per device pixel", () => {
+    // Seen in a page: a screen fitted at 1.75 reads 1.7647058823529411.
+    assert.equal(fp.summarizeLaunch("camoucat", catBuilt({ ...base, "window.devicePixelRatio": 1.75 }), 0).devicePixelRatio, 60 / 34);
+    for (const exact of [1, 1.25, 1.5, 2, 3]) assert.equal(fp.firefoxPixelRatio(exact), exact);
+    assert.equal(fp.summarizeLaunch("camoucat", catBuilt(base), 0).devicePixelRatio, null);
+    // Chromium reports the ratio as set.
+    const wolf = { executablePath: "/x/chrome", env: { CAMOU_CONFIG_1: JSON.stringify({ ...base, "window.devicePixelRatio": 1.75 }) }, args: [] };
+    assert.equal(fp.summarizeLaunch("camouwolf", wolf, 0).devicePixelRatio, 1.75);
   });
   it("shows no GPU when WebGL is blocked", () => {
     assert.deepEqual(fp.summarizeLaunch("camoucat", catBuilt(base, { "webgl.disabled": true }), 0).gpu, { vendor: "", renderer: "" });

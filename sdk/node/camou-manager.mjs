@@ -223,9 +223,18 @@ export class CamouManager {
     return (await this.request("GET", "/proxies")).items;
   }
 
-  /** Add a proxy to the library from one line ("socks5://user:pass@host:port"). */
+  /** Add a proxy to the library from one line ("socks5://user:pass@host:port", a vless:// or hysteria2:// link). */
   addProxy(line, { name } = {}) {
     return this.request("POST", "/proxies", { line, name });
+  }
+
+  /**
+   * Check library proxies (all without `ids`): each item's `check` has ok,
+   * ip, country, latencyMs, type, and udp / udpIp / udpError (whether it
+   * carries UDP, and the address UDP leaves from).
+   */
+  checkProxies(ids, { lookup = true } = {}) {
+    return this.request("POST", "/proxies/check", { ids, lookup });
   }
 
   async extensions() {
@@ -316,6 +325,33 @@ export class CamouManager {
 
   runTask(id) {
     return this.request("POST", `/tasks/${q(id)}/run`);
+  }
+
+  /* ------------------------------------------------------------ the user in the AI agent's loop */
+
+  /** { questions, holds, driving }: what the app's AI agent asks, the profiles the user has taken over. */
+  agentHandoff() {
+    return this.request("GET", "/agent/handoff");
+  }
+
+  /** Answers a question of the AI agent (an id from agentHandoff().questions). */
+  answerQuestion(id, answer) {
+    return this.request("POST", `/agent/questions/${q(id)}/answer`, { answer: String(answer) });
+  }
+
+  /** Closes a question without an answer: the agent goes on without it. */
+  dismissQuestion(id) {
+    return this.request("POST", `/agent/questions/${q(id)}/answer`, { dismiss: true });
+  }
+
+  /** Takes a running profile from the AI agent and MCP clients until returnControl. */
+  takeControl(id, { reason } = {}) {
+    return this.request("POST", `/profiles/${q(id)}/take-control`, reason ? { reason } : {});
+  }
+
+  /** Gives a profile back; the agent that waited reads the note and the page as it is now. */
+  returnControl(id, { note } = {}) {
+    return this.request("POST", `/profiles/${q(id)}/return-control`, note ? { note } : {});
   }
 
   /* ------------------------------------------------------------ drivers */

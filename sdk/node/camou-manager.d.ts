@@ -2,6 +2,28 @@
 
 export declare const VERSION: string;
 
+/** A proxy check's result, as the app keeps it on the proxy. */
+export interface ProxyCheck {
+  ok: boolean;
+  ip: string | null;
+  latencyMs: number | null;
+  countryCode: string | null;
+  country: string | null;
+  city: string | null;
+  timezone: string | null;
+  isp: string | null;
+  asn: string | null;
+  type: "residential" | "mobile" | "datacenter" | "unknown";
+  error: string | null;
+  /** Whether the proxy carries UDP (WebRTC, HTTP/3); null when not checked. */
+  udp?: boolean | null;
+  /** The address UDP leaves from, as a STUN server saw it. */
+  udpIp?: string | null;
+  /** Why there is no UDP. */
+  udpError?: string | null;
+  checkedAt: string;
+}
+
 export declare class ApiError extends Error {
   status: number;
   code: string;
@@ -23,6 +45,44 @@ export interface Profile {
   running: boolean;
   proxy: { kind: string; host: string; port: number; username: string; password: string; [k: string]: unknown };
   [k: string]: unknown;
+}
+
+/** A question the app's AI agent waits on. */
+export interface AgentQuestion {
+  id: string;
+  chatId: string;
+  chatTitle: string;
+  text: string;
+  /** Answers to pick from; the user may also write their own. */
+  choices: string[];
+  askedAt: string;
+  /** When the agent stops waiting and goes on without an answer. */
+  expiresAt: string;
+}
+
+/** A running profile the user has taken over from the AI agent and MCP clients. */
+export interface ControlHold {
+  id: string;
+  profileId: string;
+  profileName: string;
+  /** "agent" when the agent asked for it (request_takeover). */
+  by: "user" | "agent";
+  source: string;
+  reason: string;
+  since: string;
+  /** The chat it was taken in or asked from, if any. */
+  chatId: string | null;
+  /** The agent chats waiting for it. */
+  chats: string[];
+  /** An agent is waiting right now. */
+  waiting: boolean;
+}
+
+export interface AgentHandoff {
+  questions: AgentQuestion[];
+  holds: ControlHold[];
+  /** The running profiles each working agent chat has used. */
+  driving: Record<string, string[]>;
 }
 
 export interface Automation {
@@ -107,6 +167,8 @@ export declare class CamouManager {
   createGroup(name: string, options?: { color?: string }): Promise<{ id: string; name: string }>;
   proxies(): Promise<Record<string, unknown>[]>;
   addProxy(line: string, options?: { name?: string }): Promise<Record<string, unknown>>;
+  /** Checks library proxies (all without ids) and returns each one's result. */
+  checkProxies(ids?: string[], options?: { lookup?: boolean }): Promise<{ total: number; alive: number; items: { id: string; name: string; kind: string; host: string; port: number; check: ProxyCheck | null }[] }>;
   extensions(): Promise<Record<string, unknown>[]>;
 
   recipes(): Promise<RecipeSummary[]>;
@@ -128,6 +190,14 @@ export declare class CamouManager {
   tasks(): Promise<Record<string, unknown>[]>;
   /** A recipe task: its run. An AI agent task: the chat it started. */
   runTask(id: string): Promise<Run | { started: true; kind: "agent"; taskId: string; chatId: string }>;
+
+  /** What the app's AI agent asks the user, and the profiles the user has taken over. */
+  agentHandoff(): Promise<AgentHandoff>;
+  answerQuestion(id: string, answer: string): Promise<{ answered: string }>;
+  dismissQuestion(id: string): Promise<{ answered: string }>;
+  /** The profile must be running. Agents using it wait; MCP clients are refused until returnControl. */
+  takeControl(id: string, options?: { reason?: string }): Promise<ControlHold>;
+  returnControl(id: string, options?: { note?: string }): Promise<{ returned: string; holdId: string }>;
 
   /** Pass the playwright module (or { chromium, firefox }). */
   connect<B extends { contexts(): C[] }, C = unknown>(

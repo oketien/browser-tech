@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
-import i18n from "@/lib/i18n";
+import { locale } from "@/lib/i18n";
 
 export type SameSite = "Strict" | "Lax" | "None";
 
@@ -257,7 +257,7 @@ export const bareDomain = (d: string) => d.replace(/^\./, "").toLowerCase();
 export function relative(seconds: number, now = Date.now() / 1000): string {
   const diff = seconds - now;
   const abs = Math.abs(diff);
-  const rtf = new Intl.RelativeTimeFormat(i18n.language, { numeric: "always" });
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "always" });
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ["year", 365 * 86400],
     ["month", 30 * 86400],
@@ -271,7 +271,7 @@ export function relative(seconds: number, now = Date.now() / 1000): string {
 }
 
 export function dateOf(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" });
+  return new Date(seconds * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function formatBytes(n: number): string {

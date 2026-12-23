@@ -23,6 +23,7 @@ import { BROWSERS_DIR, DATA_DIR, portableBrowserEnv, TMP_DIR } from "./config.js
 import * as bookmarks from "./bookmarks.js";
 import * as relay from "./relay.js";
 import * as links from "./links.js";
+import * as logins from "./logins.js";
 import * as tunnels from "./tunnels.js";
 import * as transfer from "./transfer.js";
 import { damagedBuild, ensureWolfAddons } from "./browsers.js";
@@ -710,6 +711,8 @@ export async function launch(p: LaunchParams) {
   const userDataDir = ephemeralDir ?? within(DATA_DIR, p.userDataDir, "userDataDir");
   fs.mkdirSync(userDataDir, { recursive: true });
   if (downloadsDir) fs.mkdirSync(downloadsDir, { recursive: true });
+  // A profile given saved passwords (import) fills them: its password manager stays on.
+  Object.assign(prefs, logins.managerPrefs(engine, userDataDir));
 
   const opts: Record<string, unknown> = {
     persistent_context: true,

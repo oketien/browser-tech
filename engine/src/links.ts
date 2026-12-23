@@ -1,18 +1,21 @@
 /**
- * Share links (vmess://, vless://, trojan://, ss://) and WireGuard or
- * AmneziaWG configs, read into what Xray-core and wireproxy-awg run. Field
- * names follow Xray's documented config (xtls.github.io/config).
+ * Share links (vmess://, vless://, trojan://, ss://, hysteria2:// or hy2://)
+ * and WireGuard or AmneziaWG configs, read into what Xray-core and
+ * wireproxy-awg run. Field names follow Xray's documented config
+ * (xtls.github.io/config).
  */
 import { RpcError } from "./errors.js";
 
 export type TunnelKind = "xray" | "wireguard" | "amneziawg";
 
 export interface LinkInfo {
-  protocol: "vmess" | "vless" | "trojan" | "shadowsocks";
+  protocol: "vmess" | "vless" | "trojan" | "shadowsocks" | "hysteria2";
   name: string;
   host: string;
   port: number;
   outbound: Record<string, unknown>;
+  /** What the link asks for that the tunnel does differently (shown where the link is pasted). */
+  warnings: string[];
 }
 
 function bad(msg: string): never {
@@ -35,8 +38,13 @@ function list(v: string | null | undefined): string[] | undefined {
   return l.length ? l : undefined;
 }
 
+const INSECURE_SKIPPED =
+  "the link asks to skip the server certificate check (insecure), which Xray 26 no longer does: the certificate is checked as usual, so a self-signed one fails unless the link pins it (pcs or pinSHA256)";
+
+const truthy = (v: string | null) => v !== null && /^(1|true|yes)$/i.test(v.trim());
+
 /** Xray streamSettings from the usual link parameters. */
-function stream(q: (k: string) => string | null, fallbackHost: string): Record<string, unknown> {
+function stream(q: (k: string) => string | null, fallbackHost: string, warnings: string[] = []): Record<string, unknown> {
   const network = (q("type") || q("net") || "tcp").toLowerCase();
   const security = (q("security") || "none").toLowerCase();
   const host = q("host") || undefined;
@@ -54,6 +62,7 @@ function stream(q: (k: string) => string | null, fallbackHost: string): Record<s
       pinnedPeerCertSha256: q("pcs") || undefined,
       verifyPeerCertByName: q("vcn") || undefined,
     };
+    if ((truthy(q("allowInsecure")) || truthy(q("insecure"))) && !q("pcs")) warnings.push(INSECURE_SKIPPED);
   } else if (security === "reality") {
     const pbk = q("pbk");
     if (!pbk) bad("a REALITY link needs its public key (pbk)");
@@ -113,6 +122,7 @@ export function parseLink(raw: string): LinkInfo {
       return v === undefined || v === null || v === "" ? null : String(v);
     };
     if (Number(j.aid ?? 0) > 0) bad("VMess with alterId above 0 is no longer supported by Xray");
+    const warnings: string[] = [];
     return {
       protocol: "vmess",
       name: String(j.ps ?? ""),
@@ -121,8 +131,9 @@ export function parseLink(raw: string): LinkInfo {
       outbound: {
         protocol: "vmess",
         settings: { vnext: [{ address: host, port, users: [{ id: String(j.id ?? ""), security: String(j.scy || "auto") }] }] },
-        streamSettings: stream(q, host),
+        streamSettings: stream(q, host, warnings),
       },
+      warnings,
     };
   }
   if (scheme === "vless" || scheme === "trojan") {
@@ -139,6 +150,7 @@ export function parseLink(raw: string): LinkInfo {
     if (!secret) bad(`the ${scheme}:// link has no ${scheme === "vless" ? "id" : "password"}`);
     const q = (k: string) => u.searchParams.get(k);
     const name = decodeURIComponent(u.hash.slice(1));
+    const warnings: string[] = [];
     if (scheme === "vless") {
       if ((q("encryption") || "none") !== "none") bad("VLESS encryption other than none is not supported");
       return {
@@ -149,8 +161,9 @@ export function parseLink(raw: string): LinkInfo {
         outbound: {
           protocol: "vless",
           settings: { vnext: [{ address: host, port, users: [{ id: secret, encryption: "none", flow: q("flow") || undefined }] }] },
-          streamSettings: stream(q, host),
+          streamSettings: stream(q, host, warnings),
         },
+        warnings,
       };
     }
     // Trojan is TLS unless the link says otherwise.
@@ -160,7 +173,8 @@ export function parseLink(raw: string): LinkInfo {
       name,
       host,
       port,
-      outbound: { protocol: "trojan", settings: { servers: [{ address: host, port, password: secret }] }, streamSettings: stream(tq, host) },
+      outbound: { protocol: "trojan", settings: { servers: [{ address: host, port, password: secret }] }, streamSettings: stream(tq, host, warnings) },
+      warnings,
     };
   }
   if (scheme === "ss") {
@@ -198,9 +212,142 @@ export function parseLink(raw: string): LinkInfo {
       host,
       port,
       outbound: { protocol: "shadowsocks", settings: { servers: [{ address: host, port, method: method.toLowerCase(), password }] } },
+      warnings: [],
     };
   }
-  bad("not a vmess://, vless://, trojan:// or ss:// link");
+  if (scheme === "hysteria2" || scheme === "hy2") return parseHysteria2(link);
+  bad("not a vmess://, vless://, trojan://, ss:// or hysteria2:// link");
+}
+
+/* ------------------------------------------------------------ Hysteria2 */
+
+/** "443", "443,8443" or "20000-30000,443": each port 1 to 65535, ranges low to high. */
+function portSpec(v: string): number[] | null {
+  const parts = v.split(",").map((x) => x.trim());
+  const first: number[] = [];
+  for (const part of parts) {
+    const m = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(part);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || b > 65535 || a > b) return null;
+    first.push(a);
+  }
+  return first;
+}
+
+/** Hysteria's pinSHA256: hex, with or without colons; several joined by commas. */
+function pinsOf(v: string): string {
+  const pins = v.split(",").map((x) => x.replace(/[:\s]/g, "").toLowerCase()).filter(Boolean);
+  if (!pins.length || pins.some((x) => !/^[0-9a-f]{64}$/.test(x))) bad("pinSHA256 must be the certificate's SHA-256, 64 hex digits");
+  return pins.join(",");
+}
+
+/** A bandwidth in Mbps from upmbps/downmbps ("100", or "100 mbps" as some apps write it). */
+function mbpsOf(k: string, v: string): string {
+  const m = /^(\d+(?:\.\d+)?)\s*(?:mbps)?$/i.exec(v.trim());
+  if (!m || Number(m[1]) <= 0) bad(`${k} must be a speed in Mbps, like 100`);
+  return `${m[1]} mbps`;
+}
+
+/**
+ * hysteria2://auth@host:port/?params#name (hy2:// the same), as the Hysteria
+ * project defines it. Xray runs it with its hysteria outbound over the
+ * hysteria (QUIC) transport, which carries UDP too. The port part may list
+ * ports and ranges (port hopping); `mport` is the same list as other apps
+ * write it. Salamander is the only obfuscation Hysteria has, and the only
+ * one Xray speaks for it.
+ */
+function parseHysteria2(link: string): LinkInfo {
+  const hash = link.indexOf("#");
+  const name = hash < 0 ? "" : safeDecode(link.slice(hash + 1));
+  const body = (hash < 0 ? link : link.slice(0, hash)).replace(/^[a-z0-9]+:\/\//i, "");
+  // The port list ("443,5000-6000") is no URL port, so the address is read by hand.
+  const cut = body.search(/[/?]/);
+  const authority = cut < 0 ? body : body.slice(0, cut);
+  const qi = body.indexOf("?");
+  const query = new URLSearchParams(qi < 0 ? "" : body.slice(qi + 1));
+  const q = (k: string) => {
+    const v = query.get(k);
+    return v === null || v.trim() === "" ? null : v.trim();
+  };
+  const at = authority.lastIndexOf("@");
+  const auth = at < 0 ? "" : safeDecode(authority.slice(0, at));
+  const hostPort = authority.slice(at + 1);
+  const m = /^\[([^\]]+)\](?::(.*))?$/.exec(hostPort) ?? /^([^:]*)(?::(.*))?$/.exec(hostPort);
+  const host = (m?.[1] ?? "").trim();
+  if (!host) bad("the hysteria2:// link has no server");
+  const portPart = (m?.[2] ?? "").trim();
+  const ports = portPart ? portSpec(portPart) : [443];
+  if (!ports) bad("the hysteria2:// link has no valid port");
+  const warnings: string[] = [];
+
+  // Port hopping: the server listens on every port of the list and the client moves between them.
+  const mport = q("mport") ?? q("ports");
+  if (mport && !portSpec(mport)) bad("mport must be ports or port ranges, like 20000-30000");
+  const hopPorts = portPart && /[,-]/.test(portPart) ? portPart : mport;
+  let hopInterval: number | undefined;
+  const iv = q("hop-interval") ?? q("hopInterval") ?? q("hop_interval");
+  if (iv) {
+    const n = Number(iv.replace(/s$/i, ""));
+    if (!Number.isFinite(n) || n <= 0) bad("hop-interval must be a number of seconds");
+    // Xray's floor: it hops no faster than every 5 seconds.
+    hopInterval = Math.max(5, Math.round(n));
+  }
+
+  const obfs = (q("obfs") ?? "").toLowerCase();
+  if (obfs && obfs !== "none" && obfs !== "salamander") bad(`obfuscation ${obfs} is not supported: Hysteria2 has only salamander`);
+  const obfsPassword = query.get("obfs-password") ?? query.get("obfsPassword") ?? query.get("obfs_password") ?? "";
+  if (obfs === "salamander" && !obfsPassword) bad("salamander obfuscation needs its password (obfs-password)");
+
+  const pin = q("pinSHA256") ?? q("pinsha256") ?? q("pcs");
+  if ((truthy(q("insecure")) || truthy(q("allowInsecure"))) && !pin) warnings.push(INSECURE_SKIPPED);
+  // Client-side switches of the official Hysteria app that Xray has no counterpart for; the link works without them.
+  const ignored = ["fastopen", "lazy", "fp"].filter((k) => q(k) !== null);
+  if (ignored.length) warnings.push(`ignored, Xray has no such setting for Hysteria2: ${ignored.join(", ")}`);
+
+  const quicParams: Record<string, unknown> = {};
+  if (hopPorts) quicParams.udpHop = { ports: hopPorts, interval: hopInterval ?? 30 };
+  // Bandwidths turn on Hysteria's Brutal congestion control, as in the official client; without them it is BBR.
+  const up = q("upmbps") ?? q("up");
+  const down = q("downmbps") ?? q("down");
+  if (up) quicParams.brutalUp = mbpsOf("upmbps", up);
+  if (down) quicParams.brutalDown = mbpsOf("downmbps", down);
+  const finalmask: Record<string, unknown> = {};
+  if (obfs === "salamander") finalmask.udp = [{ type: "salamander", settings: { password: obfsPassword } }];
+  if (Object.keys(quicParams).length) finalmask.quicParams = quicParams;
+
+  const port = ports[0];
+  return {
+    protocol: "hysteria2",
+    name,
+    host,
+    port,
+    outbound: {
+      protocol: "hysteria",
+      settings: { version: 2, address: host, port },
+      streamSettings: {
+        network: "hysteria",
+        hysteriaSettings: { version: 2, auth },
+        security: "tls",
+        tlsSettings: {
+          serverName: q("sni") ?? q("peer") ?? host,
+          alpn: list(q("alpn")),
+          pinnedPeerCertSha256: pin ? pinsOf(pin) : undefined,
+        },
+        ...(Object.keys(finalmask).length ? { finalmask } : {}),
+      },
+    },
+    warnings,
+  };
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 /* ------------------------------------------------------------ WireGuard */
@@ -300,8 +447,8 @@ export function describe(p: { text?: unknown }) {
   if (!text) bad("nothing to read");
   if (/^[a-z0-9]+:\/\//i.test(text)) {
     const l = parseLink(text);
-    return { kind: "xray" as TunnelKind, protocol: l.protocol, name: l.name, host: l.host, port: l.port };
+    return { kind: "xray" as TunnelKind, protocol: l.protocol, name: l.name, host: l.host, port: l.port, warnings: l.warnings };
   }
   const c = parseWireGuard(text);
-  return { kind: c.kind as TunnelKind, protocol: c.kind, name: "", host: c.host, port: c.port };
+  return { kind: c.kind as TunnelKind, protocol: c.kind, name: "", host: c.host, port: c.port, warnings: [] as string[] };
 }

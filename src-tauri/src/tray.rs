@@ -5,8 +5,6 @@ use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::settings;
-
 pub const TRAY_ID: &str = "main-tray";
 pub const TRAY_EVENT: &str = "tray://action";
 
@@ -19,23 +17,9 @@ pub struct RunningProfile {
 
 static RUNNING: Mutex<Vec<RunningProfile>> = Mutex::new(Vec::new());
 
+/// A menu text in the app's language (i18n.rs keeps them in all of them).
 fn text(key: &str) -> &'static str {
-  let vi = settings::get().language != "en";
-  match (key, vi) {
-    ("open", true) => "Mở Camou Manager",
-    ("open", false) => "Open Camou Manager",
-    ("running", true) => "Profile đang chạy",
-    ("running", false) => "Running profiles",
-    ("none", true) => "Không có profile nào đang chạy",
-    ("none", false) => "No profiles running",
-    ("new", true) => "Tạo profile mới",
-    ("new", false) => "New profile",
-    ("settings", true) => "Cài đặt",
-    ("settings", false) => "Settings",
-    ("quit", true) => "Thoát",
-    ("quit", false) => "Quit",
-    _ => "",
-  }
+  crate::i18n::text(&format!("tray.{key}"))
 }
 
 fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {

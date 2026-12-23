@@ -61,6 +61,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { askConfirm, askText } from "@/components/Prompt";
+import { HandoffBadge } from "@/components/automation/Handoff";
 import { notesPlainText } from "@/components/profiles/RichText";
 import { ProfileDetails } from "@/components/profiles/ProfileDetails";
 import { newGroup, ProfileDialogs } from "@/components/profiles/ProfileDialogs";
@@ -76,6 +77,7 @@ import {
   cx,
 } from "@/components/ui";
 import i18n from "@/lib/i18n";
+import { localeOf } from "@/lib/languages";
 import type { EngineId } from "@/lib/ipc";
 import {
   ALL_COLUMNS,
@@ -192,14 +194,14 @@ function teamPlaces(team: TeamInfo, groups: { id: string; name: string; team?: s
 function relative(iso: string | null, lang: string): string {
   if (!iso) return "—";
   const diff = (Date.now() - new Date(iso).getTime()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(lang === "vi" ? "vi" : "en", {
+  const rtf = new Intl.RelativeTimeFormat(localeOf(lang), {
     numeric: "auto",
   });
   if (diff < 60) return rtf.format(-Math.round(diff), "second");
   if (diff < 3600) return rtf.format(-Math.round(diff / 60), "minute");
   if (diff < 86400) return rtf.format(-Math.round(diff / 3600), "hour");
   if (diff < 86400 * 30) return rtf.format(-Math.round(diff / 86400), "day");
-  return new Date(iso).toLocaleDateString(lang === "vi" ? "vi-VN" : "en-GB");
+  return new Date(iso).toLocaleDateString(localeOf(lang));
 }
 
 /* ------------------------------------------------------------ groups panel */
@@ -480,6 +482,16 @@ function GroupsPanel() {
               label: t("extensions.groupMenu"),
               icon: <Blocks size={13} />,
               onSelect: () => openDialog({ kind: "groupExtensions", groupId: group.id }),
+            },
+            {
+              // The launch guard lets this group's profiles open without a proxy.
+              label: t("profiles.guard.groupAllowDirect"),
+              icon: group.allowDirect ? <Check size={13} /> : <Globe size={13} />,
+              hint: group.allowDirect ? t("common.on") : undefined,
+              onSelect: () =>
+                void profilesApi
+                  .saveGroup({ id: group.id, name: group.name, allowDirect: !group.allowDirect })
+                  .catch((e) => useApp.getState().toast("error", errorText(e))),
             },
             { separator: true },
             {
@@ -1159,6 +1171,7 @@ function Cell({ col, p }: { col: ColumnId; p: Profile }) {
           <span className="min-w-16 truncate font-medium">{p.name}</span>
           <TeamBadge team={p.team} />
           <RemoteLockBadge id={p.id} />
+          <HandoffBadge id={p.id} />
           {p.ephemeral && <Badge color="#8b5cf6">RAM</Badge>}
           {p.notes && !p.sealed && (
             <StickyNote size={12} className="shrink-0 text-muted" />

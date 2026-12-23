@@ -26,6 +26,9 @@ pub struct Group {
   pub bookmarks: Vec<Bookmark>,
   /// Extension library ids every profile of the group loads.
   pub extensions: Vec<String>,
+  /// Its profiles may open without a proxy or VPN while the launch guard
+  /// (Settings, `requireProxy`) is on: a group of profiles meant to run direct.
+  pub allow_direct: bool,
   pub created_at: DateTime<Utc>,
   /// A team's folder (J2); none: this account's own group.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -34,7 +37,7 @@ pub struct Group {
 
 impl Default for Group {
   fn default() -> Self {
-    Self { id: String::new(), name: String::new(), color: "#6d5efc".into(), order: 0.0, bookmarks: Vec::new(), extensions: Vec::new(), created_at: Utc::now(), team: None }
+    Self { id: String::new(), name: String::new(), color: "#6d5efc".into(), order: 0.0, bookmarks: Vec::new(), extensions: Vec::new(), allow_direct: false, created_at: Utc::now(), team: None }
   }
 }
 
@@ -96,18 +99,16 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 impl Library {
-  pub fn seed(&mut self, vietnamese: bool) {
+  /// The starter statuses, named in `lang` (the app's language at first start).
+  pub fn seed(&mut self, lang: &str) {
     if self.seeded {
       return;
     }
     self.seeded = true;
-    let names: [(&str, &str, &str); 4] = if vietnamese {
-      [("new", "Mới", "#64748b"), ("active", "Đang dùng", "#10b981"), ("warming", "Đang nuôi", "#f59e0b"), ("banned", "Bị khóa", "#ef4444")]
-    } else {
-      [("new", "New", "#64748b"), ("active", "Active", "#10b981"), ("warming", "Warming up", "#f59e0b"), ("banned", "Banned", "#ef4444")]
-    };
-    for (i, (id, name, color)) in names.into_iter().enumerate() {
+    let names: [(&str, &str); 4] = [("new", "#64748b"), ("active", "#10b981"), ("warming", "#f59e0b"), ("banned", "#ef4444")];
+    for (i, (id, color)) in names.into_iter().enumerate() {
       if !self.statuses.iter().any(|s| s.id == id) {
+        let name = crate::i18n::text_in(lang, &format!("status.{id}"));
         self.statuses.push(Status { id: id.into(), name: name.into(), color: color.into(), order: i as f64 });
       }
     }
@@ -193,11 +194,15 @@ mod tests {
   #[test]
   fn seed_once_and_sanitize() {
     let mut lib = Library::default();
-    lib.seed(true);
+    lib.seed("vi");
     assert_eq!(lib.statuses.len(), 4);
+    assert_eq!(lib.statuses[3].name, "Bị khóa");
     lib.statuses.clear();
-    lib.seed(true);
+    lib.seed("vi");
     assert!(lib.statuses.is_empty(), "deleted starters stay deleted");
+    let mut de = Library::default();
+    de.seed("de");
+    assert_eq!(de.statuses.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Neu", "Aktiv", "Aufwärmen", "Gesperrt"]);
 
     lib.groups = vec![
       Group { id: "a".into(), name: " ".into(), color: "red".into(), order: 2.0, ..Default::default() },

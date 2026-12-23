@@ -220,6 +220,7 @@ pub fn cron_preview(line: String) -> Value {
 /* ------------------------------------------------------------ AI agent and MCP */
 
 use super::agent::{self, ChatInfo, Notify};
+use super::handoff;
 
 #[tauri::command]
 pub fn agent_settings_get() -> Value {
@@ -269,6 +270,36 @@ pub fn agent_send(id: String, text: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn agent_stop(id: String) -> CmdResult<()> {
   agent::stop(&id).await.map_err(err)
+}
+
+/// Open questions and taken-over profiles (handoff.rs).
+#[tauri::command]
+pub fn agent_handoff() -> Value {
+  handoff::view()
+}
+
+#[tauri::command]
+pub async fn agent_answer(question_id: String, answer: Option<String>, dismiss: Option<bool>) -> CmdResult<()> {
+  handoff::answer(&question_id, answer.as_deref(), dismiss.unwrap_or(false)).await.map_err(err)
+}
+
+/// The user takes a running profile from the agent (in a chat, or for any agent using it).
+#[tauri::command]
+pub async fn agent_take_over(profile_id: String, chat_id: Option<String>, reason: Option<String>) -> CmdResult<Value> {
+  let t = handoff::TakeOver { by: "user".into(), source: "user".into(), reason: reason.unwrap_or_default(), chat: chat_id };
+  let h = handoff::take_over(&profile_id, t).await.map_err(err)?;
+  Ok(serde_json::to_value(h).unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn agent_return_control(profile_id: String, note: Option<String>) -> CmdResult<()> {
+  handoff::give_back_profile(&profile_id, note.as_deref()).await.map(|_| ()).map_err(err)
+}
+
+/// Puts a taken-over profile's tab and window in front again.
+#[tauri::command]
+pub async fn agent_show_profile(profile_id: String) -> CmdResult<()> {
+  handoff::show(&profile_id).await.map_err(err)
 }
 
 #[tauri::command]

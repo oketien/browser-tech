@@ -55,11 +55,80 @@ describe("share links", () => {
     assert.deepEqual([legacy.host, legacy.port, (legacy.outbound as any).settings.servers[0].password], ["9.9.9.9", 1234, "p@ss:x"]);
   });
 
+  it("says a trojan link's insecure flag is not honoured, unless the certificate is pinned", () => {
+    assert.match(links.parseLink("trojan://p@h.example:443?allowInsecure=1#T").warnings.join(" "), /insecure/);
+    assert.deepEqual(links.parseLink(`trojan://p@h.example:443?allowInsecure=1&pcs=${"ab".repeat(32)}#T`).warnings, []);
+    assert.deepEqual(links.parseLink("trojan://p@h.example:443#T").warnings, []);
+  });
+
   it("refuses what Xray would not run", () => {
     assert.throws(() => links.parseLink("http://x"), /not a vmess/);
     assert.throws(() => links.parseLink(`vless://${ID}@h:1?security=reality`), /public key/);
     assert.throws(() => links.parseLink(`vmess://${Buffer.from(JSON.stringify({ add: "h", port: 1, id: ID, aid: 64 })).toString("base64")}`), /alterId/);
     assert.throws(() => links.parseLink("ss://YWVzLTI1Ni1nY206cA@h:1/?plugin=obfs-local"), /plugins/);
+  });
+});
+
+describe("Hysteria2 links", () => {
+  const PIN = "76:D1:B9:98:1D:5E:EC:8A:F4:42:7B:0D:0F:53:36:FD:C9:48:2B:40:10:E6:2E:F1:2A:3B:E2:48:AA:2F:83:F2";
+
+  it("reads a full hysteria2:// link into Xray's hysteria outbound over QUIC", () => {
+    const l = links.parseLink(`hysteria2://us%3Aer%40pw@hy.example.net:8443/?sni=cdn.example.net&obfs=salamander&obfs-password=s%2Balt&pinSHA256=${PIN}&alpn=h3&upmbps=50&downmbps=200#HK%201`);
+    assert.equal(l.protocol, "hysteria2");
+    assert.deepEqual([l.name, l.host, l.port], ["HK 1", "hy.example.net", 8443]);
+    const o = l.outbound as any;
+    assert.equal(o.protocol, "hysteria");
+    assert.deepEqual(o.settings, { version: 2, address: "hy.example.net", port: 8443 });
+    const st = o.streamSettings;
+    assert.equal(st.network, "hysteria");
+    assert.deepEqual(st.hysteriaSettings, { version: 2, auth: "us:er@pw" }, "user:password auth stays one string, as Hysteria sends it");
+    assert.equal(st.security, "tls");
+    assert.equal(st.tlsSettings.serverName, "cdn.example.net");
+    assert.deepEqual(st.tlsSettings.alpn, ["h3"]);
+    assert.equal(st.tlsSettings.pinnedPeerCertSha256, PIN.replace(/:/g, "").toLowerCase());
+    assert.deepEqual(st.finalmask.udp, [{ type: "salamander", settings: { password: "s+alt" } }]);
+    assert.deepEqual(st.finalmask.quicParams, { brutalUp: "50 mbps", brutalDown: "200 mbps" });
+    assert.deepEqual(l.warnings, []);
+  });
+
+  it("takes hy2://, a bare link with the default port, and an IPv6 server", () => {
+    const a = links.parseLink("hy2://secret@hy.example.net");
+    assert.deepEqual([a.protocol, a.host, a.port, (a.outbound as any).streamSettings.tlsSettings.serverName], ["hysteria2", "hy.example.net", 443, "hy.example.net"]);
+    assert.equal((a.outbound as any).streamSettings.finalmask, undefined, "no obfuscation, no hopping: no finalmask");
+    const b = links.parseLink("hysteria2://pw@[2001:db8::5]:443?sni=v6.example.net");
+    assert.deepEqual([b.host, b.port], ["2001:db8::5", 443]);
+  });
+
+  it("reads port hopping from the port list or mport, with the interval", () => {
+    const a = links.parseLink("hysteria2://pw@hy.example.net:443,20000-30000/?hop-interval=15#Hop");
+    assert.equal(a.port, 443);
+    assert.deepEqual((a.outbound as any).streamSettings.finalmask.quicParams.udpHop, { ports: "443,20000-30000", interval: 15 });
+    const b = links.parseLink("hysteria2://pw@hy.example.net:20000-30000/");
+    assert.equal(b.port, 20000, "the first port of the range is the one shown");
+    assert.deepEqual((b.outbound as any).streamSettings.finalmask.quicParams.udpHop, { ports: "20000-30000", interval: 30 });
+    const c = links.parseLink("hysteria2://pw@hy.example.net:443/?mport=40000-41000&hopInterval=2");
+    assert.deepEqual((c.outbound as any).streamSettings.finalmask.quicParams.udpHop, { ports: "40000-41000", interval: 5 }, "Xray hops at most every 5 s");
+  });
+
+  it("explains what Xray 26 does not do", () => {
+    const l = links.parseLink("hysteria2://pw@hy.example.net:443/?insecure=1&fastopen=1&lazy=1");
+    assert.equal(l.warnings.length, 2);
+    assert.match(l.warnings[0], /insecure.*pinSHA256/);
+    assert.match(l.warnings[1], /fastopen, lazy/);
+    assert.equal((l.outbound as any).streamSettings.tlsSettings.pinnedPeerCertSha256, undefined);
+    assert.deepEqual(links.parseLink(`hysteria2://pw@hy.example.net:443/?insecure=1&pinSHA256=${PIN}`).warnings, [], "a pinned certificate needs no skipping");
+    assert.deepEqual(links.describe({ text: "hy2://pw@h.example:443?insecure=1#N" }).warnings.length, 1);
+  });
+
+  it("refuses what Xray cannot run", () => {
+    assert.throws(() => links.parseLink("hysteria2://pw@hy.example.net:443/?obfs=gecko"), /only salamander/);
+    assert.throws(() => links.parseLink("hysteria2://pw@hy.example.net:443/?obfs=salamander"), /obfs-password/);
+    assert.throws(() => links.parseLink("hysteria2://pw@hy.example.net:443/?pinSHA256=abcd"), /64 hex/);
+    assert.throws(() => links.parseLink("hysteria2://pw@hy.example.net:70000"), /port/);
+    assert.throws(() => links.parseLink("hysteria2://pw@hy.example.net:30000-20000"), /port/);
+    assert.throws(() => links.parseLink("hysteria2://pw@:443"), /no server/);
+    assert.throws(() => links.parseLink("hysteria2://pw@h.example:443?mport=a-b"), /mport/);
+    assert.throws(() => links.parseLink("hysteria2://pw@h.example:443?upmbps=fast"), /Mbps/);
   });
 });
 
@@ -105,7 +174,7 @@ describe("WireGuard configs", () => {
   });
 
   it("describes a link or a config for the app", () => {
-    assert.deepEqual(links.describe({ text: WG }), { kind: "wireguard", protocol: "wireguard", name: "", host: "vpn.example.com", port: 51820 });
+    assert.deepEqual(links.describe({ text: WG }), { kind: "wireguard", protocol: "wireguard", name: "", host: "vpn.example.com", port: 51820, warnings: [] });
     assert.equal(links.describe({ text: "trojan://p@h.example:443#N" }).name, "N");
   });
 });

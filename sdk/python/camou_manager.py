@@ -228,8 +228,14 @@ class CamouManager:
         return self.request("GET", "/proxies")["items"]
 
     def add_proxy(self, line, name=None):
-        """Add a proxy to the library from one line ("socks5://user:pass@host:port")."""
+        """Add a proxy to the library from one line ("socks5://user:pass@host:port", a vless:// or hysteria2:// link)."""
         return self.request("POST", "/proxies", {"line": line, "name": name})
+
+    def check_proxies(self, ids=None, lookup=True):
+        """Check library proxies (all without ids). Each item's "check" has ok, ip,
+        country, latencyMs, type, and udp / udpIp / udpError: whether it carries
+        UDP, and the address UDP leaves from."""
+        return self.request("POST", "/proxies/check", {"ids": ids, "lookup": lookup})
 
     def extensions(self):
         return self.request("GET", "/extensions")["items"]
@@ -307,6 +313,28 @@ class CamouManager:
     def run_task(self, task_id):
         """A recipe task: its run. An AI agent task: {"started", "kind": "agent", "taskId", "chatId"}."""
         return self.request("POST", "/tasks/{}/run".format(_q(task_id)))
+
+    # ------------------------------------------------------------ the user in the AI agent's loop
+
+    def agent_handoff(self):
+        """{"questions", "holds", "driving"}: what the app's AI agent asks, the profiles the user has taken over."""
+        return self.request("GET", "/agent/handoff")
+
+    def answer_question(self, question_id, answer):
+        """Answers a question of the AI agent (an id from agent_handoff()["questions"])."""
+        return self.request("POST", "/agent/questions/{}/answer".format(_q(question_id)), {"answer": str(answer)})
+
+    def dismiss_question(self, question_id):
+        """Closes a question without an answer: the agent goes on without it."""
+        return self.request("POST", "/agent/questions/{}/answer".format(_q(question_id)), {"dismiss": True})
+
+    def take_control(self, profile_id, reason=None):
+        """Takes a running profile from the AI agent and MCP clients until return_control."""
+        return self.request("POST", "/profiles/{}/take-control".format(_q(profile_id)), {"reason": reason} if reason else {})
+
+    def return_control(self, profile_id, note=None):
+        """Gives a profile back; the agent that waited reads the note and the page as it is now."""
+        return self.request("POST", "/profiles/{}/return-control".format(_q(profile_id)), {"note": note} if note else {})
 
     # ------------------------------------------------------------ Playwright
 

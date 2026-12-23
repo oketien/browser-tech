@@ -27,6 +27,7 @@ import {
 import { useLive } from "@/lib/live";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { localeOf } from "@/lib/languages";
 import { askConfirm, askText } from "@/components/Prompt";
 import { RichTextEditor } from "@/components/profiles/RichText";
 import { Badge, Button, Checkbox, IconButton, Input, cx } from "@/components/ui";
@@ -38,6 +39,7 @@ import {
   type ClearKind,
   type DataUsage,
   errorText,
+  guardState,
   type HistoryEntry,
   type Profile,
   profilesApi,
@@ -49,6 +51,7 @@ import {
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
 import { profileSynced, syncApi, type SyncVersion, teamCanEdit, useSync } from "@/lib/sync";
+import { ProfileControl } from "@/components/automation/Handoff";
 import { ExtIcon, RiskBadge } from "@/components/extensions/ExtIcon";
 import { useExtensions, wireExtensions } from "@/lib/extensions";
 
@@ -76,19 +79,20 @@ function Item({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** "2 giờ 5 phút", "2h 5m", "2 ч 5 мин": Intl's short units in the language. */
 function duration(seconds: number, lang: string): string {
   if (!seconds) return "—";
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  const vi = lang === "vi";
-  if (h === 0 && m === 0) return vi ? `${seconds} giây` : `${seconds}s`;
-  if (h === 0) return vi ? `${m} phút` : `${m}m`;
-  return vi ? `${h} giờ ${m} phút` : `${h}h ${m}m`;
+  const unit = (n: number, u: "hour" | "minute" | "second") => new Intl.NumberFormat(localeOf(lang), { style: "unit", unit: u, unitDisplay: "narrow" }).format(n);
+  if (h === 0 && m === 0) return unit(seconds, "second");
+  if (h === 0) return unit(m, "minute");
+  return `${unit(h, "hour")} ${unit(m, "minute")}`;
 }
 
 function dateTime(iso: string | null | undefined, lang: string): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString(lang === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(iso).toLocaleString(localeOf(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function Totp({ p, readOnly }: { p: Profile; readOnly: boolean }) {
@@ -561,8 +565,11 @@ export function ProfileDetails({ id }: { id: string }) {
   const synced = useSync((s) => profileSynced(s.status, id, p?.team));
   // A viewer (or a member outside their folders) only opens a team's profiles.
   const readOnly = useSync((s) => !teamCanEdit(s.status, p?.team, p?.groupId));
+  const requireProxy = useApp((s) => !!s.settings?.requireProxy);
   if (!p) return null;
   const group = library.groups.find((g) => g.id === p.groupId);
+  // The launch guard's view: shown only while it is on.
+  const guard = requireProxy && !p.deletedAt ? guardState(p, library.groups) : null;
   const status = library.statuses.find((s) => s.id === p.statusId);
   const fp = p.fingerprint;
   const lang = i18n.language;
@@ -597,6 +604,16 @@ export function ProfileDetails({ id }: { id: string }) {
             )}
             {p.ephemeral && <Badge color="#8b5cf6">{t("profiles.badges.ephemeral")}</Badge>}
             {p.deletedAt && <Badge color="#ef4444">{t("profiles.badges.trashed")}</Badge>}
+            {guard === "blocked" && (
+              <Badge color="#ef4444" title={t("profiles.guard.blockedHint")}>
+                {t("profiles.guard.blocked")}
+              </Badge>
+            )}
+            {guard === "allowed" && (
+              <Badge color="#f59e0b" title={t("profiles.guard.directHint")}>
+                {t("profiles.guard.direct")}
+              </Badge>
+            )}
           </div>
         </div>
         <IconButton label={t("common.close")} onClick={() => useProfiles.getState().setDetails(null)}>
@@ -666,6 +683,7 @@ export function ProfileDetails({ id }: { id: string }) {
         <div className="px-4 pt-3">
           <Screenshot p={p} />
         </div>
+        {!p.deletedAt && <ProfileControl p={p} />}
         {p.run?.state === "running" && <Tabs id={p.id} />}
         {p.run?.state === "running" && <Traffic id={p.id} />}
         <Section title={t("profiles.details.overview")}>
@@ -739,7 +757,8 @@ export function ProfileDetails({ id }: { id: string }) {
               </Item>
               <Item label={t("profiles.details.screen")}>
                 {fp.screen.width}×{fp.screen.height}
-                {fp.devicePixelRatio ? ` @${fp.devicePixelRatio}x` : ""}
+                {/* Firefox's ratios are 60/n (1.7647...): two decimals are enough to read. */}
+                {fp.devicePixelRatio ? ` @${Number(fp.devicePixelRatio.toFixed(2))}x` : ""}
                 {/* A device preset leaves the window to the browser: none is claimed. */}
                 {fp.window.width > 0 ? ` · ${t("profiles.details.window")} ${fp.window.width}×${fp.window.height}` : ""}
               </Item>

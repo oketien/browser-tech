@@ -55,3 +55,34 @@ test.describe("a saved list", () => {
     expect((await fake.state()).proxies.map((p) => p.name)).toEqual(["Nhà A"]);
   });
 });
+
+test.describe("UDP in the check", () => {
+  test.use({ fakeOptions: { proxies: [{ name: "Socks A", kind: "socks5", host: "203.0.113.11", port: 1080 }, { name: "Web B", kind: "http", host: "203.0.113.12", port: 3128 }] } });
+
+  test("the list shows which proxies carry UDP and where it leaves from", async ({ page }) => {
+    await openApp(page);
+    await goTo(page, "Proxy");
+    await expect(page.getByRole("columnheader", { name: "UDP" })).toBeVisible();
+    await page.getByRole("button", { name: "Kiểm tra tất cả" }).click();
+    const socks = rows(page).filter({ hasText: "Socks A" });
+    await expect(socks).toContainText("198.51.100.7");
+    await expect(socks).toContainText("UDP");
+    await expect(socks).toContainText("198.51.100.8");
+    await expect(rows(page).filter({ hasText: "Web B" }).getByText("Không", { exact: true })).toBeVisible();
+  });
+
+  test("a Hysteria2 link is read as it is pasted, says what it will not do, and its test explains WebRTC", async ({ page }) => {
+    await openApp(page);
+    await goTo(page, "Proxy");
+    await page.getByRole("button", { name: "Thêm proxy" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Thêm proxy" });
+    await dialog.getByRole("button", { name: "Link V2Ray/Xray" }).click();
+    await dialog.getByPlaceholder(/hysteria2:\/\//).fill("hysteria2://pw@hy.example.net:8443/?sni=hy.example.net&insecure=1#Seoul");
+    await expect(dialog.getByText("Hysteria2 · hy.example.net:8443")).toBeVisible();
+    await expect(dialog.getByText(/skip the server certificate check/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Kiểm tra" }).click();
+    const udp = dialog.getByTestId("udp-line");
+    await expect(udp).toContainText("Có UDP, ra từ IP 198.51.100.8");
+    await expect(udp).toContainText("Camouwolf dùng được WebRTC qua proxy chỉ khi proxy có UDP");
+  });
+});

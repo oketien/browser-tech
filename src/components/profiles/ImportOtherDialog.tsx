@@ -1,16 +1,19 @@
 /**
  * New profiles from elsewhere (34): browser profiles on this machine with
- * their cookies and bookmarks, or a list another antidetect tool exported.
+ * their cookies, bookmarks and saved passwords, or a list another antidetect
+ * tool exported.
  */
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, FileText, Globe, RefreshCw, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Globe, KeyRound, RefreshCw, Upload, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Button, Checkbox, Dialog, Segmented, Select, cx } from "@/components/ui";
 import {
   errorText,
+  type ImportBrowserResult,
   type ImportPreviewRow,
   type ImportSource,
+  type LoginSkipReason,
   profilesApi,
   useProfiles,
 } from "@/lib/profiles";
@@ -34,6 +37,41 @@ const BROWSER: Record<ImportSource["browser"], string> = {
 
 type Tab = "browsers" | "file";
 
+const REASONS: LoginSkipReason[] = ["v20", "keyring_locked", "keyring", "primary_password", "undecryptable", "unsupported"];
+
+/** One new profile's outcome: what came across, and why some saved passwords did not. */
+function ResultRow({ r }: { r: ImportBrowserResult }) {
+  const { t } = useTranslation();
+  const reasons = REASONS.filter((k) => (r.loginsReasons?.[k] ?? 0) > 0).map((k) => t(`profiles.importOther.reasons.${k}`, { count: r.loginsReasons?.[k] ?? 0 }));
+  return (
+    <li className="flex gap-2.5 border-b border-line px-3 py-2 text-sm last:border-0" data-testid="import-result">
+      {r.id ? <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" /> : <XCircle size={15} className="mt-0.5 shrink-0 text-red-500" />}
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">{r.name ?? r.key}</div>
+        {r.error ? (
+          <div className="text-xs text-red-500">{errorText(r.error)}</div>
+        ) : (
+          <>
+            <div className="text-xs text-muted">{t("profiles.importOther.resultCounts", { cookies: r.cookies ?? 0, bookmarks: r.bookmarks ?? 0 })}</div>
+            {r.loginsError ? (
+              <div className="text-xs text-red-500" data-testid="import-result-logins">
+                {t("profiles.importOther.loginsFailed", { error: errorText(r.loginsError) })}
+              </div>
+            ) : (
+              r.logins !== undefined && (
+                <div className="text-xs" data-testid="import-result-logins">
+                  {t("profiles.importOther.loginsLine", { imported: r.logins, skipped: r.loginsSkipped ?? 0 })}
+                  {reasons.length > 0 && <span className="text-amber-700 dark:text-amber-300">: {reasons.join("; ")}</span>}
+                </div>
+              )
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function ImportOtherDialog() {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("browsers");
@@ -47,6 +85,10 @@ export function ImportOtherDialog() {
   const [picked, setPicked] = useState<string[]>([]);
   const [cookies, setCookies] = useState(true);
   const [bookmarks, setBookmarks] = useState(true);
+  // Off until asked for: the most sensitive thing a profile holds, and reading it may bring up the keyring's prompt.
+  const [logins, setLogins] = useState(false);
+  /** What a run with saved passwords brought across, shown before the dialog closes. */
+  const [done, setDone] = useState<ImportBrowserResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // From a file
@@ -96,7 +138,7 @@ export function ImportOtherDialog() {
     setBusy(true);
     setError(null);
     try {
-      const { results } = await profilesApi.importBrowsers({ keys: picked, engine, cookies, bookmarks, groupId: groupId || null, tags: [] });
+      const { results } = await profilesApi.importBrowsers({ keys: picked, engine, cookies, bookmarks, logins, groupId: groupId || null, tags: [] });
       const ok = results.filter((r) => r.id);
       const bad = results.filter((r) => r.error);
       if (ok.length) {
@@ -112,7 +154,9 @@ export function ImportOtherDialog() {
       const warned = new Set(ok.flatMap((r) => r.warnings ?? []));
       for (const w of warned) toast("info", t(`profiles.importOther.warnings.${w}`, { defaultValue: w }));
       if (bad.length) toast("error", t("profiles.importOther.failed", { count: bad.length, names: bad.map((r) => r.name ?? r.key).join(", ") }));
-      if (ok.length) close();
+      // Saved passwords: each profile's line (imported, skipped and why) stays on screen.
+      if (logins && results.length) setDone(results);
+      else if (ok.length) close();
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -141,7 +185,32 @@ export function ImportOtherDialog() {
     { value: "", label: tab === "file" ? t("profiles.importOther.groupFromFile") : t("profiles.scope.ungrouped") },
     ...library.groups.map((g) => ({ value: g.id, label: g.name })),
   ];
-  const canRun = tab === "browsers" ? picked.length > 0 && (cookies || bookmarks) : !!rows?.length;
+  const canRun = tab === "browsers" ? picked.length > 0 && (cookies || bookmarks || logins) : !!rows?.length;
+
+  if (done) {
+    return (
+      <Dialog
+        open
+        onClose={close}
+        title={t("profiles.importOther.title")}
+        width="max-w-2xl"
+        footer={
+          <Button variant="primary" onClick={close}>
+            {t("common.close")}
+          </Button>
+        }
+      >
+        <div className="flex flex-col gap-2">
+          <p className="text-sm font-medium">{t("profiles.importOther.results")}</p>
+          <ul className="max-h-80 overflow-y-auto rounded-lg border border-line">
+            {done.map((r) => (
+              <ResultRow key={r.key} r={r} />
+            ))}
+          </ul>
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog
@@ -211,7 +280,9 @@ export function ImportOtherDialog() {
                       </div>
                     </div>
                     <span className="shrink-0 text-xs text-muted">
-                      {[s.cookies && t("profiles.importOther.hasCookies"), s.bookmarks && t("profiles.importOther.hasBookmarks")].filter(Boolean).join(" · ")}
+                      {[s.cookies && t("profiles.importOther.hasCookies"), s.bookmarks && t("profiles.importOther.hasBookmarks"), s.logins && t("profiles.importOther.hasLogins")]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </label>
                 ))
@@ -220,11 +291,18 @@ export function ImportOtherDialog() {
             <div className="flex flex-wrap gap-4">
               <Checkbox checked={cookies} onChange={setCookies} label={t("profiles.importOther.takeCookies")} />
               <Checkbox checked={bookmarks} onChange={setBookmarks} label={t("profiles.importOther.takeBookmarks")} />
+              <Checkbox checked={logins} onChange={setLogins} label={t("profiles.importOther.takeLogins")} />
             </div>
             {cookies && (
               <p className="flex gap-2 rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" />
                 {t("profiles.importOther.cookieWarning")}
+              </p>
+            )}
+            {logins && (
+              <p className="flex gap-2 rounded-lg bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+                <KeyRound size={14} className="mt-0.5 shrink-0" />
+                {t("profiles.importOther.loginsHint")}
               </p>
             )}
           </>

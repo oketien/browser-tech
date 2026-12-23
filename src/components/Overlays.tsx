@@ -1,5 +1,5 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, CheckCircle2, ExternalLink, Info, Lightbulb, Link2, Plus, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Info, Languages, Lightbulb, Link2, Plus, X } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import changelog from "../../CHANGELOG.md?raw";
@@ -8,6 +8,7 @@ import { formatCombo, resolveShortcuts } from "@/lib/shortcuts";
 import { runAction } from "@/lib/actions";
 import { openLinksIn, suggestedLinkProfile } from "@/lib/links";
 import { useProfiles } from "@/lib/profiles";
+import { LANGUAGES } from "@/lib/languages";
 import { useApp } from "@/lib/store";
 import { Button, cx, Dialog, Segmented, Select } from "./ui";
 
@@ -94,14 +95,16 @@ export function Onboarding() {
       {step === 0 && (
         <div className="mt-5 space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">{t("onboarding.chooseLanguage")}</span>
-            <Segmented
+            {/* The 文A icon says "language" to someone who cannot read the label. */}
+            <span className="flex items-center gap-1.5 text-sm font-medium">
+              <Languages size={15} className="text-muted" />
+              {t("onboarding.chooseLanguage")}
+            </span>
+            <Select
               value={settings.language}
               onChange={(language) => void updateSettings({ language })}
-              options={[
-                { value: "vi", label: "Tiếng Việt" },
-                { value: "en", label: "English" },
-              ]}
+              options={LANGUAGES.map((l) => ({ value: l.code, label: l.name }))}
+              label={t("onboarding.chooseLanguage")}
             />
           </div>
           <div className="flex items-center justify-between">

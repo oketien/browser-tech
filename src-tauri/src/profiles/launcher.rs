@@ -336,6 +336,90 @@ fn proxy_params(p: &Profile) -> Result<Option<(Value, Option<Value>)>> {
   super::proxies::resolve(&p.proxy)
 }
 
+/* ------------------------------------------------------------ launch guard */
+
+// With Settings' launch guard on (`requireProxy`), a profile that would
+// browse from this machine's own IP does not open, whoever opens it: the
+// window, a bulk open, a link, the API, MCP and the assistant, recipes,
+// schedules and the cookie robot all come through launch_opts. A profile or
+// a group marked "allow direct connection" is meant to run without a proxy
+// and opens as before.
+//
+// A proxy that is set but down is not the guard's business: the TCP check
+// below (check_proxy) and the engine's tunnel start already refuse it, and a
+// launch never falls back to a direct connection. Real-identity mode
+// (passthrough) is about the fingerprint, not the IP, so it gets no pass.
+
+/// Where a launch's traffic would leave from, as the guard sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Egress {
+  /// Through a proxy or a tunnel (a rotation pool only ever holds proxies).
+  Proxy,
+  /// No proxy or VPN: this machine's own address.
+  Direct,
+  /// A proxy is set, but its bypass list sends every site around it.
+  BypassAll,
+}
+
+/// A bypass entry that matches every host ("*", "*.*", or one of those
+/// limited to a port, like "*:443"): Chromium then sends that traffic
+/// straight out.
+fn bypasses_everything(list: &[String]) -> bool {
+  list.iter().any(|raw| {
+    let entry = raw.trim();
+    let host = match entry.rsplit_once(':') {
+      Some((h, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+      _ => entry,
+    };
+    host.contains('*') && host.chars().all(|c| c == '*' || c == '.')
+  })
+}
+
+fn egress_of(p: &Profile) -> Egress {
+  match proxy_params(p) {
+    Ok(None) => Egress::Direct,
+    Ok(Some(_)) if bypasses_everything(&p.proxy.bypass) => Egress::BypassAll,
+    Ok(Some(_)) => Egress::Proxy,
+    // Set but unusable (deleted from the library, an unknown type): not a
+    // direct connection. The launch fails a moment later with that error,
+    // which says what to fix.
+    Err(_) => Egress::Proxy,
+  }
+}
+
+/// The guard's decision. `allowed`: the profile or its group may run direct.
+fn guard_verdict(required: bool, egress: Egress, allowed: bool, name: &str) -> Result<()> {
+  if !required || allowed {
+    return Ok(());
+  }
+  let why = match egress {
+    Egress::Proxy => return Ok(()),
+    Egress::Direct => format!("“{name}” has no proxy or VPN"),
+    Egress::BypassAll => format!("the proxy bypass list of “{name}” sends every site around the proxy"),
+  };
+  Err(coded(
+    "no_proxy",
+    format!(
+      "{why}, so it would browse from this computer's real IP, and the launch guard (Settings › Launch protection) blocks that. \
+       Set a proxy on the profile's Proxy tab, or turn on “Allow direct connection” for the profile or its group if it is meant to run without one"
+    ),
+  ))
+}
+
+/// Refuses the launch when the guard is on and the profile would go out
+/// directly (see above). Cheap: settings, the library and the proxy list.
+pub(crate) fn launch_guard(p: &Profile) -> Result<()> {
+  let required = settings::get().require_proxy;
+  if !required {
+    return Ok(());
+  }
+  let group_allows = p
+    .group_id
+    .as_deref()
+    .is_some_and(|g| STORE.read().library.groups.iter().any(|x| x.id == g && x.allow_direct));
+  guard_verdict(required, egress_of(p), p.allow_direct || group_allows, &p.name)
+}
+
 /// Does the profile's fingerprint agree with its engine, system, language,
 /// time zone and IP? `lookup` finds the exit IP (network, a few seconds).
 pub async fn check(id: &str, lookup: bool) -> Result<Value> {
@@ -397,6 +481,9 @@ pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
   if SHUTTING_DOWN.load(Ordering::SeqCst) {
     return Err(coded("busy", "the app is closing"));
   }
+  // Synced data still coming in (another device just closed it) or going up:
+  // wait for it rather than refusing the profile as busy.
+  drop(crate::sync::data_guard(id).lock_owned().await);
   let p = get(id)?;
   if p.deleted_at.is_some() {
     return Err(coded("bad_request", "restore the profile from the trash first"));
@@ -405,6 +492,10 @@ pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
   if opts.remote_debugging && p.engine != "camouwolf" {
     return Err(coded("bad_request", "only Camouwolf profiles open a DevTools port; connect to Camoucat with Playwright"));
   }
+  // Decided before the claim (no other lock under RUNS), told after the
+  // "already open" check: a script asking to start an open profile still
+  // finds it open.
+  let guard = launch_guard(&p);
   {
     // Claim the profile before anything slow, so a double click opens it once.
     let mut runs = RUNS.lock();
@@ -413,6 +504,12 @@ pub async fn launch_opts(id: &str, opts: LaunchOpts) -> Result<Value> {
     }
     if BUSY.lock().contains(id) {
       return Err(coded("busy", format!("“{}” is busy with another task", p.name)));
+    }
+    if let Err(e) = guard {
+      drop(runs);
+      tracing::info!(profile = id, "launch refused by the launch guard: no proxy");
+      log_history(id, "launch_failed", json!({ "error": format!("{e:#}") }));
+      return Err(e);
     }
     runs.insert(id.to_string(), RunInfo { state: "starting".into(), started_at: Utc::now().timestamp_millis(), finishing: false });
   }
@@ -799,6 +896,58 @@ mod tests {
     let mut t = with_proxy("xray", "", "");
     t.proxy.config = "vless://id@h:443#x".into();
     assert_eq!(proxy_params(&t).unwrap().unwrap().0, json!({ "kind": "xray", "config": "vless://id@h:443#x" }));
+  }
+
+  #[test]
+  fn launch_guard_decides_on_the_exit() {
+    use Egress::*;
+    // Off: everything opens, as before the guard.
+    for e in [Proxy, Direct, BypassAll] {
+      assert!(guard_verdict(false, e, false, "Shop").is_ok(), "{e:?}");
+    }
+    // On: a proxy or tunnel opens; a direct exit does not, unless allowed.
+    assert!(guard_verdict(true, Proxy, false, "Shop").is_ok());
+    for e in [Direct, BypassAll] {
+      let err = guard_verdict(true, e, false, "Shop").unwrap_err().to_string();
+      assert!(err.starts_with("[no_proxy] "), "{err}");
+      assert!(err.contains("“Shop”") && err.contains("Allow direct connection"), "says which profile and how to fix it: {err}");
+      assert!(guard_verdict(true, e, true, "Shop").is_ok(), "allowed by the profile or its group: {e:?}");
+    }
+    assert!(guard_verdict(true, BypassAll, false, "Shop").unwrap_err().to_string().contains("bypass list"));
+  }
+
+  #[test]
+  fn launch_guard_reads_the_profiles_proxy() {
+    // No proxy at all, or a type with no address yet: direct.
+    assert_eq!(egress_of(&with_proxy("none", "", "")), Egress::Direct);
+    let mut empty = with_proxy("http", "", "");
+    empty.proxy.host.clear();
+    assert_eq!(egress_of(&empty), Egress::Direct);
+    // A proxy, a tunnel, a rotation: through it.
+    assert_eq!(egress_of(&with_proxy("socks5", "u", "p")), Egress::Proxy);
+    let mut t = with_proxy("wireguard", "", "");
+    t.proxy.config = "[Interface]\nPrivateKey = x\n".into();
+    assert_eq!(egress_of(&t), Egress::Proxy);
+    let mut r = with_proxy("http", "", "");
+    r.proxy.rotate_every_min = 5;
+    r.proxy.rotate_group = Some("pool".into());
+    assert_eq!(egress_of(&r), Egress::Proxy);
+    // A rotation group with no proxy to start from opens direct: guarded.
+    let mut r = with_proxy("none", "", "");
+    r.proxy.rotate_group = Some("pool".into());
+    assert_eq!(egress_of(&r), Egress::Direct);
+    // A deleted library proxy is not "direct": its own error comes at launch.
+    let mut gone = with_proxy("socks5", "u", "p");
+    gone.proxy.proxy_id = Some("gone".into());
+    assert_eq!(egress_of(&gone), Egress::Proxy);
+    // A bypass list that matches every site sends everything around the proxy.
+    let mut b = with_proxy("http", "", "");
+    b.proxy.bypass = vec!["*.example.com".into(), "10.0.0.5".into(), "localhost:8080".into()];
+    assert_eq!(egress_of(&b), Egress::Proxy);
+    for all in ["*", "*.*", " * ", "*:443", "**"] {
+      b.proxy.bypass = vec!["example.com".into(), all.into()];
+      assert_eq!(egress_of(&b), Egress::BypassAll, "{all}");
+    }
   }
 
   #[tokio::test]

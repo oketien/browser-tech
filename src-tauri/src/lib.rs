@@ -5,6 +5,7 @@ mod commands;
 mod default_browser;
 mod diagnostics;
 mod engine;
+mod i18n;
 mod logging;
 mod mcp_stdio;
 mod paths;
@@ -248,6 +249,11 @@ pub fn run() {
       automation::commands::agent_chat_delete,
       automation::commands::agent_send,
       automation::commands::agent_stop,
+      automation::commands::agent_handoff,
+      automation::commands::agent_answer,
+      automation::commands::agent_take_over,
+      automation::commands::agent_return_control,
+      automation::commands::agent_show_profile,
       automation::commands::task_test_notice,
       automation::commands::mcp_command,
       sync::commands::sync_status,

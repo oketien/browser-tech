@@ -3,13 +3,20 @@
 // called at least once with a real effect; auth, the Host/Origin guard, the
 // error format and the discovery file are checked too.
 //
+// The proxy check asks its lookups through a local test proxy: ip-api.com is a
+// fake, the HTTPS side (www.google.com, api.ipify.org...) a local server with a
+// certificate of a test CA the app trusts, the UDP check a local STUN server.
+// Nothing leaves the machine.
+//
 // Run: see docs/TESTING.md (functional tests); this file starts its own app.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { freePort, playwright, processesUnder, webServer } from "./harness.mjs";
+import { freePort, playwright, processesUnder, webServer, workRoot } from "./harness.mjs";
 import * as A from "./automation-helpers.mjs";
+import { EGRESS, FAKE_INTERNET_HOSTS, deadPort, makeCerts, routeTo, startFakeInternet, startFakeIpApi, startProxy, startStun } from "./proxy-servers.mjs";
 
 const T = { timeout: 600_000 };
 
@@ -21,6 +28,7 @@ describe("local REST API (PLAN 74)", { timeout: 3_600_000 }, () => {
   let cat; // a Camoucat profile made through the API
   let wolf; // a Camouwolf profile made through the API
   let shop; // a group
+  const checkNet = {}; // the local internet of the proxy check (see the top)
 
   /** A request that never throws; successes count for the route coverage. */
   async function call(method, route, opts) {
@@ -39,14 +47,25 @@ describe("local REST API (PLAN 74)", { timeout: 3_600_000 }, () => {
 
   before(async () => {
     web = await webServer(A.formRoutes());
-    app = await A.startAutomationApp({ name: "automation-api", settings: { language: "en" } });
+    checkNet.dir = fs.mkdtempSync(path.join(workRoot, "automation-api-certs-"));
+    checkNet.certs = makeCerts(checkNet.dir, { names: FAKE_INTERNET_HOSTS });
+    checkNet.ipApi = await startFakeIpApi();
+    checkNet.internet = await startFakeInternet({ certs: checkNet.certs });
+    checkNet.stun = await startStun();
+    checkNet.socks = await startProxy({ name: "socks5", kinds: ["socks5"], udp: true, route: routeTo({ web, ipApi: checkNet.ipApi, lookups: checkNet.internet, internet: false }) });
+    app = await A.startAutomationApp({
+      name: "automation-api",
+      settings: { language: "en", proxyCheckStun: `127.0.0.1:${checkNet.stun.port}` },
+      env: { NODE_EXTRA_CA_CERTS: checkNet.certs.caFile },
+    });
     routes = (await A.raw(app, "GET", "/api/v1")).json.routes;
     tracker = A.routeTracker(routes);
   }, { timeout: 1_200_000 }); // waits for a free app slot too
 
   after(async () => {
     await app?.stop();
-    await A.closeServers(web);
+    await A.closeServers(web, checkNet.ipApi, checkNet.internet, checkNet.stun, checkNet.socks);
+    if (checkNet.dir) fs.rmSync(checkNet.dir, { recursive: true, force: true });
   });
 
   test("the discovery file api.json names the address and token, readable by the owner only", T, async () => {
@@ -160,6 +179,31 @@ describe("local REST API (PLAN 74)", { timeout: 3_600_000 }, () => {
     assert.equal(saved.port, 3128);
     const pbad = await call("POST", "/api/v1/proxies", { body: { line: "not a proxy" } });
     assert.equal(pbad.status, 400, `a bad proxy line: ${pbad.status} ${pbad.text}`);
+
+    // The check: a live proxy (exit, place, latency, UDP) and a dead one; the results are data, not an HTTP error.
+    const live = await call("POST", "/api/v1/proxies", { body: { line: `socks5://127.0.0.1:${checkNet.socks.port}`, name: "Local socks" } });
+    ok(live, "POST /proxies (socks5)");
+    const dead = await call("POST", "/api/v1/proxies", { body: { line: `http://127.0.0.1:${await deadPort()}`, name: "Dead http" } });
+    ok(dead, "POST /proxies (dead)");
+    const chk = await call("POST", "/api/v1/proxies/check", { body: { ids: [live.json.id, dead.json.id] } });
+    ok(chk, "POST /proxies/check");
+    assert.equal(chk.json.total, 2, `two proxies checked: ${chk.text}`);
+    assert.equal(chk.json.alive, 1, `one alive: ${chk.text}`);
+    const [cl, cd] = [live.json.id, dead.json.id].map((id) => chk.json.items.find((x) => x.id === id));
+    assert.ok(cl && cd, `each checked proxy is in items: ${chk.text}`);
+    assert.equal(cl.check.ok, true, `the local socks5 is alive: ${JSON.stringify(cl.check)}`);
+    assert.equal(cl.check.ip, "81.2.69.142", "the exit IP comes from the (fake) ip-api through the proxy");
+    assert.equal(cl.check.countryCode, "GB");
+    assert.equal(typeof cl.check.latencyMs, "number");
+    assert.equal(cl.check.udp, true, `the socks5 carries UDP: ${cl.check.udpError}`);
+    assert.equal(cl.check.udpIp, EGRESS, "the STUN server saw the proxy's UDP exit");
+    assert.equal(cd.check.ok, false, "the dead proxy is not alive");
+    assert.ok(cd.check.error, "the dead proxy's check says why");
+    assert.ok(checkNet.stun.seen.length > 0, "the UDP check asked the local STUN server");
+    const kept = (await call("GET", "/api/v1/proxies")).json.items.find((x) => x.id === live.json.id);
+    assert.equal(kept?.check?.ok, true, "the result is kept on the proxy");
+    const cbad = await call("POST", "/api/v1/proxies/check", { body: { ids: "all" } });
+    assert.equal(cbad.status, 400, `ids that are not a list: ${cbad.status} ${cbad.text}`);
 
     const ext = await call("GET", "/api/v1/extensions");
     ok(ext, "GET /extensions");
@@ -550,6 +594,46 @@ describe("local REST API (PLAN 74)", { timeout: 3_600_000 }, () => {
     const dr = await call("DELETE", `/api/v1/recipes/${c.json.id}`);
     ok(dr, "DELETE /recipes/{id}");
     assert.equal((await call("GET", `/api/v1/recipes/${c.json.id}`)).status, 404, "the recipe is gone");
+  });
+
+  test("the user in the AI agent's loop: a question answered over the API; a profile taken over and given back", T, async () => {
+    // A local fake model that asks once (never a real provider).
+    const model = await A.fakeOpenAi((body) =>
+      (body.messages ?? []).some((m) => m.role === "tool") ? { text: "thanks" } : { calls: [{ name: "ask_user", args: { question: "Which shop?", choices: ["A", "B"] } }] },
+    );
+    try {
+      await app.invoke("agent_settings_save", { input: { provider: "openai", openaiBaseUrl: model.baseUrl, openaiModel: "fake-model", openaiKey: "sk-test-not-a-real-key-0000" } });
+      const c = await app.invoke("agent_chat_new", { title: null, profiles: null });
+      await app.invoke("agent_send", { id: c.id, text: "ask me" });
+      let q;
+      await A.waitUntil(async () => (q = (await call("GET", "/api/v1/agent/handoff")).json.questions[0]), "the agent's question", 60_000);
+      assert.deepEqual([q.chatId, q.text, q.choices], [c.id, "Which shop?", ["A", "B"]]);
+      const a = await call("POST", `/api/v1/agent/questions/${q.id}/answer`, { body: { answer: "B" } });
+      ok(a, "POST /agent/questions/{id}/answer");
+      await A.waitUntil(async () => (await app.invoke("agent_chat_get", { id: c.id })).state !== "running", "the chat to finish", 60_000);
+      assert.equal(model.chats().at(-1).body.messages.at(-1).content, "The user answered: B");
+    } finally {
+      await model.close();
+    }
+
+    await settle(cat.id);
+    ok(await call("POST", `/api/v1/profiles/${cat.id}/start`, { body: { headless: true } }), "POST /start");
+    try {
+      const t = await call("POST", `/api/v1/profiles/${cat.id}/take-control`, { body: { reason: "a captcha" } });
+      ok(t, "POST /take-control");
+      assert.deepEqual([t.json.profileId, t.json.by, t.json.reason], [cat.id, "user", "a captcha"]);
+      assert.equal((await call("GET", "/api/v1/agent/handoff")).json.holds[0].profileId, cat.id);
+      const refused = A.toolText(await A.mcpTool(app, "browser_snapshot", { profile: cat.id }));
+      assert.match(refused, /The user has taken control of .* \(a captcha\)/);
+      const back = await call("POST", `/api/v1/profiles/${cat.id}/return-control`, { body: { note: "done" } });
+      ok(back, "POST /return-control");
+      assert.equal(back.json.returned, cat.id);
+      assert.deepEqual((await call("GET", "/api/v1/agent/handoff")).json.holds, []);
+      const again = await call("POST", `/api/v1/profiles/${cat.id}/return-control`, { body: {} });
+      assert.deepEqual([again.status, errorOf(again).code], [409, "not_held"]);
+    } finally {
+      await call("POST", `/api/v1/profiles/${cat.id}/stop`);
+    }
   });
 
   test("every route in GET /api/v1 was called with success", T, async () => {

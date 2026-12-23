@@ -283,6 +283,16 @@ export async function getText(p: { id?: unknown; ref?: unknown }) {
   return { url: page.url(), title: await title(page), text: clean.length > TEXT_MAX ? `${clean.slice(0, TEXT_MAX)}\n… (cut at ${TEXT_MAX} characters)` : clean };
 }
 
+/**
+ * Puts the tab the agent works on in front, for the user taking control of
+ * the profile (a captcha, a login): on Camouwolf this raises its window too.
+ */
+export async function focus(p: { id?: unknown }) {
+  const page = await pageOf(p.id);
+  await page.bringToFront().catch(() => undefined);
+  return { url: page.url(), title: await title(page) };
+}
+
 /** A profile closed: forget its tab. */
 export function forget(id: string) {
   current.delete(id);

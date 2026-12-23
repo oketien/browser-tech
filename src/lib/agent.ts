@@ -1,8 +1,13 @@
 /**
  * The AI agent (81): its settings, chats and their live log; notices for
- * scheduled tasks.
+ * scheduled tasks; the user in its loop (questions it asks, profiles the
+ * user takes over from it).
  */
 import { invoke } from "@tauri-apps/api/core";
+import { create } from "zustand";
+import i18n from "@/lib/i18n";
+import { on } from "@/lib/ipc";
+import { useApp } from "@/lib/store";
 
 export type Provider = "anthropic" | "openai";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -41,7 +46,7 @@ export interface Usage {
   cacheWrite: number;
 }
 
-export type EntryKind = "user" | "text" | "thinking" | "tool" | "notice" | "stopped" | "error";
+export type EntryKind = "user" | "text" | "thinking" | "tool" | "notice" | "stopped" | "error" | "question" | "takeover" | "handback";
 
 export interface Entry {
   kind: EntryKind;
@@ -53,6 +58,9 @@ export interface Entry {
   ok?: boolean | null;
   ms?: number | null;
   image?: string | null;
+  /** A question: answered, dismissed, timeout or cancelled. A handback: returned or closed. */
+  outcome?: string | null;
+  answer?: string | null;
 }
 
 export type ChatState = "idle" | "running" | "error";
@@ -148,5 +156,132 @@ export const agentApi = {
   send: (id: string, text: string) => invoke<void>("agent_send", { id, text }),
   stop: (id: string) => invoke<void>("agent_stop", { id }),
   testNotice: (notify: Notify) => invoke<void>("task_test_notice", { notify }),
+  handoff: () => invoke<Handoff>("agent_handoff"),
+  answer: (questionId: string, answer: string | null, dismiss = false) => invoke<void>("agent_answer", { questionId, answer, dismiss }),
+  takeOver: (profileId: string, chatId: string | null) => invoke<Hold>("agent_take_over", { profileId, chatId, reason: null }),
+  returnControl: (profileId: string, note: string | null) => invoke<void>("agent_return_control", { profileId, note }),
+  showProfile: (profileId: string) => invoke<void>("agent_show_profile", { profileId }),
   mcpCommand: () => invoke<{ command: string | null; args: string[] }>("mcp_command"),
 };
+
+/* ------------------------------------------------------------ the user in the loop */
+
+/** A question an agent waits on (ask_user). */
+export interface Question {
+  id: string;
+  chatId: string;
+  callId: string;
+  chatTitle: string;
+  text: string;
+  choices: string[];
+  askedAt: string;
+  expiresAt: string;
+}
+
+/** A running profile in the user's hands: agents do not act on it until it is given back. */
+export interface Hold {
+  id: string;
+  profileId: string;
+  profileName: string;
+  /** user (took it) or agent (asked for it). */
+  by: "user" | "agent";
+  /** agent, mcp or user. */
+  source: string;
+  reason: string;
+  since: string;
+  chatId: string | null;
+  chats: string[];
+  /** An agent is waiting for it right now. */
+  waiting: boolean;
+}
+
+export interface Handoff {
+  questions: Question[];
+  holds: Hold[];
+  /** Chat id → the profiles its agent has used in this run, the newest last. */
+  driving: Record<string, string[]>;
+}
+
+const EMPTY: Handoff = { questions: [], holds: [], driving: {} };
+
+export const useHandoff = create<Handoff>(() => EMPTY);
+
+/** The hold on a profile, if the user has it. */
+export function holdOf(h: Handoff, profileId: string): Hold | undefined {
+  return h.holds.find((x) => x.profileId === profileId);
+}
+
+/** The chat the user is looking at now: news about it needs no toast. */
+let watching: string | null = null;
+export function setWatchedChat(id: string | null) {
+  watching = id;
+}
+
+/** A chat to show when the agent page opens next (from a notice). */
+let wanted: string | null = null;
+export const OPEN_CHAT_EVENT = "camou:agent-chat";
+
+export function wantedChat(): string | null {
+  return wanted;
+}
+
+export function takeWantedChat(): string | null {
+  const id = wanted;
+  wanted = null;
+  return id;
+}
+
+/** Goes to the agent page, on that chat. */
+export function openChat(chatId: string) {
+  wanted = chatId;
+  useApp.getState().navigate("automation");
+  window.dispatchEvent(new CustomEvent(OPEN_CHAT_EVENT, { detail: chatId }));
+}
+
+let wired = false;
+
+/**
+ * Keeps the questions and take-overs current for every page (the profile
+ * list shows them too) and calls the user when an agent needs them: a tone,
+ * and a note with a button to the chat. The app brings its window up as well
+ * when it was hidden (src-tauri/src/automation/handoff.rs).
+ */
+export function wireHandoff() {
+  if (wired) return;
+  wired = true;
+  let first = true;
+  const apply = (next: Handoff) => {
+    const prev = useHandoff.getState();
+    useHandoff.setState({ questions: next.questions ?? [], holds: next.holds ?? [], driving: next.driving ?? {} });
+    if (first) {
+      first = false;
+      return;
+    }
+    const app = useApp.getState();
+    const seen = (chatId: string | null) => !!chatId && chatId === watching && !document.hidden;
+    for (const q of next.questions ?? []) {
+      if (prev.questions.some((x) => x.id === q.id)) continue;
+      app.sound("notify");
+      if (!seen(q.chatId)) app.toast("info", i18n.t("automation.agent.handoff.askedToast", { title: q.chatTitle }), { label: i18n.t("automation.agent.handoff.openChat"), run: () => openChat(q.chatId) });
+    }
+    for (const h of next.holds ?? []) {
+      if (h.by !== "agent" || prev.holds.some((x) => x.id === h.id)) continue;
+      app.sound("notify");
+      const chat = h.chatId;
+      if (!seen(chat)) {
+        app.toast(
+          "info",
+          i18n.t("automation.agent.handoff.requestedToast", { name: h.profileName }),
+          chat ? { label: i18n.t("automation.agent.handoff.openChat"), run: () => openChat(chat) } : undefined,
+        );
+      }
+    }
+  };
+  void on<Handoff>("agent://handoff", (h) => apply(h));
+  void agentApi.handoff().then(
+    (h) => {
+      if (first) apply(h);
+    },
+    () => undefined,
+  );
+}

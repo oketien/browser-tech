@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { locale } from "@/lib/i18n";
 import { AssignProxiesDialog } from "@/components/proxies/AssignProxiesDialog";
 import { ProxyEditDialog } from "@/components/proxies/ProxyEditDialog";
 import { askConfirm, askText } from "@/components/Prompt";
@@ -232,6 +233,7 @@ export function ProxiesPage() {
                     <th className="px-2 py-2 font-medium">{t("proxies.col.status")}</th>
                     <th className="px-2 py-2 font-medium">{t("proxies.col.exit")}</th>
                     <th className="px-2 py-2 font-medium">{t("proxies.col.type")}</th>
+                    <th className="px-2 py-2 font-medium">{t("proxies.col.udp")}</th>
                     <th className="px-2 py-2 font-medium">{t("proxies.col.group")}</th>
                     <th className="px-2 py-2 text-right font-medium">{t("proxies.col.uses")}</th>
                     <th className="w-20 px-2 py-2" />
@@ -289,6 +291,9 @@ export function ProxiesPage() {
                             {t(`proxies.type.${p.check.type}`)}
                           </Badge>
                         )}
+                      </td>
+                      <td className="px-2 py-2">
+                        <Udp p={p} />
                       </td>
                       <td className="max-w-40 truncate px-2 py-2 text-muted">{p.group}</td>
                       <td className="px-2 py-2 text-right tabular-nums text-muted">{p.uses || ""}</td>
@@ -371,7 +376,7 @@ function Status({ p, busy }: { p: ProxyEntry; busy: boolean }) {
   const { t } = useTranslation();
   if (busy) return <span className="text-xs text-muted">{t("proxies.checkingOne")}</span>;
   if (!p.check) return <span className="text-xs text-muted">{t("proxies.unchecked")}</span>;
-  const when = new Date(p.check.checkedAt).toLocaleString();
+  const when = new Date(p.check.checkedAt).toLocaleString(locale());
   if (!p.check.ok)
     return (
       <span className="flex items-center gap-1.5 text-xs text-danger" title={`${p.check.error ?? ""}\n${when}`}>
@@ -384,6 +389,25 @@ function Status({ p, busy }: { p: ProxyEntry; busy: boolean }) {
     <span className="flex items-center gap-1.5 text-xs" title={when}>
       <span className={cx("h-2 w-2 rounded-full", ms < 800 ? "bg-success" : ms < 2000 ? "bg-warning" : "bg-danger")} />
       <span className="tabular-nums">{t("proxies.ms", { ms })}</span>
+    </span>
+  );
+}
+
+/** Whether the last check found UDP through it, and the address UDP leaves from when it is not the exit IP. */
+function Udp({ p }: { p: ProxyEntry }) {
+  const { t } = useTranslation();
+  const c = p.check;
+  if (!c?.ok || c.udp === undefined || c.udp === null) return null;
+  if (!c.udp)
+    return (
+      <span className="text-xs text-muted" title={c.udpError ?? ""}>
+        {t("proxies.udp.noShort")}
+      </span>
+    );
+  return (
+    <span className="flex flex-col items-start" title={t("proxies.udp.webrtcAny")}>
+      <Badge color="#10b981">UDP</Badge>
+      {c.udpIp && c.udpIp !== c.ip && <span className="font-mono text-[11px] text-muted">{c.udpIp}</span>}
     </span>
   );
 }
@@ -459,7 +483,7 @@ function ImportDialog({ groups, defaultGroup, onClose }: { groups: string[]; def
         <Textarea
           className="h-48 w-full font-mono text-xs"
           spellCheck={false}
-          placeholder={"socks5://user:pass@1.2.3.4:1080\n1.2.3.4:8080:user:pass\nuser:pass@proxy.example:3128 # Shop A\nvless://…@server.example:443?…#Tokyo"}
+          placeholder={"socks5://user:pass@1.2.3.4:1080\n1.2.3.4:8080:user:pass\nuser:pass@proxy.example:3128 # Shop A\nvless://…@server.example:443?…#Tokyo\nhysteria2://pass@server.example:443?sni=…#Seoul"}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />

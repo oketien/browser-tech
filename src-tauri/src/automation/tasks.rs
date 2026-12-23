@@ -393,11 +393,6 @@ pub fn stop(id: &str) -> Result<()> {
   runs::cancel(&run)
 }
 
-/// Notices are written in the app's language.
-fn english() -> bool {
-  crate::settings::get().language == "en"
-}
-
 fn notice_of(task_id: &str) -> Option<(String, Notify)> {
   TASKS.lock().tasks.iter().find(|t| t.id == task_id).map(|t| (t.name.clone(), t.notify.clone()))
 }
@@ -409,11 +404,9 @@ pub fn finished(run: &Run) {
   set_last(task_id, Summary { run_id: run.id.clone(), state: run.state.clone(), ok: run.ok, failed: run.failed, rows: run.rows, finished_at: run.finished_at, text: String::new() });
   if let Some((name, n)) = notice_of(task_id) {
     let ok = run.failed == 0 && run.state == "done";
-    let summary = if english() {
-      format!("{} · {} ok, {} failed, {} rows of data", run.state, run.ok, run.failed, run.rows)
-    } else {
-      format!("{} · {} thành công, {} lỗi, {} dòng dữ liệu", run.state, run.ok, run.failed, run.rows)
-    };
+    // Notices are written in the app's language.
+    let counts = crate::i18n::fill(crate::i18n::text("notice.summary"), &[("ok", &run.ok), ("failed", &run.failed), ("rows", &run.rows)]);
+    let summary = format!("{} · {counts}", run.state);
     let errors: Vec<String> = run.profiles.iter().filter_map(|p| p.error.as_ref().map(|e| format!("{}: {e}", p.profile_name))).take(5).collect();
     agent::notify(&n, Report { task: name, kind: "recipe".into(), ok, state: run.state.clone(), summary, text: errors.join("\n"), run_id: run.id.clone() });
   }
@@ -426,19 +419,14 @@ pub fn agent_finished(task_id: &str, chat: &Chat, stop: &str) {
   set_last(task_id, Summary { run_id: chat.id.clone(), state: state.clone(), finished_at: Some(Utc::now()), text: chat.result.chars().take(2000).collect(), ..Default::default() });
   if let Some((name, n)) = notice_of(task_id) {
     let ok = stop == "done";
-    let en = english();
-    let summary = match (stop, en) {
-      ("done", false) => "trợ lý AI đã xong".to_string(),
-      ("done", true) => "the AI agent is done".to_string(),
-      ("cancelled", false) => "đã dừng".to_string(),
-      ("cancelled", true) => "stopped".to_string(),
-      ("max_steps", false) => "dừng vì chạm giới hạn số bước".to_string(),
-      ("max_steps", true) => "stopped at the step limit".to_string(),
-      ("refusal", false) => "mô hình từ chối yêu cầu".to_string(),
-      ("refusal", true) => "the model declined".to_string(),
-      (_, false) => format!("lỗi: {}", chat.error.clone().unwrap_or_default()),
-      (_, true) => format!("error: {}", chat.error.clone().unwrap_or_default()),
+    let key = match stop {
+      "done" => "notice.agentDone",
+      "cancelled" => "notice.agentStopped",
+      "max_steps" => "notice.agentMaxSteps",
+      "refusal" => "notice.agentRefused",
+      _ => "notice.agentError",
     };
+    let summary = crate::i18n::fill(crate::i18n::text(key), &[("error", &chat.error.clone().unwrap_or_default())]);
     agent::notify(&n, Report { task: name, kind: "agent".into(), ok, state, summary, text: chat.result.clone(), run_id: chat.id.clone() });
   }
 }

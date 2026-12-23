@@ -42,11 +42,11 @@ test("the command palette goes to a page", async ({ page, fake }) => {
 test("switches the language to English and back", async ({ page, fake }) => {
   await openApp(page);
   await goTo(page, "Cài đặt");
-  await page.getByRole("button", { name: "English" }).click();
+  await page.getByRole("combobox", { name: "Ngôn ngữ", exact: true }).selectOption("en");
   await expect(page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   expect((await fake.state()).settings.language).toBe("en");
-  await page.getByRole("button", { name: "Tiếng Việt" }).click();
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption({ label: "Tiếng Việt" });
   await expect(page.getByRole("navigation").getByRole("button", { name: "Cài đặt", exact: true })).toBeVisible();
   const patches = (await fake.calls("update_settings")).map((c) => c.args.patch);
   expect(patches).toEqual([{ language: "en" }, { language: "vi" }]);

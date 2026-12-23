@@ -1,5 +1,6 @@
 import { Command } from "cmdk";
 import {
+  Check,
   Download,
   FileArchive,
   FolderOpen,
@@ -14,10 +15,12 @@ import {
   Sparkles,
   EyeOff,
   GraduationCap,
+  Languages,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type ActionId, runAction } from "@/lib/actions";
+import { LANGUAGES } from "@/lib/languages";
 import { formatCombo, resolveShortcuts, type ShortcutAction } from "@/lib/shortcuts";
 import { type PageId, useApp } from "@/lib/store";
 import { BOTTOM_PAGES, MAIN_PAGES } from "./Sidebar";
@@ -62,6 +65,12 @@ export function CommandPalette() {
   const setOpen = useApp((s) => s.setPaletteOpen);
   const overrides = useApp((s) => s.settings?.shortcuts);
   const shortcuts = useMemo(() => (overrides ? resolveShortcuts(overrides) : null), [overrides]);
+  const language = useApp((s) => s.settings?.language);
+  const [search, setSearch] = useState("");
+  // Each opening starts empty, as before the search was kept here.
+  useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
   if (!open) return null;
 
   const combo = (id: ActionId) => {
@@ -99,6 +108,8 @@ export function CommandPalette() {
       >
         <Command.Input
           autoFocus
+          value={search}
+          onValueChange={setSearch}
           placeholder={t("palette.placeholder")}
           className="h-12 w-full border-b border-line bg-transparent px-4 text-sm outline-none placeholder:text-muted"
         />
@@ -113,6 +124,31 @@ export function CommandPalette() {
           <Command.Group heading={t("palette.groupApp")} className="text-xs text-muted [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5">
             {APP_ACTIONS.map((a) => item(a.id, a.icon, t(a.label)))}
           </Command.Group>
+          {/* Languages only once something is typed: eleven rows would bury
+              the rest. Found by their own name, their English name or the
+              word "language" in the current one. */}
+          {search.trim() && (
+            <Command.Group heading={t("settings.language")} className="text-xs text-muted [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5">
+              {LANGUAGES.map((l) => (
+                <Command.Item
+                  key={l.code}
+                  value={`language-${l.code} ${l.name}`}
+                  keywords={[l.english, "language", t("settings.language")]}
+                  onSelect={() => {
+                    setOpen(false);
+                    void useApp.getState().updateSettings({ language: l.code });
+                  }}
+                  className="flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm text-fg data-[selected=true]:bg-accent/15 data-[selected=true]:text-accent"
+                >
+                  <Languages size={16} className="shrink-0 opacity-80" />
+                  <span lang={l.locale} className="flex-1 truncate">
+                    {l.name}
+                  </span>
+                  {l.code === language && <Check size={14} className="shrink-0" />}
+                </Command.Item>
+              ))}
+            </Command.Group>
+          )}
         </Command.List>
       </Command>
     </div>

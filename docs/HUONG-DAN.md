@@ -22,7 +22,7 @@ Cách đọc tài liệu:
 5. [Vân tay](#5-vân-tay)
    - [Vân tay là gì](#vân-tay-là-gì) · [Chọn hệ điều hành giả lập](#chọn-hệ-điều-hành-giả-lập) · [Màn hình, CPU và nguồn vân tay](#màn-hình-cpu-và-nguồn-vân-tay) · [Đặt tay từng thông số](#đặt-tay-từng-thông-số) · [Kiểm tra vân tay](#kiểm-tra-vân-tay) · [Tạo vân tay mới và giữ lại một phần](#tạo-vân-tay-mới-và-giữ-lại-một-phần) · [Các tùy chọn riêng tư](#các-tùy-chọn-riêng-tư)
 6. [Proxy và VPN](#6-proxy-và-vpn)
-   - [Các loại proxy và VPN được hỗ trợ](#các-loại-proxy-và-vpn-được-hỗ-trợ) · [Gắn proxy cho một profile](#gắn-proxy-cho-một-profile) · [Nhập danh sách proxy](#nhập-danh-sách-proxy) · [Kiểm tra proxy](#kiểm-tra-proxy) · [Gán proxy cho nhiều profile](#gán-proxy-cho-nhiều-profile) · [Xoay IP](#xoay-ip) · [Xuất danh sách proxy](#xuất-danh-sách-proxy) · [Múi giờ, ngôn ngữ và vị trí theo proxy](#múi-giờ-ngôn-ngữ-và-vị-trí-theo-proxy) · [Tránh lộ IP thật](#tránh-lộ-ip-thật)
+   - [Các loại proxy và VPN được hỗ trợ](#các-loại-proxy-và-vpn-được-hỗ-trợ) · [Gắn proxy cho một profile](#gắn-proxy-cho-một-profile) · [Nhập danh sách proxy](#nhập-danh-sách-proxy) · [Kiểm tra proxy](#kiểm-tra-proxy) · [Gán proxy cho nhiều profile](#gán-proxy-cho-nhiều-profile) · [Xoay IP](#xoay-ip) · [Xuất danh sách proxy](#xuất-danh-sách-proxy) · [Múi giờ, ngôn ngữ và vị trí theo proxy](#múi-giờ-ngôn-ngữ-và-vị-trí-theo-proxy) · [Tránh lộ IP thật](#tránh-lộ-ip-thật) · [Chặn mở profile khi không có proxy](#chặn-mở-profile-khi-không-có-proxy)
 7. [Extension](#7-extension)
    - [Thêm extension vào kho](#thêm-extension-vào-kho) · [Gán extension cho profile hoặc nhóm](#gán-extension-cho-profile-hoặc-nhóm) · [Cập nhật extension](#cập-nhật-extension) · [Extension có thể làm lộ IP](#extension-có-thể-làm-lộ-ip) · [Giới hạn theo nhân](#giới-hạn-theo-nhân)
 8. [Cookie và dữ liệu trang](#8-cookie-và-dữ-liệu-trang)
@@ -90,7 +90,7 @@ Tải bộ cài ở trang phát hành (Releases) của Camou Manager:
 
 | Máy của bạn | File cần tải | Ghi chú |
 |---|---|---|
-| Windows 64-bit | File có đuôi `-setup.exe` | Cài cho tài khoản Windows đang dùng, không cần quyền quản trị. Trình cài có tiếng Việt và tiếng Anh. |
+| Windows 64-bit | File có đuôi `-setup.exe` | Cài cho tài khoản Windows đang dùng, không cần quyền quản trị. Trình cài có đủ 11 ngôn ngữ của ứng dụng. |
 | Windows 64-bit, cài qua công cụ quản lý máy | File `.msi` | |
 | macOS 13.5 trở lên, chip Apple (M1, M2…) | File `.dmg` bản Apple Silicon | |
 | macOS 13.5 trở lên, chip Intel | File `.dmg` bản Intel | |
@@ -143,7 +143,7 @@ Lưu ý về sandbox trên Ubuntu 23.10 trở lên. Sandbox là lớp cách ly t
 
 Lần đầu mở, hộp thoại "Chào mừng đến Camou Manager" dẫn bạn qua 4 bước:
 
-1. **Chọn ngôn ngữ** (Tiếng Việt hoặc English) và **Chọn giao diện** (**Theo hệ thống**, **Sáng**, **Tối**).
+1. **Chọn ngôn ngữ** (11 ngôn ngữ, chọn sẵn theo ngôn ngữ của máy, xem [Đổi ngôn ngữ](#đổi-ngôn-ngữ)) và **Chọn giao diện** (**Theo hệ thống**, **Sáng**, **Tối**).
 2. Giới thiệu hai nhân trình duyệt.
 3. Thao tác nhanh: bảng lệnh mở bằng Ctrl+K.
 4. Chạy ngầm ở khay hệ thống.
@@ -210,6 +210,7 @@ Nhấn Ctrl+K ở bất cứ đâu, hoặc bấm ô "Tìm lệnh…". Gõ vài c
 - **Đi tới**: các trang của ứng dụng.
 - **Thao tác**: **Tạo profile mới**, **Đổi sáng/tối**, **Thu gọn/mở rộng thanh bên**, **Phóng to giao diện**, **Thu nhỏ giao diện**, **Cỡ giao diện mặc định**.
 - **Ứng dụng**: **Kiểm tra cập nhật**, **Xuất báo cáo lỗi**, **Mở thư mục dữ liệu**, **Xem có gì mới**, **Xem lại hướng dẫn**, **Ẩn xuống khay**, **Thoát ứng dụng**.
+- **Ngôn ngữ**: chỉ hiện khi đã gõ chữ. Gõ tên ngôn ngữ (bằng chính ngôn ngữ đó, như "Deutsch", hoặc tên tiếng Anh, như "German") rồi Enter để đổi ngay.
 
 ### Đổi phím tắt
 
@@ -230,7 +231,18 @@ Phím tắt phải có Ctrl (⌘ trên macOS) hoặc Alt đi kèm; riêng F1 đ�
 
 ### Đổi ngôn ngữ
 
-**Cài đặt** → **Chung** → **Ngôn ngữ**: Tiếng Việt hoặc English. Ngôn ngữ áp dụng cho giao diện và menu ở khay hệ thống.
+**Cài đặt** → **Chung** → **Ngôn ngữ**: chọn một trong 11 ngôn ngữ, mỗi ngôn ngữ ghi bằng chính tiếng của nó: Tiếng Việt, English, Deutsch (Đức), Español (Tây Ban Nha), Français (Pháp), 日本語 (Nhật), 한국어 (Hàn), Português (Brasil), Русский (Nga), Türkçe (Thổ Nhĩ Kỳ), 简体中文 (Trung giản thể). Giao diện đổi ngay, không cần mở lại ứng dụng.
+
+Ngôn ngữ áp dụng cho giao diện, menu ở khay hệ thống, tin báo khi lịch chạy xong (Slack, Telegram, webhook), cách ghi ngày giờ và số (ví dụ 23.12.2026 với tiếng Đức, 2026/12/23 với tiếng Nhật), thứ tự xếp tên profile, và tên, mô tả extension khi extension có bản dịch.
+
+Cách khác: nhấn Ctrl+K rồi gõ tên ngôn ngữ, hoặc chọn ở bước đầu của hộp chào mừng. Lỡ chọn nhầm một tiếng không đọc được: ô chọn luôn ghi tên các ngôn ngữ bằng chính tiếng của chúng, nên vẫn tìm lại được "Tiếng Việt" (hoặc nhấn Ctrl+K, gõ "Tiếng Việt" rồi Enter).
+
+Lần đầu mở, ứng dụng chọn sẵn ngôn ngữ theo máy: máy dùng một trong 11 ngôn ngữ trên thì theo ngôn ngữ đó (máy tiếng Đức mở bằng tiếng Đức, máy tiếng Anh mở bằng tiếng Anh); máy dùng ngôn ngữ khác (tiếng Ý, tiếng Thái…) thì dùng tiếng Anh; không đọc được ngôn ngữ của máy thì dùng tiếng Việt. Bản đã cài từ trước giữ nguyên ngôn ngữ đang dùng.
+
+Vài điều cần biết:
+
+- Tiếng Bồ Đào Nha là bản Brasil, tiếng Trung là chữ giản thể; máy đặt tiếng Bồ Đào Nha (Bồ Đào Nha) hay tiếng Trung phồn thể cũng được chọn sẵn hai bản này.
+- Tên trạng thái có sẵn (Mới, Đang dùng, Đang nuôi, Bị khóa) được đặt theo ngôn ngữ lúc mở ứng dụng lần đầu và không tự đổi khi đổi ngôn ngữ sau đó; muốn đổi thì sửa tên trạng thái như bình thường.
 
 ### Khay hệ thống và chạy ngầm
 
@@ -540,15 +552,23 @@ Menu **Thêm** (hoặc mũi tên cạnh **Tạo profile**) → **Nhập từ tr�
 Thẻ **Trình duyệt trên máy**: ứng dụng tìm Chrome, Edge, Brave, Chromium và Firefox trên máy (bấm **Làm mới** để tìm lại). Mỗi profile trình duyệt được chọn thành một profile mới, có vân tay mới.
 
 1. Đóng trình duyệt gốc trước khi nhập.
-2. Tích các profile trình duyệt muốn nhập; chọn **Chép cookie (giữ đăng nhập)** và/hoặc **Chép bookmark**.
+2. Tích các profile trình duyệt muốn nhập; chọn **Chép cookie (giữ đăng nhập)**, **Chép bookmark** và/hoặc **Mật khẩu đã lưu** (mặc định không tích).
 3. Chọn **Nhân trình duyệt** (**Theo trình duyệt gốc** hoặc một nhân cố định) và nhóm, rồi bấm nút nhập.
-4. Cookie và bookmark được nạp ở lần mở đầu tiên của profile mới.
+4. Cookie và bookmark được nạp ở lần mở đầu tiên của profile mới. Mật khẩu được ghi ngay vào profile mới.
+5. Khi có nhập mật khẩu, hộp thoại hiện **Kết quả nhập**: mỗi profile một dòng, ví dụ "Mật khẩu: đã nhập 12, bỏ qua 2" kèm lý do bỏ qua. Bấm **Đóng**.
+
+Về mật khẩu đã lưu:
+
+- Nhập được từ Chrome, Edge, Brave, Chromium và Firefox, sang cả hai nhân (Camouwolf và Camoucat). Trang web mở trong profile mới sẽ tự điền tên đăng nhập và mật khẩu như ở trình duyệt gốc.
+- Mật khẩu được giải mã ngay trên máy này rồi ghi thẳng vào profile mới, mã hóa theo cách trình duyệt của profile đó. Chúng không đi qua file tạm, nhật ký hay lịch sử (lịch sử chỉ ghi số lượng). Profile đặt mật khẩu có mã hóa dữ liệu thì mật khẩu được mã hóa cùng dữ liệu.
+- Profile Camoucat có mật khẩu đã lưu thì trình quản lý mật khẩu của Firefox được bật (để tự điền); profile không có mật khẩu vẫn tắt như trước.
+- Lý do bỏ qua thường gặp: Chrome 127 trở lên trên Windows khóa mật khẩu theo ứng dụng (v20), chỉ Chrome mở được; keyring của Linux đang khóa và bạn không mở khóa; không lấy được khóa từ kho khóa của hệ thống (keyring, Keychain); Firefox đặt mật khẩu chính (Primary Password); mục không phải đăng nhập trang web (ứng dụng Android, đăng nhập liên kết).
 
 Giới hạn:
 
-- Trên macOS, máy sẽ hỏi quyền đọc Keychain để giải mã cookie.
+- Trên macOS, máy sẽ hỏi quyền đọc Keychain để giải mã cookie và mật khẩu. Trên Linux, nếu keyring (GNOME Keyring, KWallet) đang khóa, hệ thống hỏi mật khẩu để mở khóa.
 - Chrome trên Windows (bản 127 trở lên) khóa cookie bằng khóa riêng của nó, không công cụ nào khác đọc được. Bookmark vẫn được chép. Với cookie: trong Chrome, xuất cookie bằng extension như Cookie-Editor, rồi nhập file ở trang **Cookie** ([Nhập cookie](#nhập-cookie)).
-- Cookie chứa phiên đăng nhập: ai mở profile mới cũng dùng được các tài khoản đó.
+- Cookie và mật khẩu cho phép đăng nhập: ai mở profile mới cũng dùng được các tài khoản đó.
 
 Thẻ **File từ công cụ khác**: file CSV, TSV, TXT hoặc JSON xuất từ AdsPower, Dolphin, GoLogin, Multilogin… Dòng đầu là tên cột: tên, proxy, cookie, ghi chú, thẻ, nhóm, user agent, trang mở.
 
@@ -649,20 +669,40 @@ Thẻ **Riêng tư** trong form profile:
 |---|---|---|
 | HTTP, HTTPS, SOCKS4, SOCKS5 | `socks5://user:pass@1.2.3.4:1080`, `1.2.3.4:8080:user:pass`… | Có tên đăng nhập và mật khẩu; dùng được cho cả hai nhân |
 | Link V2Ray/Xray | `vmess://`, `vless://`, `trojan://`, `ss://` | Chạy qua Xray-core (ứng dụng tự tải lần đầu cần) |
+| Link Hysteria2 | `hysteria2://`, `hy2://` | Chạy qua Xray-core như link V2Ray, trên QUIC nên đi được cả UDP. Xem [Link Hysteria2](#link-hysteria2) |
 | WireGuard | File `.conf` của nhà cung cấp VPN | Chạy trong Xray-core, đi được cả UDP |
 | AmneziaWG | File `.conf` | Chạy qua wireproxy-awg, chỉ đi được TCP: trang web sẽ thấy như mạng chặn UDP |
 
 Mọi proxy đều đi qua một proxy trung gian chạy trên máy bạn (mỗi profile một cổng riêng), nhờ đó ứng dụng đếm được lưu lượng và đổi IP được trong lúc trình duyệt đang mở.
 
-UDP (dùng cho WebRTC và HTTP/3) đi được qua proxy SOCKS5 có hỗ trợ UDP, link V2Ray và WireGuard. Với proxy HTTP và AmneziaWG, trang web thấy như đang sau tường lửa chặn UDP.
+UDP (dùng cho WebRTC và HTTP/3) đi được qua proxy SOCKS5 có hỗ trợ UDP, link V2Ray, link Hysteria2 và WireGuard. Với proxy HTTP và AmneziaWG, trang web thấy như đang sau tường lửa chặn UDP. [Kiểm tra proxy](#kiểm-tra-proxy) cho biết từng proxy có UDP hay không.
+
+#### Link Hysteria2
+
+Dán link `hysteria2://` (hoặc `hy2://`) ở mọi nơi nhận link V2Ray: ô **Link** khi **Loại** là **Link V2Ray/Xray**, hộp **Nhập** của trang **Proxy**, ô **Dán proxy**, hay trường `proxy` của API. Ví dụ: `hysteria2://matkhau@hy.example.com:443/?sni=hy.example.com&obfs=salamander&obfs-password=…#Seoul`.
+
+| Phần của link | Ứng dụng làm gì |
+|---|---|
+| Mật khẩu trước `@` (cả dạng `user:pass`) | Dùng để đăng nhập máy chủ |
+| `sni` | Tên máy chủ trong TLS; không có thì lấy tên máy chủ trong link |
+| `pinSHA256` | Ghim chứng chỉ của máy chủ (SHA-256, có hoặc không có dấu `:`) |
+| `insecure=1` | Không làm được: Xray 26 luôn kiểm tra chứng chỉ. Máy chủ có chứng chỉ hợp lệ vẫn chạy bình thường; chứng chỉ tự ký thì link phải có `pinSHA256`. Khi dán link, ứng dụng ghi rõ điều này bằng một dòng cảnh báo màu vàng |
+| `obfs=salamander`, `obfs-password` | Làm nhiễu gói tin bằng salamander. Kiểu làm nhiễu khác bị từ chối |
+| Nhiều cổng hoặc dải cổng (`:443,20000-30000`), `mport`, `hop-interval` | Nhảy cổng (port hopping), tối thiểu 5 giây một lần; dòng trong kho hiện cổng đầu tiên |
+| `alpn` | Đặt ALPN cho TLS |
+| `upmbps`, `downmbps` | Bật chế độ Brutal với băng thông đó (Mbps) |
+| `fastopen`, `lazy` | Bỏ qua (Xray không có tùy chọn tương ứng), có cảnh báo |
+| Phần sau `#` | Tên proxy |
+
+Xuất danh sách giữ nguyên link như khi nhập. Link Hysteria2 dùng được trong nhóm **Luân phiên trong nhóm** như mọi proxy khác.
 
 ### Gắn proxy cho một profile
 
 Trong form profile, thẻ **Proxy**:
 
 1. Chọn nguồn **Proxy**: **Không dùng proxy**, **Đã lưu** (chọn trong **Proxy đã lưu**, tức kho ở trang **Proxy**) hoặc **Nhập tay**.
-2. Nhập tay nhanh: dán cả dòng proxy vào ô **Dán proxy** rồi bấm **Áp dụng**; ứng dụng tự tách **Loại**, **Máy chủ**, **Cổng**, **Tên đăng nhập**, **Mật khẩu**. Với link V2Ray hay VPN, chọn **Loại** là **Link V2Ray/Xray** hoặc **WireGuard / AmneziaWG**, rồi dán **Link** hoặc **Cấu hình** (hay bấm **Từ file…**).
-3. Bấm **Kiểm tra** để thử proxy.
+2. Nhập tay nhanh: dán cả dòng proxy vào ô **Dán proxy** rồi bấm **Áp dụng**; ứng dụng tự tách **Loại**, **Máy chủ**, **Cổng**, **Tên đăng nhập**, **Mật khẩu**. Với link V2Ray, Hysteria2 hay VPN, chọn **Loại** là **Link V2Ray/Xray** hoặc **WireGuard / AmneziaWG**, rồi dán **Link** hoặc **Cấu hình** (hay bấm **Từ file…**). Dưới ô link hiện loại và máy chủ đọc được, kèm cảnh báo màu vàng nếu link đòi điều ứng dụng không làm (ví dụ `insecure=1`).
+3. Bấm **Kiểm tra** để thử proxy. Kết quả có thêm dòng UDP và ý nghĩa của nó với WebRTC của profile này (xem [Kiểm tra proxy](#kiểm-tra-proxy)).
 4. Tùy chọn thêm:
    - **Không qua proxy với**: các host đi thẳng không qua proxy, mỗi dòng một host; `*.example.com` gồm cả tên miền con.
    - **Xoay IP**: xem [Xoay IP](#xoay-ip).
@@ -688,6 +728,7 @@ Trang **Proxy** là kho dùng chung cho mọi profile.
 | host:port@user:pass | `1.2.3.4:8080@user:pass` |
 | kiểu host port user pass | `socks5 1.2.3.4 1080 user pass` |
 | Link V2Ray/Xray | `vless://…`, `vmess://…`, `trojan://…`, `ss://…` |
+| Link Hysteria2 | `hysteria2://…`, `hy2://…` |
 | File `.conf` WireGuard hoặc AmneziaWG | Nhập thành một VPN |
 
 Đặt tên cho proxy: thêm ` # ` và tên ở cuối dòng, ví dụ `user:pass@proxy.example:3128 # Shop A`.
@@ -698,6 +739,10 @@ Thêm từng proxy: **Thêm proxy** → chọn **Proxy**, **Link V2Ray/Xray** ho
 
 - Bấm **Kiểm tra tất cả** trên đầu trang **Proxy**, hoặc **Kiểm tra** ở từng dòng.
 - Việc kiểm tra đi qua chính proxy đó, 8 proxy cùng lúc. Kết quả: sống hay chết, **IP ra**, quốc gia, thành phố, nhà mạng, độ trễ, và **Loại IP**: **Dân cư**, **Di động**, **Datacenter** hoặc **Không rõ**.
+- Cột **UDP**: proxy có mang được UDP (WebRTC, HTTP/3) hay không. Ứng dụng gửi một yêu cầu STUN qua proxy: với SOCKS5 bằng lệnh UDP ASSOCIATE, với link V2Ray, Hysteria2 và WireGuard bằng đường UDP của tunnel. Có UDP thì hiện nhãn **UDP**, kèm IP mà UDP đi ra nếu khác **IP ra**; không có thì hiện **Không** (rê chuột để xem lý do). Proxy HTTP, HTTPS, SOCKS4 và AmneziaWG không bao giờ có UDP.
+- UDP quan trọng với WebRTC: Camouwolf dùng được WebRTC qua proxy chỉ khi proxy có UDP (trang web thấy IP của proxy); không có UDP thì WebRTC như sau tường lửa chặn UDP, IP thật không lộ nhưng gọi video có thể không nối được. Camoucat tắt WebRTC khi dùng proxy, dù proxy có UDP hay không.
+- Máy chủ STUN dùng để kiểm tra: **Cài đặt** → **Trình duyệt và GeoIP** → **Máy chủ STUN để kiểm tra UDP** (dạng host:port; để trống là `stun.l.google.com:19302`).
+- Proxy dạng tunnel không chạy được thì lỗi ghi kèm lý do Xray báo, ví dụ chứng chỉ không khớp `pinSHA256`.
 - Cột trái lọc theo nhóm (**Tất cả proxy**, **Không nhóm**, các nhóm) và theo trạng thái: **Hoạt động**, **Không hoạt động**, **Chưa kiểm tra**. Ô tìm kiếm tìm theo tên, host, IP, quốc gia, nhà mạng.
 - Cột **Hồ sơ** cho biết bao nhiêu profile đang dùng proxy đó.
 - Menu của từng dòng: **Sửa**, **Gán cho hồ sơ…**, **Chuyển nhóm…**, **Sao chép dạng URL**, **Xóa**.
@@ -741,6 +786,24 @@ Khi **Ngôn ngữ**, **Múi giờ** và **Vị trí** để **Tự động**, m�
 - Extension có quyền đổi proxy hoặc WebRTC có thể đưa lưu lượng ra ngoài proxy ([Extension có thể làm lộ IP](#extension-có-thể-làm-lộ-ip)).
 - Bật **Dùng thông tin máy thật** thì vân tay là máy thật của bạn, dù vẫn đi qua proxy.
 - Khi nhập profile từ công cụ khác, dòng có proxy hỏng bị bỏ qua.
+- Muốn chắc không profile nào lỡ chạy bằng IP thật: bật [chặn mở profile khi không có proxy](#chặn-mở-profile-khi-không-có-proxy).
+
+### Chặn mở profile khi không có proxy
+
+**Cài đặt** → **Bảo vệ khi mở profile** → bật **Chặn mở profile khi không có proxy** (mặc định tắt). Khi bật, profile chưa có proxy hoặc VPN sẽ không mở, để không ai lỡ lướt web bằng IP thật của máy. Dưới công tắc có ghi số profile chưa có proxy đang bị chặn (hoặc sẽ bị chặn nếu bật).
+
+- Áp dụng cho mọi cách mở: nút **Mở**, mở hàng loạt, mở link bằng profile, API cục bộ, MCP, trợ lý AI, kịch bản, lịch chạy và robot nuôi cookie.
+- Profile bị chặn báo "Đã chặn mở: profile không có proxy hoặc VPN…", kèm nút **Mở cài đặt proxy** đưa thẳng tới thẻ **Proxy** của profile đó. Khung chi tiết của profile hiện nhãn **Sẽ bị chặn: chưa có proxy**.
+- Danh sách **Không qua proxy với** có dòng gồm mọi trang (như `*` hoặc `*:443`) cũng tính là không có proxy, vì khi đó các trang đi thẳng bằng IP thật.
+- Proxy đã gán nhưng không kết nối được thì profile cũng không mở, với thông báo proxy không phản hồi (như khi tắt chặn): ứng dụng không bao giờ tự chuyển sang mạng thật.
+- **Dùng thông tin máy thật** chỉ là vân tay, không phải IP: profile bật mục này vẫn cần proxy.
+
+Profile cố ý chạy không proxy (ví dụ tài khoản của chính bạn trên máy nhà):
+
+- Một profile: thẻ **Proxy** của profile → bật **Cho phép kết nối trực tiếp**. Nhiều profile một lúc: **Sửa hàng loạt** → **Cho phép kết nối trực tiếp**. Khung chi tiết hiện nhãn **Kết nối trực tiếp**.
+- Cả một nhóm: bấm chuột phải vào nhóm ở thanh bên → **Cho phép mở không cần proxy** (bấm lần nữa để tắt; đang bật thì mục này ghi **Bật**).
+
+Với API cục bộ, profile bị chặn trả mã HTTP 412 kèm `"code": "no_proxy"`; tạo hoặc sửa profile với `"allowDirect": true`, tạo nhóm với `"allowDirect": true` để cho phép chạy thẳng.
 
 ## 7. Extension
 
@@ -995,6 +1058,22 @@ Trò chuyện:
 2. Gõ việc cần làm, nhấn Enter hoặc bấm **Gửi** (Shift+Enter để xuống dòng).
 3. Theo dõi các bước, xem ảnh chụp bằng **Mở ảnh chụp**. Bấm **Dừng** để dừng.
 
+Khi trợ lý hỏi bạn:
+
+- Gặp chỗ chỉ bạn biết (chọn tài khoản nào, có gửi đơn không…), trợ lý dừng lại và hỏi. Trong cuộc trò chuyện hiện khung **Trợ lý cần bạn trả lời** với câu hỏi, các nút câu trả lời gợi ý (nếu có) và ô **Câu trả lời của bạn…**. Bấm một câu gợi ý, hoặc gõ câu trả lời rồi bấm **Trả lời** (Enter); bấm **Bỏ qua** nếu không muốn trả lời. Trợ lý đọc câu trả lời rồi làm tiếp.
+- Trợ lý chờ tối đa thời gian ghi trên khung (mặc định 10 phút). Hết giờ, nó được báo là bạn không trả lời và tự quyết: làm tiếp nếu an toàn, nếu không thì dừng và nói cần gì.
+- Đang ở trang khác hoặc cửa sổ bị ẩn: ứng dụng kêu một tiếng, hiện cửa sổ lên và báo "Trợ lý AI đang hỏi bạn trong …"; bấm **Mở** để tới cuộc trò chuyện đó.
+
+Giành quyền điều khiển profile:
+
+- Khi cần tự tay làm (giải captcha, đăng nhập, nhập mã OTP), bấm **Giành quyền điều khiển “tên profile”** phía trên ô chat khi trợ lý đang chạy (dùng nhiều profile thì chọn **Profile** rồi bấm **Giành quyền điều khiển**), hoặc mở khung chi tiết của profile đang chạy, phần **Quyền điều khiển** → **Giành quyền điều khiển**.
+- Trợ lý cũng có thể tự nhờ bạn, kèm lý do ("Trợ lý nhờ bạn: …"); cửa sổ trình duyệt của profile được đưa lên trước.
+- Thanh **Bạn đang điều khiển “tên profile”** hiện trong cuộc trò chuyện và ở khung chi tiết profile; dòng profile trong danh sách có nhãn **Bạn điều khiển** (hoặc **AI đang chờ bạn** khi trợ lý đang đứng chờ). **Hiện cửa sổ** đưa cửa sổ trình duyệt lên trước; **Xem trong ứng dụng** mở khung xem màn hình (dùng cho profile chạy ẩn).
+- Trong lúc bạn điều khiển, trợ lý dừng trước thao tác trình duyệt tiếp theo trên profile đó (thao tác ấy không được chạy); các ứng dụng dùng MCP bị từ chối thao tác trên profile đó.
+- Xong, gõ **Ghi chú cho trợ lý (không bắt buộc)**, ví dụ "Đã đăng nhập, đừng lưu thẻ", rồi bấm **Trả quyền điều khiển**. Trợ lý nhận ghi chú cùng trang hiện tại và làm tiếp từ đó. Đóng profile cũng trả quyền.
+
+Bấm **Dừng** lúc trợ lý đang hỏi hoặc đang chờ bạn cũng dừng ngay. Khi một lượt trò chuyện kết thúc, câu hỏi còn mở được đóng lại và quyền điều khiển giành trong cuộc trò chuyện đó được trả. Câu hỏi và quyền điều khiển chỉ nằm trong bộ nhớ: tắt ứng dụng là mất. Script cũng xem và trả lời được qua API (xem `sdk/README.md`).
+
 Lưu ý:
 
 - Trợ lý không mua hàng, đăng bài hay xóa gì nếu bạn không yêu cầu rõ, và được dặn bỏ qua mọi lệnh viết trong trang web. Dù vậy, mô hình AI vẫn có thể sai: theo dõi những lần chạy đầu và chỉ cho trợ lý dùng những profile cần thiết.
@@ -1020,7 +1099,7 @@ Nối vào trình duyệt:
 ### SDK và máy chủ MCP
 
 - **SDK**: **Lưu SDK Python…** hoặc **Lưu SDK Node.js…**. Mỗi SDK là một file, không cần cài thêm thư viện: đặt cạnh script rồi import. SDK tự tìm địa chỉ và mã khóa trong file `api.json` mà ứng dụng ghi khi API bật. Bản cầm tay: đặt biến môi trường `CAMOU_MANAGER_DATA` là thư mục `data` của nó, hoặc đặt `CAMOU_API_URL` và `CAMOU_API_TOKEN`. Ví dụ chi tiết ở thư mục `sdk/` trong mã nguồn.
-- **Máy chủ MCP cho trợ lý AI**: **Bật MCP** để Claude Code, Claude Desktop, Cursor, VS Code… điều khiển profile (liệt kê, mở, đọc trang, bấm, gõ, chụp màn hình, chạy kịch bản, lưu dữ liệu vào bảng). Chọn ứng dụng, sao chép đoạn cấu hình và làm theo hướng dẫn hiện kèm. MCP dùng chung địa chỉ và mã khóa với API, nên phải bật API và để Camou Manager mở. Đoạn cấu hình chứa mã khóa: hãy giữ kín.
+- **Máy chủ MCP cho trợ lý AI**: **Bật MCP** để Claude Code, Claude Desktop, Cursor, VS Code… điều khiển profile (liệt kê, mở, đọc trang, bấm, gõ, chụp màn hình, chạy kịch bản, lưu dữ liệu vào bảng). Chọn ứng dụng, sao chép đoạn cấu hình và làm theo hướng dẫn hiện kèm. MCP dùng chung địa chỉ và mã khóa với API, nên phải bật API và để Camou Manager mở. Đoạn cấu hình chứa mã khóa: hãy giữ kín. Agent dùng MCP cũng nhờ bạn giành quyền điều khiển được (bạn trả quyền ở khung chi tiết profile); nó hỏi bạn ngay trong khung chat của nó chứ không qua Camou Manager.
 
 ## 10. Xem trực tiếp, chia sẻ phiên, đồng bộ thao tác
 
@@ -1190,6 +1269,7 @@ Mở bằng **Cài đặt** ở cuối thanh bên (Ctrl+,). Thay đổi được
 | **Trình duyệt mặc định** | Đặt Camou Manager làm trình duyệt mặc định |
 | **Cập nhật** | Phiên bản, kiểm tra và cài bản mới, máy chủ cập nhật |
 | **Trình duyệt và GeoIP** | Nhân mặc định, cập nhật trình duyệt và GeoIP, telemetry, Node.js, GitHub token |
+| **Bảo vệ khi mở profile** | Chặn mở profile khi không có proxy ([mục 6](#chặn-mở-profile-khi-không-có-proxy)) |
 | **Profile, sao lưu và khôi phục** | Thùng rác, số profile mở cùng lúc, sao lưu, khôi phục |
 | **Đồng bộ** | Camou Sync ([mục 11](#11-đồng-bộ-và-team)) |
 | **Bảo mật** | Két mã hóa, ẩn bí mật trong nhật ký, quyền truy cập file |
@@ -1337,6 +1417,7 @@ Trang **Trình duyệt** báo **Bộ máy chưa chạy được**, hoặc dòng 
 | Lỗi vân tay | [Kiểm tra vân tay](#kiểm-tra-vân-tay); nếu cần, **Tạo vân tay mới** |
 | Ổ đĩa gần đầy | Giải phóng ổ đĩa (cần trống ít nhất khoảng 300 MB); xóa dữ liệu không cần ở mục **Dữ liệu** của profile; **Dọn sạch thùng rác** |
 | Proxy không phản hồi, hoặc không tìm thấy địa chỉ proxy | Xem [Proxy chết hoặc không vào được web](#proxy-chết-hoặc-không-vào-được-web) |
+| Đã chặn mở: profile không có proxy hoặc VPN | Bấm **Mở cài đặt proxy** rồi gán proxy, hoặc bật **Cho phép kết nối trực tiếp** nếu profile cố ý chạy không proxy ([Chặn mở profile khi không có proxy](#chặn-mở-profile-khi-không-có-proxy)) |
 | Profile đang khóa | Bấm **Mở khóa**, nhập mật khẩu |
 | Profile đang mở trên máy khác | Xem [Profile đang mở trên máy khác](#profile-đang-mở-trên-máy-khác) |
 | Trình duyệt bị đóng bất thường hoặc không phản hồi | Bấm **Buộc dừng** nếu cần, mở lại; xem **Lịch sử hoạt động** và **Nhật ký** |

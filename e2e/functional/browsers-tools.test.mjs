@@ -115,7 +115,7 @@ describe("status and update check", { timeout: 300_000 }, () => {
     await assert.rejects(app.engine("tools.install", { tool: "openvpn" }), /unknown tool: openvpn/);
   });
 
-  it("'Check for updates' finds the latest releases and says the tools are up to date", async () => {
+  it("'Check for updates' finds the latest releases and says which tools are up to date", async () => {
     const s = await status(true);
     assert.equal(s.xray.latest, tags.xray);
     assert.equal(s.wireproxy.latest, tags.wireproxy);
@@ -125,7 +125,15 @@ describe("status and update check", { timeout: 300_000 }, () => {
       await app.session.run(`const b = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === "Check for updates"); if (!b) return false; b.click(); return true;`),
       "the card's 'Check for updates' button",
     );
-    await waitUntil(async () => /Up to date/.test((await rowText("Xray-core")) ?? "") && /Up to date/.test((await rowText("wireproxy-awg")) ?? ""), "'Up to date' on both rows", 20_000);
+    // The seed holds fixed versions; a release published since must show as
+    // "<version> is out", the rest as "Up to date".
+    const expect = (installed, latest) => (installed === latest ? /Up to date/ : new RegExp(`${latest.replace(/\./g, "\\.")} is out`));
+    const want = { "Xray-core": expect("v26.11.9", tags.xray), "wireproxy-awg": expect("v1.0.18", tags.wireproxy) };
+    await waitUntil(
+      async () => want["Xray-core"].test((await rowText("Xray-core")) ?? "") && want["wireproxy-awg"].test((await rowText("wireproxy-awg")) ?? ""),
+      `${want["Xray-core"]} and ${want["wireproxy-awg"]} on the rows`,
+      20_000,
+    );
     assert.match(await rowText("Xray-core"), /v26\.11\.9, installed/);
   });
 });

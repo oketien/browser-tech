@@ -3,6 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ExternalLink, FileUp, FolderOpen, Loader2, Plus, Search, Star, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { localeOf } from "@/lib/languages";
 import { ProfileMultiPicker, useProfileList } from "@/components/cookies/ProfilePickers";
 import { EngineTag, ExtIcon, RiskBadge, RiskList } from "@/components/extensions/ExtIcon";
 import { Badge, Button, Checkbox, cx, Dialog, Input, Segmented, Select } from "@/components/ui";
@@ -160,7 +161,7 @@ export function AddExtensionDialog({ onClose, onAdded }: { onClose: () => void; 
                         </div>
                         <div className="flex items-center gap-3 text-xs text-muted">
                           <span className="inline-flex items-center gap-1">
-                            <Users size={11} /> {compact(r.users, i18n.language)}
+                            <Users size={11} /> {compact(r.users, localeOf(i18n.language))}
                           </span>
                           {r.rating != null && (
                             <span className="inline-flex items-center gap-1">
@@ -409,7 +410,7 @@ export function ExtensionDetailsDialog({ ext, onClose }: { ext: Extension; onClo
   const { t, i18n } = useTranslation();
   const groups = useProfiles((s) => s.library.groups);
   const profiles = useProfileList().filter((p) => p.extensions?.includes(ext.id));
-  const when = (s: string | null) => (s ? new Date(s).toLocaleString(i18n.language) : "—");
+  const when = (s: string | null) => (s ? new Date(s).toLocaleString(localeOf(i18n.language)) : "—");
   const row = (label: string, value: React.ReactNode) => (
     <div className="grid grid-cols-[9rem_1fr] gap-3 py-1 text-sm">
       <span className="text-muted">{label}</span>

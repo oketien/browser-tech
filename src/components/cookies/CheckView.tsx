@@ -6,6 +6,7 @@ import { FolderDown, Play, Search } from "lucide-react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { locale } from "@/lib/i18n";
 import { Badge, Button, Checkbox, cx, Input, Select } from "@/components/ui";
 import { cookiesApi, type CookieFormat, dateOf, relative, type Site, useCookieCheck } from "@/lib/cookies";
 import { errorMessage } from "@/lib/ipc";
@@ -88,7 +89,7 @@ export function CheckView({ onOpen }: { onOpen: (id: string) => void }) {
           <Play size={14} />
           {running && progress ? t("cookies.check.running", progress) : t("cookies.check.run")}
         </Button>
-        <span className="text-xs text-muted">{at ? t("cookies.check.at", { when: new Date(at).toLocaleTimeString() }) : t("cookies.check.hint")}</span>
+        <span className="text-xs text-muted">{at ? t("cookies.check.at", { when: new Date(at).toLocaleTimeString(locale()) }) : t("cookies.check.hint")}</span>
         <span className="ml-auto" />
         <Select
           value={soonDays}

@@ -3,9 +3,9 @@
 //! kind of address), and handed out to profiles. Kept in proxies.json next to
 //! library.json; a profile refers to one by id and keeps a copy of it, so a
 //! deleted proxy leaves its profiles with the same settings, never with none.
-//! Besides plain proxies it keeps tunnels (59, 60): V2Ray-family share links,
-//! run by Xray, and WireGuard or AmneziaWG configs; the engine reads them
-//! (proxy.describe), so there is one parser.
+//! Besides plain proxies it keeps tunnels (59, 60): V2Ray-family and
+//! Hysteria2 share links, run by Xray, and WireGuard or AmneziaWG configs; the
+//! engine reads them (proxy.describe), so there is one parser.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ use crate::{engine, paths};
 pub const CHANGED_EVENT: &str = "proxies://changed";
 pub const CHECK_EVENT: &str = "proxies://check";
 const KINDS: &[&str] = &["http", "https", "socks4", "socks5"];
-const SHARE_LINKS: &[&str] = &["vmess", "vless", "trojan", "ss"];
+const SHARE_LINKS: &[&str] = &["vmess", "vless", "trojan", "ss", "hysteria2", "hy2"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -589,6 +589,12 @@ pub fn export_file(ids: &[String], format: &str, path: &str) -> Result<usize> {
 
 /* ------------------------------------------------------------ checks */
 
+/// What the engine's proxy.check gets for one proxy: with the UDP check,
+/// through the STUN server Settings name (the engine's default when none).
+fn check_params(hop: Value, lookup: bool) -> Value {
+  json!({ "proxy": hop, "lookup": lookup, "udp": true, "stun": crate::settings::get().proxy_check_stun })
+}
+
 /// Checks proxies, several at once; each result is sent as it comes and saved.
 pub async fn check(ids: Vec<String>, lookup: bool) -> Result<Value> {
   let entries: Vec<ProxyEntry> = PROXIES.read().iter().filter(|e| ids.contains(&e.id)).cloned().collect();
@@ -600,7 +606,7 @@ pub async fn check(ids: Vec<String>, lookup: bool) -> Result<Value> {
     let sem = sem.clone();
     set.spawn(async move {
       let _permit = sem.acquire_owned().await;
-      let params = json!({ "proxy": e.upstream(), "lookup": lookup });
+      let params = check_params(e.upstream(), lookup);
       let result = engine::get()
         .call("proxy.check", params, Duration::from_secs(60))
         .await
@@ -637,7 +643,7 @@ pub async fn check_one(ps: &ProxySettings, lookup: bool) -> Result<Value> {
   clean(&mut e)?;
   let hop = e.upstream();
   ensure_tools([&hop]).await?;
-  engine::get().call("proxy.check", json!({ "proxy": hop, "lookup": lookup }), Duration::from_secs(60)).await.map_err(|e| anyhow::anyhow!(e))
+  engine::get().call("proxy.check", check_params(hop, lookup), Duration::from_secs(60)).await.map_err(|e| anyhow::anyhow!(e))
 }
 
 /// What the app shows for a link or config before it is saved.
@@ -788,6 +794,20 @@ mod tests {
     let l = parse_line("vless://id@h.example:443?type=ws#Tokyo", "http").unwrap();
     assert_eq!((l.kind.as_str(), l.config.as_str()), ("xray", "vless://id@h.example:443?type=ws#Tokyo"));
     assert_eq!(parse_line("SS://abc@h:1", "http").map(|e| e.kind), Some("xray".into()));
+    // Hysteria2, in both spellings, with a port list a plain proxy line would misread.
+    for link in ["hysteria2://pw@hy.example:443,20000-30000/?obfs=salamander&obfs-password=x#HK", "HY2://pw@hy.example:443#HK"] {
+      let l = parse_line(link, "http").unwrap();
+      assert_eq!((l.kind.as_str(), l.config.as_str(), l.host.as_str()), ("xray", link, ""), "{link}");
+    }
+  }
+
+  #[test]
+  fn tunnels_export_as_their_link() {
+    let e = ProxyEntry { id: "a".into(), kind: "xray".into(), host: "hy.example".into(), port: 443, config: "hy2://pw@hy.example:443#HK".into(), ..Default::default() };
+    PROXIES.write().push(e);
+    assert_eq!(export(&["a".into()], "url"), "hy2://pw@hy.example:443#HK");
+    assert_eq!(export(&["a".into()], "colon"), "hy2://pw@hy.example:443#HK");
+    PROXIES.write().retain(|e| e.id != "a");
   }
 
   #[test]

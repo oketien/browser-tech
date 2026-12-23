@@ -1,8 +1,11 @@
 //! New profiles from elsewhere (34): a browser profile on this machine
-//! (Chrome, Edge, Brave, Chromium, Firefox) with its cookies and bookmarks,
-//! or a list another antidetect tool exported (CSV, TSV, TXT, JSON). The
-//! engine reads them (transfer.ts); the cookies and bookmarks wait in the new
-//! profile's data folder until its first launch adds them.
+//! (Chrome, Edge, Brave, Chromium, Firefox) with its cookies, bookmarks and
+//! saved passwords, or a list another antidetect tool exported (CSV, TSV,
+//! TXT, JSON). The engine reads them (transfer.ts); the cookies and bookmarks
+//! wait in the new profile's data folder until its first launch adds them.
+//! Saved passwords never pass through here: the engine (logins.ts) reads them
+//! and writes them straight into the new profile's browser files, encrypted
+//! the way that browser keeps them, and answers with counts.
 
 use std::time::Duration;
 
@@ -11,7 +14,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::library::Group;
-use super::{create, log_history, mutate_library, queue_import, CreateInput, ProfileSettings, ProxySettings, ENGINES};
+use super::{
+  coded, create, data_dir, get, key_of, log_history, mutate_library, profile_dir, queue_import, seal_data, unseal_data, CreateInput, ProfileSettings, ProxySettings,
+  ENGINES,
+};
 use crate::engine;
 
 /// Browser profiles found on this machine.
@@ -27,6 +33,8 @@ pub struct BrowserImport {
   pub engine: String,
   pub cookies: bool,
   pub bookmarks: bool,
+  /// Saved passwords (logins).
+  pub logins: bool,
   pub group_id: Option<String>,
   pub tags: Vec<String>,
 }
@@ -83,13 +91,51 @@ pub async fn from_browsers(input: BrowserImport) -> Result<Value> {
       Ok(id) => {
         let (cookies, bookmarks) = queue_import(&id, &harvest).unwrap_or((0, 0));
         let warnings = harvest.get("warnings").cloned().unwrap_or_else(|| json!([]));
-        log_history(&id, "imported_from", json!({ "source": label, "cookies": cookies, "bookmarks": bookmarks, "warnings": warnings }));
-        results.push(json!({ "key": key, "name": label, "id": id, "cookies": cookies, "bookmarks": bookmarks, "warnings": warnings }));
+        let mut result = json!({ "key": key, "name": label, "id": id, "cookies": cookies, "bookmarks": bookmarks, "warnings": warnings });
+        let mut history = json!({ "source": label, "cookies": cookies, "bookmarks": bookmarks, "warnings": warnings });
+        if input.logins && src["logins"] == json!(true) {
+          let engine_id = get(&id).map(|p| p.engine).unwrap_or_default();
+          match import_logins(&id, key, &engine_id).await {
+            Ok(r) => {
+              // Counts only: the passwords themselves stay in the browser's files.
+              result["logins"] = r["imported"].clone();
+              result["loginsSkipped"] = r["skipped"].clone();
+              result["loginsReasons"] = r["reasons"].clone();
+              history["logins"] = r["imported"].clone();
+              history["loginsSkipped"] = r["skipped"].clone();
+            }
+            Err(e) => {
+              tracing::warn!(profile = id, "could not import the saved passwords: {e:#}");
+              result["loginsError"] = json!(e.to_string());
+              history["loginsError"] = json!(e.to_string());
+            }
+          }
+        }
+        log_history(&id, "imported_from", history);
+        results.push(result);
       }
       Err(e) => results.push(json!({ "key": key, "name": label, "error": e.to_string() })),
     }
   }
   Ok(json!({ "results": results }))
+}
+
+/// Saved passwords from a source into a new profile's (closed) browser data,
+/// unsealed for the moment when the profile keeps its data encrypted.
+/// Returns the engine's counts: {imported, skipped, reasons}.
+async fn import_logins(id: &str, key: &str, engine_id: &str) -> Result<Value> {
+  let p = get(id)?;
+  let secret = key_of(id);
+  if profile_dir(id).join("data.sealed").is_file() {
+    unseal_data(id, secret.as_ref().ok_or_else(|| coded("locked", "unlock the profile first"))?)?;
+  }
+  let params = json!({ "key": key, "engine": engine_id, "dir": data_dir(id) });
+  // macOS asks for keychain access, a Linux keyring may ask to be unlocked: give the user time.
+  let reply = engine::get().call_coded("logins.importSource", params, Duration::from_secs(240)).await;
+  if let (true, Some(k)) = (p.lock.as_ref().is_some_and(|l| l.encrypt_data), secret) {
+    seal_data(id, &k)?;
+  }
+  reply.map_err(|(code, message)| coded(&code, message))
 }
 
 async fn create_one(settings: ProfileSettings) -> Result<String> {
@@ -230,4 +276,18 @@ pub async fn from_file(input: FileImport) -> Result<Value> {
     }
   }
   Ok(json!({ "ids": ids, "failed": failed, "total": parsed["total"] }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn browser_import_reads_the_saved_passwords_choice() {
+    let picked: BrowserImport = serde_json::from_value(json!({ "keys": ["k"], "engine": "auto", "cookies": true, "logins": true })).unwrap();
+    assert!(picked.logins && picked.cookies && !picked.bookmarks);
+    // A caller that does not send the choice (an older window) imports no passwords.
+    let older: BrowserImport = serde_json::from_value(json!({ "keys": ["k"], "cookies": true, "bookmarks": true })).unwrap();
+    assert!(!older.logins);
+  }
 }

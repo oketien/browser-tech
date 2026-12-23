@@ -43,6 +43,7 @@ pub const ROUTES: &[(&str, &str)] = &[
   ("POST", "/api/v1/groups"),
   ("GET", "/api/v1/proxies"),
   ("POST", "/api/v1/proxies"),
+  ("POST", "/api/v1/proxies/check"),
   ("GET", "/api/v1/extensions"),
   ("GET", "/api/v1/recipes"),
   ("POST", "/api/v1/recipes"),
@@ -59,6 +60,10 @@ pub const ROUTES: &[(&str, &str)] = &[
   ("DELETE", "/api/v1/tables/{id}"),
   ("GET", "/api/v1/tasks"),
   ("POST", "/api/v1/tasks/{id}/run"),
+  ("GET", "/api/v1/agent/handoff"),
+  ("POST", "/api/v1/agent/questions/{id}/answer"),
+  ("POST", "/api/v1/profiles/{id}/take-control"),
+  ("POST", "/api/v1/profiles/{id}/return-control"),
 ];
 
 pub fn router(ctx: Arc<Ctx>) -> Router {
@@ -80,6 +85,7 @@ pub fn router(ctx: Arc<Ctx>) -> Router {
     .route("/api/v1/stop-all", post(stop_all))
     .route("/api/v1/groups", get(groups).post(create_group))
     .route("/api/v1/proxies", get(list_proxies).post(create_proxy))
+    .route("/api/v1/proxies/check", post(check_proxies))
     .route("/api/v1/extensions", get(list_extensions))
     .route("/api/v1/recipes", get(list_recipes).post(create_recipe))
     .route("/api/v1/recipes/{id}", get(get_recipe).patch(patch_recipe).delete(delete_recipe))
@@ -92,6 +98,10 @@ pub fn router(ctx: Arc<Ctx>) -> Router {
     .route("/api/v1/tables/{id}", axum::routing::delete(delete_table))
     .route("/api/v1/tasks", get(list_tasks))
     .route("/api/v1/tasks/{id}/run", post(run_task))
+    .route("/api/v1/agent/handoff", get(agent_handoff))
+    .route("/api/v1/agent/questions/{id}/answer", post(answer_question))
+    .route("/api/v1/profiles/{id}/take-control", post(take_control))
+    .route("/api/v1/profiles/{id}/return-control", post(return_control))
     .route("/mcp", post(super::mcp::handle).get(super::mcp::no_stream).delete(super::mcp::no_stream))
     // After the routes: it applies to those already added.
     .method_not_allowed_fallback(method_not_allowed)
@@ -419,7 +429,7 @@ async fn groups() -> ApiResult {
 async fn create_group(b: Bytes) -> ApiResult {
   let b = body(&b)?;
   let input: profiles::commands::GroupInput =
-    serde_json::from_value(json!({ "name": b["name"], "color": b["color"] })).map_err(|e| ApiError::bad(e.to_string()))?;
+    serde_json::from_value(json!({ "name": b["name"], "color": b["color"], "allowDirect": b["allowDirect"] })).map_err(|e| ApiError::bad(e.to_string()))?;
   Ok(Json(json!(profiles::commands::groups_save(input)?)))
 }
 
@@ -442,6 +452,25 @@ async fn create_proxy(b: Bytes) -> ApiResult {
   Ok(Json(json!(proxies::save_entry(entry).await?)))
 }
 
+/// {ids?: [...], lookup?: true}: checks those proxies (all without ids) and
+/// returns each one's result, as kept on it: alive, exit IP and place,
+/// latency, and whether it carries UDP (udp, udpIp, udpError).
+async fn check_proxies(b: Bytes) -> ApiResult {
+  let b = body(&b)?;
+  let ids: Vec<String> = match b.get("ids") {
+    None | Some(Value::Null) => proxies::list().iter().filter_map(|p| p["id"].as_str().map(str::to_string)).collect(),
+    Some(v) => serde_json::from_value(v.clone()).map_err(|_| ApiError::bad("ids must be a list of proxy ids"))?,
+  };
+  let lookup = b.get("lookup").and_then(Value::as_bool).unwrap_or(true);
+  let summary = proxies::check(ids.clone(), lookup).await?;
+  let items: Vec<Value> = ids
+    .iter()
+    .filter_map(|id| proxies::get(id))
+    .map(|e| json!({ "id": e.id, "name": e.name, "kind": e.kind, "host": e.host, "port": e.port, "check": e.check }))
+    .collect();
+  Ok(Json(json!({ "total": summary["total"], "alive": summary["alive"], "items": items })))
+}
+
 async fn list_extensions() -> ApiResult {
   Ok(Json(json!({ "items": extensions::list() })))
 }
@@ -449,7 +478,7 @@ async fn list_extensions() -> ApiResult {
 
 /* ------------------------------------------------------------ automation */
 
-use crate::automation::{recipes, runs, tables, tasks};
+use crate::automation::{handoff, recipes, runs, tables, tasks};
 
 fn recipe_summary(r: &recipes::Recipe) -> Value {
   json!({
@@ -604,6 +633,37 @@ async fn delete_table(Path(id): Path<String>) -> ApiResult {
 
 async fn list_tasks() -> ApiResult {
   Ok(Json(tasks::list()))
+}
+
+/* ------------------------------------------------------------ the user in the agent's loop */
+
+/// The questions AI agents wait on, and the profiles the user has taken over.
+async fn agent_handoff() -> ApiResult {
+  Ok(Json(handoff::view()))
+}
+
+/// {"answer": "…"} or {"dismiss": true}.
+async fn answer_question(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let b = body(&b)?;
+  handoff::answer(&id, b["answer"].as_str(), b["dismiss"] == json!(true)).await?;
+  Ok(Json(json!({ "answered": id })))
+}
+
+/// The user (a script on their behalf) takes a running profile: agents using it wait, MCP clients are refused.
+async fn take_control(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let b = body(&b)?;
+  profiles::get(&id)?;
+  let t = handoff::TakeOver { by: "user".into(), source: "user".into(), reason: b["reason"].as_str().unwrap_or("").to_string(), chat: None };
+  let h = handoff::take_over(&id, t).await?;
+  Ok(Json(serde_json::to_value(h).unwrap_or_default()))
+}
+
+/// Gives a profile back to the agents, with {"note": "…"} for them.
+async fn return_control(Path(id): Path<String>, b: Bytes) -> ApiResult {
+  let b = body(&b)?;
+  profiles::get(&id)?;
+  let h = handoff::give_back_profile(&id, b["note"].as_str()).await?;
+  Ok(Json(json!({ "returned": h.profile_id, "holdId": h.id })))
 }
 
 /// A recipe task answers with its run (GET /runs/{id} follows it); an AI agent

@@ -81,6 +81,11 @@ before(async () => {
   app = path.join(work, exe);
   fs.copyFileSync(built, app);
   fs.chmodSync(app, 0o755);
+  // A first start speaks the system's language (an English Windows runner
+  // would get English); these steps click Vietnamese labels, so the data
+  // folder starts with only that choice made.
+  fs.mkdirSync(path.join(work, "data"), { recursive: true });
+  fs.writeFileSync(path.join(work, "data", "settings.json"), JSON.stringify({ language: "vi" }));
   logFile = path.join(work, "driver.log");
   const log = fs.openSync(logFile, "w");
   const args = ["--port", String(port)];

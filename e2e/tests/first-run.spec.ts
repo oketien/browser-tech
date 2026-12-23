@@ -8,7 +8,7 @@ test.describe("the first start", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Chào mừng đến Camou Manager" })).toBeVisible();
     // The language and theme chosen on the first step apply at once.
-    await dialog.getByRole("button", { name: "English" }).click();
+    await dialog.getByRole("combobox", { name: "Chọn ngôn ngữ" }).selectOption({ label: "English" });
     await expect(dialog.getByRole("heading", { name: "Welcome to Camou Manager" })).toBeVisible();
     await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByRole("button", { name: "Next" }).click();

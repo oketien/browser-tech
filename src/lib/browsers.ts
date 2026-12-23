@@ -4,6 +4,7 @@
  */
 import { create } from "zustand";
 import i18n from "@/lib/i18n";
+import { localeOf } from "@/lib/languages";
 import {
   type BrowserJobEvent,
   type EngineEvent,
@@ -233,7 +234,7 @@ export function formatBytes(n: number | null | undefined): string {
 export function formatDate(iso: string | null | undefined, lang: string): string {
   if (!iso) return "—";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(lang === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium" });
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(localeOf(lang), { dateStyle: "medium" });
 }
 
 /** The build new profiles of `engine` use: the chosen default, else the newest installed. */

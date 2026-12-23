@@ -229,6 +229,9 @@ pub struct GroupInput {
   /// For a new group: the team it is a folder of (J2).
   #[serde(default)]
   pub team: Option<String>,
+  /// Let its profiles open without a proxy under the launch guard; absent: unchanged.
+  #[serde(default)]
+  pub allow_direct: Option<bool>,
 }
 
 #[tauri::command]
@@ -249,6 +252,9 @@ pub fn groups_save(input: GroupInput) -> CmdResult<Group> {
         if let Some(c) = input.color {
           g.color = c;
         }
+        if let Some(a) = input.allow_direct {
+          g.allow_direct = a;
+        }
         g.clone()
       }
       None => {
@@ -258,6 +264,7 @@ pub fn groups_save(input: GroupInput) -> CmdResult<Group> {
           color: input.color.unwrap_or_else(|| super::library::PALETTE[lib.groups.len() % super::library::PALETTE.len()].into()),
           order: lib.next_order(),
           team: input.team.clone(),
+          allow_direct: input.allow_direct.unwrap_or(false),
           ..Default::default()
         };
         lib.groups.push(g.clone());

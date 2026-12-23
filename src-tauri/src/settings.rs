@@ -27,7 +27,8 @@ pub enum Theme {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-  /// "vi" or "en".
+  /// One of i18n::LANGUAGES ("vi", "en", "de"…). A fresh install starts in
+  /// the system's (i18n::from_system); a file without one keeps "vi".
   pub language: String,
   pub theme: Theme,
   /// Accent colour as #rrggbb.
@@ -89,6 +90,11 @@ pub struct Settings {
   pub trash_retention_days: u32,
   /// How many profiles a bulk open starts at the same time.
   pub launch_parallel: u32,
+  /// Launch guard: a profile that would browse from this machine's own IP
+  /// (no proxy or VPN) does not open, unless it or its group allows a direct
+  /// connection. Off by default: profiles made before it, and a first run
+  /// with no proxies yet, keep opening as they did.
+  pub require_proxy: bool,
   /// The local API (group I): off until the user turns it on.
   pub api_enabled: bool,
   pub api_port: u16,
@@ -96,6 +102,9 @@ pub struct Settings {
   pub api_token: String,
   /// The MCP server at /mcp on the API, for AI agents (on with the API).
   pub mcp_enabled: bool,
+  /// STUN server (host:port) the proxy check asks through each proxy to see
+  /// whether it carries UDP; empty: the engine's public default.
+  pub proxy_check_stun: String,
   /// Keys this version does not know, kept as they were.
   #[serde(flatten)]
   pub extra: BTreeMap<String, Value>,
@@ -140,10 +149,12 @@ impl Default for Settings {
       github_token: String::new(),
       trash_retention_days: 30,
       launch_parallel: 3,
+      require_proxy: false,
       api_enabled: false,
       api_port: DEFAULT_API_PORT,
       api_token: String::new(),
       mcp_enabled: true,
+      proxy_check_stun: String::new(),
       extra: BTreeMap::new(),
     }
   }
@@ -151,9 +162,9 @@ impl Default for Settings {
 
 impl Settings {
   fn sanitized(mut self) -> Self {
-    if !matches!(self.language.as_str(), "vi" | "en") {
-      self.language = "vi".into();
-    }
+    // A tag from a script or a hand-edited file ("de-DE", "EN") becomes the
+    // app's code; anything it does not speak, the default.
+    self.language = crate::i18n::normalize(&self.language).unwrap_or(crate::i18n::DEFAULT).into();
     self.ui_scale = self.ui_scale.clamp(0.8, 1.4);
     self.sound_volume = self.sound_volume.clamp(0.0, 1.0);
     if !is_hex_color(&self.accent_color) {
@@ -171,6 +182,7 @@ impl Settings {
     if self.api_port < 1024 {
       self.api_port = DEFAULT_API_PORT;
     }
+    self.proxy_check_stun = self.proxy_check_stun.trim().chars().take(255).collect();
     self
   }
 }
@@ -199,6 +211,8 @@ pub fn load() -> Settings {
         Settings::default()
       }
     },
+    // First start: speak the system's language when the app has it.
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings { language: crate::i18n::system_language().into(), ..Settings::default() },
     Err(_) => Settings::default(),
   };
   let settings = settings.sanitized();
@@ -295,6 +309,21 @@ mod tests {
   }
 
   #[test]
+  fn launch_guard_is_off_unless_turned_on() {
+    // A settings file from before the guard opens profiles as it did.
+    let old: Settings = serde_json::from_value(json!({ "theme": "dark" })).unwrap();
+    assert!(!old.require_proxy);
+    assert!(!Settings::default().require_proxy);
+    let on: Settings = serde_json::from_value(json!({ "requireProxy": true })).unwrap();
+    assert!(on.require_proxy);
+    assert_eq!(serde_json::to_value(&on).unwrap()["requireProxy"], json!(true));
+    // A patch from the window or a restored backup turns it on and off.
+    let mut v = serde_json::to_value(Settings::default()).unwrap();
+    merge(&mut v, json!({ "requireProxy": true }));
+    assert!(serde_json::from_value::<Settings>(v).unwrap().require_proxy);
+  }
+
+  #[test]
   fn sanitize_clamps_and_repairs() {
     let s = Settings {
       language: "xx".into(),
@@ -306,5 +335,22 @@ mod tests {
     assert_eq!(s.language, "vi");
     assert_eq!(s.ui_scale, 1.4);
     assert_eq!(s.accent_color, "#6d5efc");
+  }
+
+  #[test]
+  fn languages_old_and_new() {
+    let lang = |v: Value| serde_json::from_value::<Settings>(v).unwrap().sanitized().language;
+    // Files from before the nine new languages load as they were.
+    assert_eq!(lang(json!({ "language": "vi" })), "vi");
+    assert_eq!(lang(json!({ "language": "en" })), "en");
+    // A file with no language at all is an old one: Vietnamese, not the system's.
+    assert_eq!(lang(json!({ "theme": "dark" })), "vi");
+    for code in crate::i18n::LANGUAGES {
+      assert_eq!(lang(json!({ "language": code })), code);
+    }
+    // Tags from a script or a hand edit become the app's codes.
+    assert_eq!(lang(json!({ "language": "de-DE" })), "de");
+    assert_eq!(lang(json!({ "language": "PT_br" })), "pt");
+    assert_eq!(lang(json!({ "language": "it" })), "vi");
   }
 }

@@ -277,7 +277,8 @@ pub async fn add(input: AddInput) -> Result<ExtensionEntry> {
   }
   let entry_id = base.as_ref().map(|b| b.id.clone()).unwrap_or_else(fresh_id);
   let _claim = claim(&entry_id)?;
-  let lang = settings::get().language;
+  // A regional tag (pt-BR, zh-CN): the store and _locales know those, not "pt", "zh".
+  let lang = crate::i18n::tag(&settings::get().language);
   let params = json!({
     "source": input.source,
     "ref": input.reference,
@@ -573,7 +574,7 @@ async fn update_one(e: &ExtensionEntry) -> Result<ExtensionEntry> {
     "entryId": e.id,
     "key": e.key,
     "geckoId": e.gecko_id,
-    "lang": settings::get().language,
+    "lang": crate::i18n::tag(&settings::get().language),
   });
   let v = engine::get().call("extensions.add", params, Duration::from_secs(300)).await.map_err(|e| anyhow!(e))?;
   let old_dir = paths::get().root.join(&e.dir);
@@ -629,7 +630,7 @@ pub fn init() {
 
 /// Search addons.mozilla.org.
 pub async fn search(query: &str, page: u32) -> Result<Value> {
-  let params = json!({ "query": query, "page": page, "lang": settings::get().language });
+  let params = json!({ "query": query, "page": page, "lang": crate::i18n::tag(&settings::get().language) });
   engine::get().call("extensions.search", params, Duration::from_secs(60)).await.map_err(|e| anyhow!(e))
 }
 

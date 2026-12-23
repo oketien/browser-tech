@@ -183,7 +183,7 @@ function PasswordDialog({ id }: { id: string }) {
 
 /* ------------------------------------------------------------ bulk edit */
 
-type BulkField = "group" | "status" | "tagsAdd" | "tagsRemove" | "proxy" | "locale" | "timezone" | "geolocation" | "startUrls" | "browserVersion" | "privacy";
+type BulkField = "group" | "status" | "tagsAdd" | "tagsRemove" | "proxy" | "locale" | "timezone" | "geolocation" | "startUrls" | "browserVersion" | "privacy" | "allowDirect";
 
 function BulkEditDialog({ ids }: { ids: string[] }) {
   const { t } = useTranslation();
@@ -203,6 +203,7 @@ function BulkEditDialog({ ids }: { ids: string[] }) {
   const [urls, setUrls] = useState("");
   const [version, setVersion] = useState("");
   const [ephemeral, setEphemeral] = useState(false);
+  const [allowDirect, setAllowDirect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -223,6 +224,7 @@ function BulkEditDialog({ ids }: { ids: string[] }) {
       if (on.startUrls) set.startUrls = urls.split("\n").map((u) => u.trim()).filter(Boolean);
       if (on.browserVersion) set.browserVersion = version || null;
       if (on.privacy) set.ephemeral = ephemeral;
+      if (on.allowDirect) set.allowDirect = allowDirect;
       const split = (x: string) => x.split(",").map((y) => y.trim()).filter(Boolean);
       let updated = 0;
       let skipped = 0;
@@ -350,6 +352,9 @@ function BulkEditDialog({ ids }: { ids: string[] }) {
         </>)}
       {line("privacy", t("profiles.form.ephemeral"), <>
         <Switch checked={ephemeral} onChange={setEphemeral} />
+      </>)}
+      {line("allowDirect", t("profiles.guard.allowDirect"), <>
+        <Switch checked={allowDirect} onChange={setAllowDirect} label={t("profiles.guard.allowDirect")} />
       </>)}
       {error && <p className="mt-2 text-sm text-danger">{error}</p>}
     </Dialog>
@@ -1143,7 +1148,7 @@ export function ProfileDialogs() {
       return <ProfileForm mode="create" template={dialog.template} duplicateOf={dialog.duplicateOf} onClose={close} />;
     case "edit": {
       const p = profiles[dialog.id];
-      return p ? <ProfileForm key={p.id} mode="edit" profile={p} onClose={close} /> : null;
+      return p ? <ProfileForm key={p.id} mode="edit" profile={p} initialTab={dialog.tab} onClose={close} /> : null;
     }
     case "bulkEdit":
       return <BulkEditDialog ids={dialog.ids} />;

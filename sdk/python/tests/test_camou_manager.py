@@ -41,8 +41,18 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/api/v1/profiles/a/start":
             return self.answer(200, {"started": True, "profile": {"id": "a"}, "automation": {
                 "playwright": {"wsEndpoint": "ws://127.0.0.1:1/x", "browserType": "firefox", "version": "1.62.1"}, "cdp": None}})
+        if self.path == "/api/v1/proxies/check":
+            return self.answer(200, {"total": 1, "alive": 1, "items": [{"id": "x1", "check": {"ok": True, "udp": True, "udpIp": "203.0.113.9"}}]})
         if self.path.startswith("/api/v1/recipes/") and self.path.endswith("/run"):
             return self.answer(200, {"id": "r1", "state": "running"})
+        if self.path == "/api/v1/agent/handoff":
+            return self.answer(200, {"questions": [{"id": "q1", "chatId": "c1", "text": "Which plan?", "choices": ["Pro"]}], "holds": [], "driving": {}})
+        if self.path.startswith("/api/v1/agent/questions/"):
+            return self.answer(200, {"answered": self.path.split("/")[5]})
+        if self.path == "/api/v1/profiles/a/take-control":
+            return self.answer(200, {"id": "h1", "profileId": "a", "by": "user", "chats": [], "waiting": False})
+        if self.path == "/api/v1/profiles/a/return-control":
+            return self.answer(200, {"returned": "a", "holdId": "h1"})
         if self.path.split("?")[0] == "/api/v1/runs/r1":
             polls = sum(1 for m, p, _ in SEEN if p.startswith("/api/v1/runs/r1"))
             return self.answer(200, {"id": "r1", "state": "running" if polls < 2 else "done", "ok": 1})
@@ -142,6 +152,12 @@ class SdkTest(unittest.TestCase):
         self.assertIn('playwright==0.1.*', str(e.exception))
 
 
+    def test_check_proxies_posts_the_ids(self):
+        cm = CamouManager(url=self.url, token=TOKEN)
+        r = cm.check_proxies(["x1"])
+        self.assertEqual(SEEN[-1], ("POST", "/api/v1/proxies/check", {"ids": ["x1"], "lookup": True}))
+        self.assertEqual((r["items"][0]["check"]["udp"], r["items"][0]["check"]["udpIp"]), (True, "203.0.113.9"))
+
     def test_run_recipe_waits_for_the_end(self):
         cm = CamouManager(self.url, TOKEN)
         run = cm.run_recipe("Đăng nhập", profiles=["Shop 1"], vars={"email": "a@b"}, data_table="Tài khoản", keep_open=True, poll=1)
@@ -150,6 +166,18 @@ class SdkTest(unittest.TestCase):
         self.assertEqual(path, "/api/v1/recipes/%C4%90%C4%83ng%20nh%E1%BA%ADp/run")
         self.assertEqual(body, {"profiles": ["Shop 1"], "groups": [], "tags": [], "vars": {"email": "a@b"}, "dataTable": "Tài khoản", "keepOpen": True})
         self.assertEqual([p for _, p, _ in SEEN[1:]], ["/api/v1/runs/r1?wait=1", "/api/v1/runs/r1?wait=1"])
+
+    def test_agent_questions_and_control(self):
+        cm = CamouManager(self.url, TOKEN)
+        self.assertEqual(cm.agent_handoff()["questions"][0]["text"], "Which plan?")
+        self.assertEqual(cm.answer_question("q1", "Pro"), {"answered": "q1"})
+        self.assertEqual(SEEN[-1], ("POST", "/api/v1/agent/questions/q1/answer", {"answer": "Pro"}))
+        cm.dismiss_question("q1")
+        self.assertEqual(SEEN[-1][2], {"dismiss": True})
+        self.assertEqual(cm.take_control("a", reason="captcha")["id"], "h1")
+        self.assertEqual(SEEN[-1], ("POST", "/api/v1/profiles/a/take-control", {"reason": "captcha"}))
+        self.assertEqual(cm.return_control("a", note="logged in"), {"returned": "a", "holdId": "h1"})
+        self.assertEqual(SEEN[-1][2], {"note": "logged in"})
 
 
 if __name__ == "__main__":

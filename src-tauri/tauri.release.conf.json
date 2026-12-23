@@ -25,7 +25,7 @@
       }
     },
     "windows": {
-      "nsis": { "installMode": "currentUser", "languages": ["Vietnamese", "English"], "displayLanguageSelector": true },
+      "nsis": { "installMode": "currentUser", "languages": ["Vietnamese", "English", "German", "Spanish", "French", "Japanese", "Korean", "PortugueseBR", "Russian", "Turkish", "SimpChinese"], "displayLanguageSelector": true },
       "wix": { "language": ["en-US"] }
     },
     "macOS": {

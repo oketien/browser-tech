@@ -17,7 +17,7 @@ pub const CLEAR_KINDS: &[&str] = &["cookies", "history", "cache", "siteData", "s
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxySettings {
   /// none, http, https, socks4, socks5, or a tunnel: xray (a vmess://,
-  /// vless://, trojan:// or ss:// link), wireguard or amneziawg (a .conf).
+  /// vless://, trojan://, ss:// or hysteria2:// link), wireguard or amneziawg (a .conf).
   pub kind: String,
   /// For a tunnel, the server it reaches (shown, not used to connect).
   pub host: String,
@@ -171,6 +171,9 @@ pub struct ProfileSettings {
   pub clear_on_close: ClearOnClose,
   /// Ids from the extension library (extensions.json); the group's come on top.
   pub extensions: Vec<String>,
+  /// Meant to run without a proxy or VPN: the launch guard (Settings,
+  /// `requireProxy`) lets it open on the machine's own IP.
+  pub allow_direct: bool,
 }
 
 impl Default for ProfileSettings {
@@ -193,6 +196,7 @@ impl Default for ProfileSettings {
       ephemeral: false,
       clear_on_close: ClearOnClose::default(),
       extensions: Vec::new(),
+      allow_direct: false,
     }
   }
 }
@@ -222,6 +226,8 @@ pub struct Profile {
   pub ephemeral: bool,
   pub clear_on_close: ClearOnClose,
   pub extensions: Vec<String>,
+  /// See ProfileSettings::allow_direct.
+  pub allow_direct: bool,
 
   /// Summary of fingerprint.json (the engine writes the full record).
   pub fingerprint: Option<Value>,
@@ -271,6 +277,7 @@ impl Default for Profile {
       ephemeral: false,
       clear_on_close: ClearOnClose::default(),
       extensions: Vec::new(),
+      allow_direct: false,
       fingerprint: None,
       totp: Vec::new(),
       lock: None,
@@ -338,6 +345,7 @@ impl Profile {
     self.ephemeral = s.ephemeral;
     self.clear_on_close = s.clear_on_close.clone();
     self.extensions = s.extensions.clone();
+    self.allow_direct = s.allow_direct;
   }
 
   pub fn settings(&self) -> ProfileSettings {
@@ -359,6 +367,7 @@ impl Profile {
       ephemeral: self.ephemeral,
       clear_on_close: self.clear_on_close.clone(),
       extensions: self.extensions.clone(),
+      allow_direct: self.allow_direct,
     }
   }
 

@@ -4,6 +4,7 @@ import type { AppInfo, LogEntry, Settings } from "../../src/lib/ipc";
 import type { ProxyEntry } from "../../src/lib/proxies";
 import type { Recipe } from "../../src/lib/recipes";
 import type { Cookie } from "../../src/lib/cookies";
+import type { Chat, Handoff } from "../../src/lib/agent";
 import type { HistoryEntry, Library, Profile, ProfileSettings } from "../../src/lib/profiles";
 
 export interface FakeOptions {
@@ -26,6 +27,9 @@ export interface FakeOptions {
   update?: { version: string; notes: string } | null | false;
   /** What the open/save file dialogs answer. */
   dialogPath?: string | null;
+  /** AI agent chats, and the questions and take-overs open in them. */
+  chats?: Chat[];
+  handoff?: Partial<Handoff>;
 }
 
 export interface State {
@@ -43,6 +47,8 @@ export interface State {
   update: { version: string; notes: string } | null | false;
   dialogPath: string | null;
   recipes: Recipe[];
+  chats: Chat[];
+  handoff: Handoff;
   nextId: number;
 }
 
@@ -84,10 +90,12 @@ export function defaultSettings(): Settings {
     githubToken: "",
     trashRetentionDays: 30,
     launchParallel: 3,
+    requireProxy: false,
     apiEnabled: false,
     apiPort: 50325,
     apiToken: "",
     mcpEnabled: true,
+    proxyCheckStun: "",
   };
 }
 
@@ -214,13 +222,14 @@ export function initialState(o: FakeOptions): State {
     update: o.update === undefined ? false : o.update,
     dialogPath: o.dialogPath ?? null,
     recipes: [],
+    chats: o.chats ?? [],
+    handoff: { questions: [], holds: [], driving: {}, ...o.handoff },
     nextId: profiles.length + 1,
   };
 }
 
 export function makeProxy(id: string, over: Partial<ProxyEntry>, order: number): ProxyEntry {
   return {
-    id,
     name: "",
     kind: "http",
     host: "203.0.113.10",
@@ -237,5 +246,7 @@ export function makeProxy(id: string, over: Partial<ProxyEntry>, order: number):
     order,
     uses: 0,
     ...over,
+    // A new entry comes with no id of its own ({id: undefined} must not erase the one given).
+    id: over.id || id,
   };
 }

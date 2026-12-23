@@ -174,6 +174,27 @@ describe("packages", () => {
     assert.ok(fs.existsSync(b.dir) && !fs.existsSync(a.dir));
   });
 
+  it("names an extension in the app's language from a regional tag", async () => {
+    // The app sends pt-BR, zh-CN, es-ES (src-tauri/src/i18n.rs): _locales
+    // folders are pt_BR, zh_CN, and often just es.
+    const z = path.join(src, "polyglot.zip");
+    fs.writeFileSync(
+      z,
+      zip({
+        "manifest.json": JSON.stringify({ manifest_version: 3, name: "__MSG_name__", version: "1.0", default_locale: "en" }),
+        "_locales/en/messages.json": JSON.stringify({ name: { message: "Notes" } }),
+        "_locales/pt_BR/messages.json": JSON.stringify({ name: { message: "Notas" } }),
+        "_locales/zh_CN/messages.json": JSON.stringify({ name: { message: "笔记" } }),
+        "_locales/es/messages.json": JSON.stringify({ name: { message: "Apuntes" } }),
+      }),
+    );
+    const name = async (lang: string) => (await ext.add({ source: "file", path: z, entryId: `entry-poly-${lang}`, lang })).name;
+    assert.equal(await name("pt-BR"), "Notas");
+    assert.equal(await name("zh-CN"), "笔记");
+    assert.equal(await name("es-ES"), "Apuntes");
+    assert.equal(await name("ja"), "Notes", "no Japanese: the extension's default");
+  });
+
   it("gives a Firefox package without an id a fixed gecko id", async () => {
     const xpi = path.join(src, "a.xpi");
     fs.writeFileSync(xpi, zip({ "manifest.json": JSON.stringify({ manifest_version: 2, name: "Tool", version: "3", applications: { gecko: { strict_min_version: "100.0" } } }) }));

@@ -6,7 +6,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
-import i18n from "@/lib/i18n";
+import i18n, { locale } from "@/lib/i18n";
 import { type EngineId, errorMessage, on } from "@/lib/ipc";
 import { useApp } from "@/lib/store";
 
@@ -14,12 +14,12 @@ import { useApp } from "@/lib/store";
 
 export type TargetOs = "windows" | "macos" | "linux";
 export type ProxyKind = "none" | "http" | "https" | "socks4" | "socks5" | TunnelKind;
-/** Run by the engine from `config`: a V2Ray-family link (Xray), or a WireGuard/AmneziaWG .conf. */
+/** Run by the engine from `config`: a V2Ray-family or Hysteria2 link (Xray), or a WireGuard/AmneziaWG .conf. */
 export type TunnelKind = "xray" | "wireguard" | "amneziawg";
 export const TUNNEL_KINDS: TunnelKind[] = ["xray", "wireguard", "amneziawg"];
 export const isTunnel = (k: string): k is TunnelKind => (TUNNEL_KINDS as string[]).includes(k);
 /** Share links Xray runs. */
-export const SHARE_LINK = /^(vmess|vless|trojan|ss):\/\//i;
+export const SHARE_LINK = /^(vmess|vless|trojan|ss|hysteria2|hy2):\/\//i;
 export type ClearKind = "cookies" | "history" | "cache" | "siteData" | "sessions" | "downloads";
 
 export interface ProxySettings {
@@ -91,6 +91,8 @@ export interface ProfileSettings {
   clearOnClose: ClearOnClose;
   /** Extension library ids (the group's load too). */
   extensions: string[];
+  /** Meant to run without a proxy: the launch guard (Settings › requireProxy) lets it open on the real IP. */
+  allowDirect?: boolean;
 }
 
 export interface CheckIssue {
@@ -207,6 +209,8 @@ export interface Group {
   order: number;
   bookmarks: Bookmark[];
   extensions: string[];
+  /** Its profiles may open without a proxy while the launch guard is on. */
+  allowDirect?: boolean;
   createdAt: string;
   /** A team's folder (J2); absent: this account's own group. */
   team?: string | null;
@@ -357,6 +361,7 @@ export function defaultSettings(engine: EngineId = "camouwolf"): ProfileSettings
     ephemeral: false,
     clearOnClose: { cookies: false, history: false, cache: false, siteData: false, sessions: false, downloads: false },
     extensions: [],
+    allowDirect: false,
   };
 }
 
@@ -379,6 +384,7 @@ export function settingsOf(p: Profile): ProfileSettings {
     ephemeral: p.ephemeral,
     clearOnClose: { ...p.clearOnClose },
     extensions: [...(p.extensions ?? [])],
+    allowDirect: !!p.allowDirect,
   };
 }
 
@@ -396,7 +402,7 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(i18n.language === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** The message to show for an error: translated when its code has a fixed
@@ -434,7 +440,12 @@ export interface ImportSource {
   profile: string;
   cookies: boolean;
   bookmarks: boolean;
+  /** Saved passwords are there. */
+  logins?: boolean;
 }
+
+/** Why saved passwords were skipped (engine logins.ts). */
+export type LoginSkipReason = "v20" | "keyring" | "keyring_locked" | "primary_password" | "undecryptable" | "unsupported";
 
 export interface ImportBrowserResult {
   key: string;
@@ -444,6 +455,12 @@ export interface ImportBrowserResult {
   bookmarks?: number;
   warnings?: string[];
   error?: string;
+  /** Saved passwords written into the new profile (counts only; when asked for). */
+  logins?: number;
+  loginsSkipped?: number;
+  loginsReasons?: Partial<Record<LoginSkipReason, number>>;
+  /** "[code] message" when the passwords could not be imported at all. */
+  loginsError?: string;
 }
 
 export interface ImportPreviewRow {
@@ -514,7 +531,7 @@ export const profilesApi = {
     invoke<ExportResult>("profiles_backup", { input }),
   inspectFile: (path: string, password?: string | null) => invoke<ArchiveInfo>("profiles_inspect_file", { path, password: password ?? null }),
   importSources: () => invoke<ImportSource[]>("profiles_import_sources"),
-  importBrowsers: (input: { keys: string[]; engine: string; cookies: boolean; bookmarks: boolean; groupId: string | null; tags: string[] }) =>
+  importBrowsers: (input: { keys: string[]; engine: string; cookies: boolean; bookmarks: boolean; logins?: boolean; groupId: string | null; tags: string[] }) =>
     invoke<{ results: ImportBrowserResult[] }>("profiles_import_browsers", { input }),
   previewImportList: (path: string) => invoke<{ rows: ImportPreviewRow[]; total: number }>("profiles_preview_import_file", { path }),
   importList: (input: { path: string; engine: string; groupId: string | null; tags: string[] }) =>
@@ -523,7 +540,8 @@ export const profilesApi = {
     invoke<ImportResult>("profiles_import", { input }),
   restoreBackup: (input: { path: string; password?: string | null; replace: boolean; restoreSettings: boolean }) =>
     invoke<RestoreResult>("profiles_restore_backup", { input }),
-  saveGroup: (input: { id?: string | null; name: string; color?: string; team?: string | null }) => invoke<Group>("groups_save", { input }),
+  saveGroup: (input: { id?: string | null; name: string; color?: string; team?: string | null; allowDirect?: boolean }) =>
+    invoke<Group>("groups_save", { input }),
   deleteGroup: (id: string, moveTo: string | null, trashProfiles: boolean) => invoke<void>("groups_delete", { id, moveTo, trashProfiles }),
   reorderGroups: (ids: string[]) => invoke<void>("groups_reorder", { ids }),
   setBookmarks: (id: string, bookmarks: Bookmark[]) => invoke<Group>("groups_set_bookmarks", { id, bookmarks }),
@@ -764,7 +782,7 @@ export function sortProfiles(list: Profile[], key: SortKey, desc: boolean, lib: 
   const cmp = (a: Profile, b: Profile): number => {
     switch (key) {
       case "name":
-        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+        return a.name.localeCompare(b.name, locale(), { numeric: true, sensitivity: "base" });
       case "createdAt":
         return a.createdAt.localeCompare(b.createdAt);
       case "updatedAt":
@@ -824,9 +842,41 @@ export async function withUnlock<T>(id: string, run: () => Promise<T>): Promise<
       toast("error", errorText(e), { label: i18n.t("browsers.goRepair") as string, run: () => useApp.getState().navigate("browsers") });
       return undefined;
     }
-    toast("error", errorText(e));
+    toast("error", errorText(e), launchFix(id, e));
     return undefined;
   }
+}
+
+/**
+ * How the launch guard (Settings › requireProxy) sees a profile: "proxy" when
+ * it has a proxy or VPN, "allowed" when it or its group may run direct,
+ * "blocked" when it would not open. The core decides (launcher.rs); this
+ * mirrors it for badges and counts. A locked profile hides its proxy: null.
+ */
+export function guardState(p: Profile, groups: Group[]): "proxy" | "allowed" | "blocked" | null {
+  if (p.sealed) return null;
+  const x = p.proxy;
+  const hasProxy = !!x.proxyId || (x.kind !== "none" && !!(x.host.trim() || x.config?.trim()));
+  // A bypass entry for every host ("*", "*.*", "*:443") sends sites around the proxy.
+  const bypassAll = (x.bypass ?? []).some((b) => /^[*.]*\*[*.]*(:\d+)?$/.test(b.trim()));
+  if (hasProxy && !bypassAll) return "proxy";
+  if (p.allowDirect || groups.some((g) => g.id === p.groupId && g.allowDirect)) return "allowed";
+  return "blocked";
+}
+
+/** A way to fix a refused launch from its toast: the launch guard's
+ *  "no proxy" opens the profile's Proxy tab. */
+export function launchFix(id: string, e: unknown): { label: string; run: () => void } | undefined {
+  if (errorCode(e) !== "no_proxy") return undefined;
+  return {
+    label: i18n.t("profiles.guard.openProxy") as string,
+    run: () => {
+      const p = useProfiles.getState().profiles[id];
+      if (!p) return;
+      useApp.getState().navigate("profiles");
+      useProfiles.getState().openDialog(p.sealed ? { kind: "unlock", id } : { kind: "edit", id, tab: "proxy" });
+    },
+  };
 }
 
 /* ------------------------------------------------------------ running */
@@ -851,7 +901,7 @@ export async function openProfiles(ids: string[]): Promise<void> {
   if (opened) toast("success", i18n.t("profiles.run.openedMany", { count: opened }));
   if (sealed.length) toast("info", i18n.t("profiles.run.skippedLocked", { count: sealed.length }));
   for (const f of failed.slice(0, 3)) {
-    toast("error", `${st.profiles[f.id]?.name ?? f.id}: ${errorText(f.error ?? "")}`);
+    toast("error", `${st.profiles[f.id]?.name ?? f.id}: ${errorText(f.error ?? "")}`, launchFix(f.id, f.error ?? ""));
   }
 }
 
@@ -977,11 +1027,11 @@ export function proxyLabel(p: ProxySettings): string {
   return `${tunnelLabel(p) ?? p.kind}://${p.host}:${p.port}`;
 }
 
-/** VLESS, VMess, Trojan, Shadowsocks, WireGuard or AmneziaWG; null for a plain proxy. */
+/** VLESS, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard or AmneziaWG; null for a plain proxy. */
 export function tunnelLabel(p: { kind: string; config: string }): string | null {
   if (p.kind === "wireguard") return "WireGuard";
   if (p.kind === "amneziawg") return "AmneziaWG";
   if (p.kind !== "xray") return null;
-  const scheme = /^([a-z]+):\/\//i.exec(p.config.trim())?.[1]?.toLowerCase();
-  return { vmess: "VMess", vless: "VLESS", trojan: "Trojan", ss: "Shadowsocks" }[scheme ?? ""] ?? "Xray";
+  const scheme = /^([a-z0-9]+):\/\//i.exec(p.config.trim())?.[1]?.toLowerCase();
+  return { vmess: "VMess", vless: "VLESS", trojan: "Trojan", ss: "Shadowsocks", hysteria2: "Hysteria2", hy2: "Hysteria2" }[scheme ?? ""] ?? "Xray";
 }

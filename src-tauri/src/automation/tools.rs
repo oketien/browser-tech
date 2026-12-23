@@ -5,7 +5,8 @@
 //! Browser tools read the page as an accessibility snapshot whose elements
 //! carry refs ("e12") and act on an element by its ref (engine/src/agentBrowser.ts).
 //! A caller can be held to some profiles (an agent task); profiles a recipe
-//! run is using are left alone.
+//! run is using are left alone, and so are profiles the user has taken over
+//! (handoff.rs): the app's agent waits for them, MCP clients are refused.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use anyhow::{anyhow, Result};
 use chrono::Utc;
 use serde_json::{json, Map, Value};
 
-use super::{recipes, runs, tables};
+use super::{handoff, recipes, runs, tables};
 use crate::engine;
 use crate::profiles::launcher::{self, LaunchOpts};
 use crate::profiles::model::Profile;
@@ -27,6 +28,8 @@ pub struct Scope {
   pub profiles: Option<HashSet<String>>,
   /// "mcp" or "agent".
   pub source: String,
+  /// The app's agent: the chat it works in.
+  pub chat: Option<String>,
   /// Recipe runs this call started: the agent's Stop cancels them.
   pub started: std::sync::Arc<parking_lot::Mutex<Started>>,
 }
@@ -45,20 +48,27 @@ pub struct Started {
 pub struct Output {
   pub content: Vec<Value>,
   pub is_error: bool,
+  /// The app's agent: the user has the profile this call was for (or is
+  /// about to take it: request_takeover); the engine waits for it back.
+  pub hold: Option<Value>,
 }
 
 impl Output {
   fn text(t: impl Into<String>) -> Self {
-    Self { content: vec![json!({ "type": "text", "text": t.into() })], is_error: false }
+    Self { content: vec![json!({ "type": "text", "text": t.into() })], ..Default::default() }
   }
   fn json(v: &Value) -> Self {
     Self::text(serde_json::to_string_pretty(v).unwrap_or_default())
   }
   pub fn error(t: impl Into<String>) -> Self {
-    Self { content: vec![json!({ "type": "text", "text": t.into() })], is_error: true }
+    Self { content: vec![json!({ "type": "text", "text": t.into() })], is_error: true, ..Default::default() }
   }
   pub fn to_value(&self) -> Value {
-    json!({ "content": self.content, "isError": self.is_error })
+    let mut v = json!({ "content": self.content, "isError": self.is_error });
+    if let Some(h) = &self.hold {
+      v["hold"] = h.clone();
+    }
+    v
   }
 }
 
@@ -212,6 +222,15 @@ pub fn definitions() -> Vec<Value> {
       json!({ "profile": profile_prop(), "ref": { "type": "string" } }),
       &["profile"],
     ),
+    def(
+      "request_takeover",
+      "Ask the user to take control of a running profile and do something only a person can: solve a captcha, log in, pass a 2FA or identity check. Its window comes to the front for them. Your browser tools on that profile wait until they give it back; you then get their note and the page as it is.",
+      json!({
+        "profile": profile_prop(),
+        "reason": { "type": "string", "description": "What the user should do, in a sentence, in the user's language (\"Solve the captcha, then log in\")." },
+      }),
+      &["profile", "reason"],
+    ),
     def("list_recipes", "List the saved recipes (recorded browser steps that replay on profiles), with their variables.", json!({}), &[]),
     def(
       "run_recipe",
@@ -243,6 +262,24 @@ pub fn definitions() -> Vec<Value> {
       &["table", "rows"],
     ),
   ]
+}
+
+/// What the app's own agent gets: every tool, and ask_user, which its loop
+/// answers in the chat (engine/src/agent.ts). MCP clients ask their user in
+/// their own chat; this server's plain JSON answers carry no elicitation.
+pub fn agent_definitions() -> Vec<Value> {
+  let mut list = definitions();
+  list.push(def(
+    "ask_user",
+    "Ask the user a question and wait for the answer: a choice only they can make, information you do not have (which account, a code sent to their phone), or a go-ahead before something that cannot be undone. Offer choices when the answers are known. Do not ask what you can find out with the tools.",
+    json!({
+      "question": { "type": "string", "description": "The question, short and clear, in the user's language." },
+      "choices": { "type": "array", "items": { "type": "string" }, "description": "Answers to pick from (at most 8); the user can still write their own." },
+      "timeout_minutes": { "type": "number", "description": "How long to wait (default 10, at most 120). Without an answer you are told so and go on." },
+    }),
+    &["question"],
+  ));
+  list
 }
 
 /// The definitions in MCP's shape (inputSchema).
@@ -320,13 +357,51 @@ pub async fn call(name: &str, input: Value, scope: &Scope) -> Output {
   if let Err(e) = validate(&d["input_schema"], &input, "") {
     return Output::error(format!("Invalid input: {e}. The input was {input}"));
   }
-  match run(name, &input, scope).await {
+  // The profiles this call is for: one the user has in hand is left alone.
+  let mut named = Vec::new();
+  for key in names(&input["profiles"]).into_iter().chain(s(&input, "profile").map(str::to_string)) {
+    if let Ok(p) = profile(&key, scope) {
+      if let Some(chat) = &scope.chat {
+        handoff::drove(chat, &p.id);
+      }
+      named.push(p);
+    }
+  }
+  if name != "request_takeover" {
+    if let Some(h) = named.iter().find_map(|p| handoff::held(&p.id)) {
+      return taken_over(h, scope);
+    }
+  }
+  let mut out = match run(name, &input, scope).await {
     Ok(out) => out,
     Err(e) => {
       let (code, message) = crate::api::split_code(&format!("{e:#}"));
       Output::error(if code == "error" { message } else { format!("{message} ({code})") })
     }
+  };
+  // A note the user left for the MCP client that asked them to take over.
+  if scope.source == "mcp" && !out.is_error {
+    if let Some((p, note)) = named.iter().find_map(|p| handoff::take_mcp_note(&p.id).map(|n| (p, n))) {
+      out.content.insert(0, json!({ "type": "text", "text": format!("Note from the user, who had control of \"{}\" and gave it back: {note}", p.name) }));
+    }
   }
+  out
+}
+
+/// A call on a profile the user has taken over: the app's agent waits for it
+/// (the engine reads `hold`), an MCP client is told to come back later.
+fn taken_over(h: handoff::Hold, scope: &Scope) -> Output {
+  let why = if h.reason.is_empty() { String::new() } else { format!(" ({})", h.reason) };
+  if let Some(chat) = &scope.chat {
+    let h = handoff::attach(&h.profile_id, chat).unwrap_or(h);
+    let mut out = Output::error(format!("The user has control of \"{}\"{why}; this call was not run. Wait for them to give it back.", h.profile_name));
+    out.hold = Some(h.for_engine());
+    return out;
+  }
+  Output::error(format!(
+    "The user has taken control of \"{}\"{why}. Browser actions on it are refused until they give it back: try again in a little while, and take a new snapshot first, since the page may have changed.",
+    h.profile_name
+  ))
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -476,6 +551,7 @@ async fn run(name: &str, v: &Value, scope: &Scope) -> Result<Output> {
             "proxy": if p.proxy.kind == "none" || p.proxy.host.is_empty() { Value::Null } else { json!(format!("{}://{}:{}", p.proxy.kind, p.proxy.host, p.proxy.port)) },
             "twoFactor": p.totp.iter().map(|t| if t.label.is_empty() { t.issuer.clone() } else { t.label.clone() }).collect::<Vec<_>>(),
             "locked": profiles::is_sealed(p),
+            "userControl": handoff::held(&p.id).is_some(),
           })
         })
         .filter(|p| !only_running || p["running"] == json!(true))
@@ -602,13 +678,28 @@ async fn run(name: &str, v: &Value, scope: &Scope) -> Result<Output> {
           json!({ "type": "text", "text": format!("Screenshot of {} ({})", r["title"].as_str().unwrap_or(""), r["url"].as_str().unwrap_or("")) }),
           json!({ "type": "image", "data": r["data"], "mimeType": r["mimeType"] }),
         ],
-        is_error: false,
+        ..Default::default()
       })
     }
     "browser_get_text" => {
       let p = running(&v["profile"], scope)?;
       let r = browser("getText", json!({ "id": p.id, "ref": v["ref"] })).await?;
       Ok(Output::text(format!("Page: {} ({})\n{}", r["title"].as_str().unwrap_or(""), r["url"].as_str().unwrap_or(""), r["text"].as_str().unwrap_or(""))))
+    }
+    "request_takeover" => {
+      let p = running(&v["profile"], scope)?;
+      let reason = s(v, "reason").unwrap_or_default().to_string();
+      let t = handoff::TakeOver { by: "agent".into(), source: scope.source.clone(), reason, chat: scope.chat.clone() };
+      let h = handoff::take_over(&p.id, t).await?;
+      if scope.chat.is_some() {
+        let mut out = Output::text(format!("Asked the user to take over \"{}\"; its window is in front of them. Waiting for them to give it back.", p.name));
+        out.hold = Some(h.for_engine());
+        return Ok(out);
+      }
+      Ok(Output::text(format!(
+        "The user was asked to take over \"{}\" and its window is in front of them. Browser actions on it are refused until they give it back (list_profiles shows \"userControl\": false again); their note, if any, comes with your next call on it.",
+        p.name
+      )))
     }
     "list_recipes" => {
       let items: Vec<Value> = recipes::list()
@@ -761,6 +852,59 @@ mod tests {
       }
     }
     assert_eq!(mcp_definitions().len(), defs.len());
+    let agent = agent_definitions();
+    assert_eq!(agent.len(), defs.len() + 1);
+    assert!(agent.iter().any(|d| d["name"] == "ask_user"), "the app's agent can ask its user");
+    assert!(!defs.iter().any(|d| d["name"] == "ask_user"), "MCP clients ask in their own chat");
+    let ask = &agent.iter().find(|d| d["name"] == "ask_user").unwrap()["input_schema"];
+    assert!(validate(ask, &json!({ "question": "Which account?", "choices": ["Work", "Home"], "timeout_minutes": 5 }), "").is_ok());
+    assert_eq!(validate(ask, &json!({ "choices": ["a"] }), "").unwrap_err(), "question is required");
+    let take = schema("request_takeover");
+    assert_eq!(validate(&take, &json!({ "profile": "A" }), "").unwrap_err(), "reason is required");
+  }
+
+  #[test]
+  fn a_profile_the_user_took_over_waits_for_the_agent_and_is_refused_to_mcp() {
+    let id = format!("held-{}", crate::profiles::new_id());
+    STORE.write().profiles.insert(id.clone(), Profile { id: id.clone(), name: "Held Shop".into(), ..Default::default() });
+    handoff::hold_for_tests(handoff::Hold {
+      id: "h-test".into(),
+      profile_id: id.clone(),
+      profile_name: "Held Shop".into(),
+      by: "user".into(),
+      source: "user".into(),
+      reason: "captcha".into(),
+      since: Utc::now(),
+      chat_id: None,
+      chats: vec![],
+      waiting: false,
+    });
+    let run = |name: &str, input: Value, scope: Scope| tauri::async_runtime::block_on(call(name, input, &scope));
+    let mcp = Scope { source: "mcp".into(), ..Default::default() };
+    let out = run("browser_click", json!({ "profile": "held shop", "ref": "e1" }), mcp.clone());
+    assert!(out.is_error && out.hold.is_none());
+    let text = out.content[0]["text"].as_str().unwrap();
+    assert!(text.contains("The user has taken control of \"Held Shop\" (captcha)") && text.contains("refused"), "{text}");
+    assert!(run("run_recipe", json!({ "recipe": "x", "profiles": [id.clone()] }), mcp.clone()).content[0]["text"].as_str().unwrap().contains("taken control"));
+
+    // The app's agent gets the hold to wait on, and hears when it ends.
+    let agent = Scope { source: "agent".into(), chat: Some("chat-test".into()), ..Default::default() };
+    let out = run("browser_snapshot", json!({ "profile": id.clone() }), agent.clone());
+    assert!(out.is_error);
+    assert_eq!(out.hold.as_ref().map(|h| h["id"].clone()), Some(json!("h-test")));
+    assert_eq!(out.to_value()["hold"]["profileId"], json!(id));
+    assert_eq!(handoff::held(&id).unwrap().chats, vec!["chat-test"]);
+
+    // request_takeover is not held back (it would only join the take-over); list_profiles tells.
+    let asked = run("request_takeover", json!({ "profile": id.clone(), "reason": "log in" }), agent.clone());
+    assert!(asked.content[0]["text"].as_str().unwrap().contains("is not running"), "{:?}", asked.content);
+    let listed: Value = serde_json::from_str(run("list_profiles", json!({ "search": "held shop" }), mcp.clone()).content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(listed["profiles"][0]["userControl"], true);
+
+    handoff::release_for_tests(&id);
+    let out = run("browser_click", json!({ "profile": id.clone(), "ref": "e1" }), mcp);
+    assert!(out.content[0]["text"].as_str().unwrap().contains("is not running"), "back to the usual checks");
+    STORE.write().profiles.remove(&id);
   }
 
   #[test]

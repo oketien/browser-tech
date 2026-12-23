@@ -7,7 +7,7 @@ import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { Activity, ClipboardPaste, FileUp, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckLine, pickVpnConfig } from "@/components/proxies/ProxyEditDialog";
+import { CheckLine, LinkRead, pickVpnConfig } from "@/components/proxies/ProxyEditDialog";
 import { Button, Input, Segmented, Select, Switch, Textarea } from "@/components/ui";
 import { type EngineId, errorMessage } from "@/lib/ipc";
 import { isTunnel, NO_PROXY, parseProxy, type ProxyKind, type ProxySettings, tunnelLabel } from "@/lib/profiles";
@@ -74,13 +74,19 @@ export function ProxyTab({
 
   // A tunnel's server and kind, as the engine reads its link or config.
   const [readError, setReadError] = useState<string | null>(null);
+  // What the link asks that the tunnel will not do (a skipped certificate check...).
+  const [warnings, setWarnings] = useState<string[]>([]);
   const setConfig = (config: string, extra: Partial<ProxySettings> = {}) => {
     set({ config, host: "", port: 0, ...extra });
     setReadError(null);
+    setWarnings([]);
     if (!config.trim()) return;
     proxiesApi
       .describe(config)
-      .then((d) => onChange({ ...p, ...extra, config, kind: d.kind, host: d.host, port: d.port }))
+      .then((d) => {
+        setWarnings(d.warnings ?? []);
+        onChange({ ...p, ...extra, config, kind: d.kind, host: d.host, port: d.port });
+      })
       .catch((e) => setReadError(errorMessage(e)));
   };
 
@@ -172,7 +178,7 @@ export function ProxyTab({
               <Textarea
                 className={`w-full font-mono text-xs ${p.kind === "xray" ? "h-20" : "h-40"}`}
                 spellCheck={false}
-                placeholder={p.kind === "xray" ? "vless://…  vmess://…  trojan://…  ss://…" : "[Interface]\nPrivateKey = …\n\n[Peer]\nEndpoint = vpn.example.com:51820"}
+                placeholder={p.kind === "xray" ? "vless://…  vmess://…  trojan://…  ss://…  hysteria2://…" : "[Interface]\nPrivateKey = …\n\n[Peer]\nEndpoint = vpn.example.com:51820"}
                 value={p.config}
                 onChange={(e) => setConfig(p.kind === "xray" ? e.target.value.trim() : e.target.value)}
               />
@@ -190,6 +196,7 @@ export function ProxyTab({
                   </span>
                 ) : null}
               </div>
+              {!readError && warnings.length > 0 && <LinkRead read={{ label: "", warnings }} />}
             </Row>
           )}
           {!tunnel && (
@@ -233,7 +240,7 @@ export function ProxyTab({
                 <Activity size={14} className={testing ? "animate-pulse" : ""} />
                 {testing ? t("proxies.checkingOne") : t("proxies.test")}
               </Button>
-              {tested && <CheckLine c={tested} />}
+              {tested && <CheckLine c={tested} engine={engine} />}
             </div>
           </Row>
           <Row label={t("proxies.form.bypass")} hint={t("proxies.form.bypassHint")}>

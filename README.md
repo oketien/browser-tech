@@ -12,6 +12,27 @@ Kế hoạch đầy đủ: [PLAN.md](PLAN.md). Thay đổi theo phiên bản: [C
 - `engine/`: chương trình phụ Node.js chạy `camoucore` để tải và mở trình duyệt.
 - `sync-server/`: máy chủ đồng bộ Camou Sync, tự chạy bằng một file hoặc Docker. Xem [sync-server/README.md](sync-server/README.md).
 
+## Ngôn ngữ
+
+Giao diện có 11 ngôn ngữ: tiếng Việt (ngôn ngữ chính, mặc định), tiếng Anh,
+Đức, Tây Ban Nha, Pháp, Nhật, Hàn, Bồ Đào Nha (Brasil), Nga, Thổ Nhĩ Kỳ và
+Trung (giản thể). Lần đầu chạy, ứng dụng theo ngôn ngữ của máy nếu có trong
+danh sách; máy dùng ngôn ngữ khác thì tiếng Anh; không rõ thì tiếng Việt.
+
+- Bản dịch: `src/locales/<mã>.json`; `en.json` là bản gốc để đối chiếu.
+  `vi.json` và `en.json` nằm sẵn trong bundle, 9 ngôn ngữ còn lại là chunk
+  riêng, chỉ tải khi được chọn (`src/lib/i18n.ts`). Tên từng ngôn ngữ và
+  locale dùng cho ngày giờ, số, sắp xếp: `src/lib/languages.ts`.
+- Vài chữ phía Rust (menu khay, tin báo của lịch chạy, tên trạng thái có
+  sẵn) và cách chọn ngôn ngữ lần đầu: `src-tauri/src/i18n.rs`.
+- `npm run check:locales` so mọi bản dịch với `en.json`: đủ khóa, đủ dạng số
+  nhiều theo quy tắc của từng ngôn ngữ, giữ nguyên `{{biến}}` và thẻ. CI chạy
+  lệnh này.
+- Thêm một ngôn ngữ: thêm file JSON, thêm mã vào `Language` (`src/lib/ipc.ts`),
+  `LANGUAGES` (`src/lib/languages.ts`) và `src-tauri/src/i18n.rs` (kèm bản dịch
+  các chữ phía Rust), rồi thêm ngôn ngữ NSIS tương ứng trong
+  `src-tauri/tauri.release.conf.json`.
+
 ## Chạy khi phát triển
 
 Cần Node.js 22.15 trở lên, Rust (rustup) và, trên Linux:

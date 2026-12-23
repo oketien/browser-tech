@@ -879,6 +879,36 @@ export async function freeUdpPort() {
   return port;
 }
 
+/** `n` consecutive UDP ports free on 127.0.0.1 (a Hysteria2 port-hopping range); returns the first. */
+export async function freeUdpRange(n) {
+  for (let tries = 0; tries < 50; tries++) {
+    const first = 20000 + crypto.randomInt(30000);
+    const socks = [];
+    try {
+      for (let i = 0; i < n; i++) {
+        const s = dgram.createSocket("udp4");
+        socks.push(s);
+        await new Promise((resolve, reject) => {
+          s.once("error", reject);
+          s.bind(first + i, "127.0.0.1", resolve);
+        });
+      }
+      return first;
+    } catch {
+      /* taken: another try */
+    } finally {
+      for (const s of socks) {
+        try {
+          s.close();
+        } catch {
+          /* never bound */
+        }
+      }
+    }
+  }
+  throw new Error(`no ${n} free UDP ports in a row`);
+}
+
 /** Which process owns the TCP socket bound at 127.0.0.1:`localPort` talking to `peerPort` (Linux /proc). */
 export function ownerOfLocalPort(localPort, peerPort) {
   const hex = (n) => n.toString(16).toUpperCase().padStart(4, "0");
@@ -940,9 +970,12 @@ export function wgKeys(xrayBin) {
  * the web server, ip-api.com to the fake ip-api, 10.66.0.53:53 to the DNS
  * server, 127.0.0.1 (STUN) as it is, the exit-IP lookup hosts to the real
  * internet, anything else is dropped. Local traffic leaves from EGRESS.
+ * With `hysteria`, also a Hysteria2 inbound (QUIC, TLS with the test
+ * certificate, salamander obfuscation, a user:password login) listening on
+ * three UDP ports in a row, for port hopping.
  * Returns the share links and a WireGuard client config for the app.
  */
-export async function startXrayServer({ xrayBin, dir, web, ipApi, dns: dnsServer, certs, internet = true, lookups = null, localIps = [] }) {
+export async function startXrayServer({ xrayBin, dir, web, ipApi, dns: dnsServer, certs, internet = true, lookups = null, localIps = [], hysteria = false }) {
   fs.mkdirSync(dir, { recursive: true });
   const uuid = crypto.randomUUID();
   const ports = {};
@@ -953,6 +986,8 @@ export async function startXrayServer({ xrayBin, dir, web, ipApi, dns: dnsServer
   const trojanPass = `tr-${crypto.randomBytes(6).toString("hex")}`;
   const ALLOW = [{ action: "allow" }];
   const ssPass = `ss-${crypto.randomBytes(6).toString("hex")}`;
+  const hy = hysteria ? { port: await freeUdpRange(3), auth: `hy-user:${crypto.randomBytes(6).toString("hex")}@x`, obfs: `ob+${crypto.randomBytes(6).toString("hex")}` } : null;
+  if (hy) ports.hy2 = hy.port;
   const config = {
     log: { loglevel: "warning" },
     inbounds: [
@@ -968,6 +1003,24 @@ export async function startXrayServer({ xrayBin, dir, web, ipApi, dns: dnsServer
       },
       { tag: "ss", listen: "127.0.0.1", port: ports.ss, protocol: "shadowsocks", settings: { method: "aes-256-gcm", password: ssPass, network: "tcp,udp" } },
       { tag: "wg", listen: "127.0.0.1", port: ports.wg, protocol: "wireguard", settings: { secretKey: server.privateKey, peers: [{ publicKey: client.publicKey, allowedIPs: ["10.66.0.2/32"] }], mtu: 1420 } },
+      ...(hy
+        ? [
+            {
+              tag: "hy2",
+              listen: "127.0.0.1",
+              port: `${hy.port}-${hy.port + 2}`,
+              protocol: "hysteria",
+              settings: { version: 2, users: [{ auth: hy.auth }] },
+              streamSettings: {
+                network: "hysteria",
+                hysteriaSettings: { version: 2 },
+                security: "tls",
+                tlsSettings: { certificates: [{ certificateFile: certs.certFile, keyFile: certs.keyFile }] },
+                finalmask: { udp: [{ type: "salamander", settings: { password: hy.obfs } }] },
+              },
+            },
+          ]
+        : []),
     ],
     outbounds: [
       { tag: "block", protocol: "blackhole" },
@@ -1003,6 +1056,13 @@ export async function startXrayServer({ xrayBin, dir, web, ipApi, dns: dnsServer
     trojan: `trojan://${trojanPass}@127.0.0.1:${ports.trojan}?security=tls&sni=camou.test&pcs=${certs.leafSha256}#Local%20Trojan`,
     ss: `ss://${Buffer.from(`aes-256-gcm:${ssPass}`).toString("base64url")}@127.0.0.1:${ports.ss}#Local%20SS`,
   };
+  if (hy) {
+    // The pin as Hysteria apps write it (colon-separated, upper case); insecure=1 is there too, as many links have it.
+    const pin = certs.leafSha256.toUpperCase().match(/../g).join(":");
+    const q = `sni=camou.test&obfs=salamander&obfs-password=${encodeURIComponent(hy.obfs)}&pinSHA256=${pin}&insecure=1`;
+    links.hysteria2 = `hysteria2://${encodeURIComponent(hy.auth)}@127.0.0.1:${hy.port}/?${q}#Local%20Hysteria2`;
+    links.hy2hop = `hy2://${encodeURIComponent(hy.auth)}@127.0.0.1:${hy.port}-${hy.port + 2}/?${q}&hop-interval=5#Local%20HY2%20Hop`;
+  }
   const wireguard = [
     "[Interface]",
     `PrivateKey = ${client.privateKey}`,

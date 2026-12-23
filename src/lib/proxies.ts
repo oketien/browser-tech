@@ -22,6 +22,12 @@ export interface ProxyCheck {
   asn: string | null;
   type: "residential" | "mobile" | "datacenter" | "unknown";
   error: string | null;
+  /** Carries UDP (WebRTC, HTTP/3); null or missing: not checked (dead, or checked before this was). */
+  udp?: boolean | null;
+  /** The address UDP leaves from, as a STUN server saw it. */
+  udpIp?: string | null;
+  /** Why there is no UDP. */
+  udpError?: string | null;
   checkedAt: string;
 }
 
@@ -72,8 +78,9 @@ export const proxiesApi = {
   setGroup: (ids: string[], group: string) => invoke<void>("proxies_set_group", { ids, group }),
   import: (input: { text: string; kind: string; group: string; rotateUrl: string; name?: string }) =>
     invoke<{ added: number; duplicates: number; bad: { line: number; text: string; error?: string }[] }>("proxies_import", { input }),
-  /** What the engine reads in a link or config: its kind, server and name. */
-  describe: (text: string) => invoke<{ kind: TunnelKind; protocol: string; name: string; host: string; port: number }>("proxies_describe", { text }),
+  /** What the engine reads in a link or config: its kind, server and name, and what it will not do as the link asks. */
+  describe: (text: string) =>
+    invoke<{ kind: TunnelKind; protocol: string; name: string; host: string; port: number; warnings?: string[] }>("proxies_describe", { text }),
   readCertificate: (path: string) => invoke<string[]>("proxies_read_certificate", { path }),
   export: (ids: string[], format: "url" | "colon") => invoke<string>("proxies_export", { ids, format }),
   readFile: (path: string) => invoke<string>("proxies_read_file", { path }),

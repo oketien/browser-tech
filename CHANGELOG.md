@@ -2,6 +2,15 @@
 
 ## Chưa phát hành
 
+Tính năng mới:
+
+- Proxy Hysteria2: dán link hysteria2:// hoặc hy2:// ở mọi nơi nhận link V2Ray (mật khẩu, SNI, ghim chứng chỉ, salamander, đổi cổng liên tục, giới hạn tốc độ), chạy qua Xray.
+- Kiểm tra proxy cho biết proxy có đi được UDP không và UDP ra từ IP nào (cột UDP trong kho proxy, giải thích ảnh hưởng tới WebRTC); máy chủ STUN đổi được trong Cài đặt; API có POST /api/v1/proxies/check.
+- Chặn mở profile khi không có proxy hoặc VPN (Cài đặt → Bảo vệ khi mở profile), áp dụng cho mọi cách mở; ngoại lệ theo profile và theo nhóm.
+- Nhập mật khẩu đã lưu từ Chrome, Edge, Brave, Chromium và Firefox vào profile mới (cả Camouwolf và Camoucat); mật khẩu không đi qua file trung gian, nhật ký hay lịch sử.
+- Trợ lý AI hỏi lại bạn giữa chừng (câu hỏi có lựa chọn, chờ có giới hạn) và cho bạn giành quyền điều khiển profile để tự thao tác (giải captcha, đăng nhập) rồi trả lại kèm ghi chú; có cả trong API và SDK.
+- Giao diện 11 ngôn ngữ: Tiếng Việt, English, Deutsch, Español, Français, 日本語, 한국어, Português (Brasil), Русский, Türkçe, 简体中文. Lần đầu mở tự theo ngôn ngữ của máy; ngày, số và thứ tự sắp xếp theo ngôn ngữ; menu khay và bộ cài Windows cũng đủ 11 ngôn ngữ.
+
 Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (docs/bugs/2026-12-22-functional.md). Đáng kể nhất:
 
 - Camoucat có proxy không còn lộ IP thật qua WebRTC: WebRTC được tắt cho các profile này (bản Camoucat hiện tại gửi UDP đi thẳng). Camouwolf vẫn cho WebRTC đi qua proxy.
@@ -11,7 +20,7 @@ Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt
 - Đổi cài đặt cần khởi động lại engine không còn đóng các trình duyệt đang mở.
 - Phát hiện được bản Camouwolf mới; không xóa được bản trình duyệt đang chạy; "Xóa bản cũ" giữ bản mặc định và bản có profile ghim; mở bằng bản Camoucat cũ hơn không còn treo; "Kiểm tra file" so cả nội dung.
 - Cookie: sửa hoặc chép cookie của Camoucat đang chạy không còn tự gắn Secure; cookie hạn quá 400 ngày được rút về 400 ngày thay vì mất.
-- Đồng bộ: xung đột so theo thời điểm sửa thật (cả khi sửa lúc offline), profile không còn bị khóa sau khi đóng lúc mất mạng.
+- Đồng bộ: xung đột so theo thời điểm sửa thật (cả khi sửa lúc offline), profile không còn bị khóa sau khi đóng lúc mất mạng; mở profile nhóm ngay khi người khác vừa đóng sẽ chờ dữ liệu mới tải xong thay vì báo "đang bận".
 - API: "đã đóng" nghĩa là đã đóng hẳn, lỗi trả mã HTTP đúng, token thông báo được mã hóa.
 - Danh sách bỏ qua proxy của Camoucat so khớp đúng; không tự tải GeoIP khi đã tắt; sai mật khẩu proxy báo đúng lỗi; nhập được proxy IPv6.
 - Chế độ portable giữ dữ liệu trình duyệt, cửa sổ và giao diện trong thư mục data/.

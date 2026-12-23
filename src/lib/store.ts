@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import i18n from "./i18n";
+import i18n, { setLanguage } from "./i18n";
 import { type AppInfo, api, errorMessage, type Settings, type SettingsPatch, type UpdateInfo } from "./ipc";
 import { playSound, type SoundKind } from "./sound";
 
@@ -73,12 +73,14 @@ export const useApp = create<AppState>((set, get) => ({
   dark: true,
 
   init: (info, settings) => {
-    void i18n.changeLanguage(settings.language);
+    void setLanguage(settings.language);
     set({ info, settings, onboardingOpen: !settings.onboardingDone });
   },
 
   setSettingsLocal: (settings) => {
-    if (settings.language !== i18n.language) void i18n.changeLanguage(settings.language);
+    // Always, even when it looks current: going back to the shown language
+    // while another one is still loading must cancel that one.
+    void setLanguage(settings.language);
     set({ settings });
   },
 

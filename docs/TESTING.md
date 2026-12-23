@@ -9,6 +9,7 @@ Camou Manager có sáu lớp kiểm thử. CI (`.github/workflows/ci.yml`) chạ
 | Giao diện, với backend giả | `npm run test:e2e` | Linux, Windows, macOS |
 | Ứng dụng thật (test khói) | `npm run test:app` | Linux, Windows |
 | Chức năng, với trình duyệt thật | `npm run test:functional` | Không (chạy trên máy Linux) |
+| Bản dịch (đủ khóa, số nhiều, biến) | `npm run check:locales` | Linux, Windows, macOS |
 | Script phát hành, hai SDK, máy chủ đồng bộ | `npm run test:scripts`, `npm test` trong `sdk/node`, `python3 -m unittest` trong `sdk/python`, `cargo test` trong `sync-server` | Linux (máy chủ đồng bộ), cả 3 (còn lại) |
 
 ## Giao diện (`e2e/`)
@@ -30,6 +31,7 @@ Viết test mới:
 
 - `test.use({ fakeOptions: { profiles: [...], proxies: [...], settings: {...} } })` đặt dữ liệu ban đầu (xem `FakeOptions` trong `e2e/fake/state.ts`).
 - `fake.calls("profiles_create")` xem giao diện đã gửi gì; `fake.state()` xem trạng thái sau đó; `fake.emit(event, payload)` gửi sự kiện như phía Rust; `fake.failNext(cmd, message)` cho lệnh kế tiếp báo lỗi.
+- Test về ngôn ngữ khác (`e2e/tests/languages.spec.ts`) đọc chữ cần tìm từ chính `src/locales/<mã>.json`, không chép tay; thiếu file thì test đó tự bỏ qua.
 - Chọn phần tử theo vai trò và chữ tiếng Việt trên giao diện. Dòng trong danh sách profile có `data-profile`; nhấp vào tên trong dòng (`profileRow(page, name).getByText(name)`) chứ không nhấp giữa dòng, vì cột cuối có nút **Mở**.
 
 Phần này không kiểm được những gì chỉ phía Rust và engine làm (đọc ghi file, mở trình duyệt, mạng); các lớp kia lo việc đó.

@@ -15,6 +15,7 @@ import { ResizeHandles, TitleBar } from "@/components/WindowChrome";
 import { checkForUpdates, runAction } from "@/lib/actions";
 import { subscribeBrowserEvents } from "@/lib/browsers";
 import { receiveLinks } from "@/lib/links";
+import { wireHandoff } from "@/lib/agent";
 import { wireLive } from "@/lib/live";
 import { subscribeProfileEvents, useProfiles } from "@/lib/profiles";
 import { api, events, on, type Settings } from "@/lib/ipc";
@@ -158,6 +159,7 @@ export default function App() {
   useBackendEvents();
   useStartup();
   useEffect(() => wireLive(), []);
+  useEffect(() => wireHandoff(), []);
   useEffect(() => void checkVault(), []);
 
   return (

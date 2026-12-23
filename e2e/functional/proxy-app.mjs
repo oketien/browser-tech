@@ -28,7 +28,10 @@ export class PatientApp extends App {
 }
 
 export async function startPatientApp(opts) {
-  const app = new PatientApp(opts);
+  // The proxy check's UDP test asks a STUN server through each proxy: a local
+  // address nothing answers on, unless the test brings its own, keeps it off
+  // the internet (the public default would also be looked up in DNS here).
+  const app = new PatientApp({ ...opts, settings: { proxyCheckStun: "127.0.0.1:9", ...opts.settings } });
   try {
     await app.init();
   } catch (e) {

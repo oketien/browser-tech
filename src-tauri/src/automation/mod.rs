@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod commands;
+pub mod handoff;
 pub mod recipes;
 pub mod runs;
 pub mod schedule;

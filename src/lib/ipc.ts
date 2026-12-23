@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Theme = "system" | "light" | "dark";
-export type Language = "vi" | "en";
+/** The interface languages (src/lib/languages.ts names them; Rust: i18n.rs). */
+export type Language = "vi" | "en" | "de" | "es" | "fr" | "ja" | "ko" | "pt" | "ru" | "tr" | "zh";
 
 export interface Settings {
   language: Language;
@@ -41,10 +42,14 @@ export interface Settings {
   githubToken: string;
   trashRetentionDays: number;
   launchParallel: number;
+  /** Launch guard: a profile without a proxy or VPN does not open (unless it or its group allows a direct connection). */
+  requireProxy: boolean;
   apiEnabled: boolean;
   apiPort: number;
   apiToken: string;
   mcpEnabled: boolean;
+  /** STUN server (host:port) the proxy check's UDP test asks; empty: the built-in public one. */
+  proxyCheckStun: string;
   /** Columns and sort of the profile list. */
   profileTable?: { columns?: string[]; sort?: string; desc?: boolean };
 }

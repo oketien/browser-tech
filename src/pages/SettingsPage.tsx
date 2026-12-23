@@ -9,7 +9,8 @@ import { api, type DefaultBrowserStatus, engineApi, type Diagnostics, errorMessa
 import { SyncSettings } from "@/components/sync/SyncSettings";
 import { SecuritySettings } from "@/components/security/SecuritySettings";
 import { useBrowsers } from "@/lib/browsers";
-import { useProfiles } from "@/lib/profiles";
+import { guardState, useProfiles } from "@/lib/profiles";
+import { LANGUAGES } from "@/lib/languages";
 import { useApp } from "@/lib/store";
 
 const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
@@ -80,6 +81,20 @@ function LinkProfileSelect({ value, onChange }: { value: string | null; onChange
       label={t("settings.linkProfile")}
       className="w-72"
     />
+  );
+}
+
+/** The launch guard's hint, with how many profiles it would stop now. */
+function RequireProxyHint({ on }: { on: boolean }) {
+  const { t } = useTranslation();
+  const profiles = useProfiles((s) => s.profiles);
+  const groups = useProfiles((s) => s.library.groups);
+  const blocked = Object.values(profiles).filter((p) => !p.deletedAt && guardState(p, groups) === "blocked").length;
+  return (
+    <>
+      {t("settings.requireProxyHint")}
+      {blocked > 0 && <span className={cx("mt-1 block", on && "text-warning")}>{t(on ? "settings.requireProxyBlocked" : "settings.requireProxyWouldBlock", { count: blocked })}</span>}
+    </>
   );
 }
 
@@ -201,13 +216,11 @@ export function SettingsPage() {
         <div className="mx-auto max-w-3xl space-y-7 px-6 py-6">
           <Section id="general" title={t("settings.sections.general")}>
             <Field label={t("settings.language")} hint={t("settings.languageHint")}>
-              <Segmented
+              <Select
                 value={settings.language}
                 onChange={(language) => void set({ language })}
-                options={[
-                  { value: "vi", label: "Tiếng Việt" },
-                  { value: "en", label: "English" },
-                ]}
+                options={LANGUAGES.map((l) => ({ value: l.code, label: l.name }))}
+                label={t("settings.language")}
               />
             </Field>
             <Field label={t("settings.sound")} hint={t("settings.soundHint")}>
@@ -447,6 +460,14 @@ export function SettingsPage() {
             <Field label={t("settings.autoUpdateGeoip")} hint={t("settings.autoUpdateGeoipHint")}>
               <Switch checked={settings.autoUpdateGeoip} onChange={(autoUpdateGeoip) => void set({ autoUpdateGeoip })} label={t("settings.autoUpdateGeoip")} />
             </Field>
+            <Field label={t("settings.proxyCheckStun")} hint={t("settings.proxyCheckStunHint")}>
+              <TextSetting
+                value={settings.proxyCheckStun ?? ""}
+                onSave={(proxyCheckStun) => void set({ proxyCheckStun })}
+                placeholder="stun.l.google.com:19302"
+                className="w-72 font-mono text-xs"
+              />
+            </Field>
             <Field label={t("settings.telemetry")} hint={t("settings.telemetryHint")}>
               <Switch checked={settings.telemetryEnabled} onChange={(telemetryEnabled) => void setForEngine({ telemetryEnabled })} label={t("settings.telemetry")} />
             </Field>
@@ -463,6 +484,12 @@ export function SettingsPage() {
             </Field>
             <Field label={t("settings.githubToken")} hint={t("settings.githubTokenHint")}>
               <TextSetting type="password" value={settings.githubToken} onSave={(githubToken) => void setForEngine({ githubToken })} className="w-72 font-mono text-xs" />
+            </Field>
+          </Section>
+
+          <Section id="protection" title={t("settings.sections.protection")}>
+            <Field label={t("settings.requireProxy")} hint={<RequireProxyHint on={settings.requireProxy} />}>
+              <Switch checked={!!settings.requireProxy} onChange={(requireProxy) => void set({ requireProxy })} label={t("settings.requireProxy")} />
             </Field>
           </Section>
 

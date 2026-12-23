@@ -10,6 +10,11 @@
  * Text and thinking stream to the window as "agent" events while the model
  * writes. The conversation is the provider's own message list, kept by the
  * app between turns and only ever added to, never edited.
+ *
+ * The user stays in the loop: the model can stop and ask them something
+ * (ask_user), and the user can take a profile over from the agent and give
+ * it back with a note (or the model asks for that: request_takeover). The
+ * waiting happens here, in the loop, so it can last as long as the user needs.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 
@@ -49,6 +54,8 @@ export interface RunParams {
 interface ToolOutput {
   content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
   isError?: boolean;
+  /** The app's word that the user has (or is about to take) the profile this call was for. */
+  hold?: Hold;
 }
 
 interface Usage {
@@ -108,10 +115,12 @@ export async function run(p: Record<string, unknown>): Promise<RunResult> {
   if (running.has(params.session)) throw new RpcError("this chat is already working", "agent_busy");
   const controller = new AbortController();
   running.set(params.session, controller);
+  humans.set(params.session, { asks: new Map(), holds: new Map(), back: new Map(), stale: new Set(), wake: new Set() });
   try {
     return params.provider.kind === "anthropic" ? await runClaude(params, controller.signal) : await runOpenAi(params, controller.signal);
   } finally {
     running.delete(params.session);
+    humans.delete(params.session);
   }
 }
 
@@ -137,7 +146,7 @@ async function callTool(session: string, id: string, name: string, input: unknow
   const work = (async (): Promise<ToolOutput> => {
     try {
       const out = (await toolRunner(session, id, name, input)) as ToolOutput;
-      return { content: Array.isArray(out?.content) ? out.content : [{ type: "text", text: "(no output)" }], isError: out?.isError === true };
+      return { content: Array.isArray(out?.content) ? out.content : [{ type: "text", text: "(no output)" }], isError: out?.isError === true, hold: holdOf(out?.hold) };
     } catch (err) {
       return { content: [{ type: "text", text: `Error: ${err instanceof Error ? err.message : String(err)}` }], isError: true };
     }
@@ -152,6 +161,279 @@ async function callTool(session: string, id: string, name: string, input: unknow
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
+}
+
+/* ------------------------------------------------------------ the user in the loop */
+
+/** How long ask_user waits by default, and at most. */
+export const ASK_MINUTES = 10;
+export const ASK_MAX_MINUTES = 120;
+const QUESTION_MAX = 2000;
+const CHOICES_MAX = 8;
+const CHOICE_MAX = 120;
+const ANSWER_MAX = 4000;
+let minuteMs = 60_000;
+
+/** Tests make minutes short. */
+export function setMinuteMs(ms: number) {
+  minuteMs = ms;
+}
+
+/** The user has a profile in hand: the agent's tools on it wait until it comes back. */
+export interface Hold {
+  id: string;
+  profileId: string;
+  name: string;
+  /** user (took it) or agent (asked for it). */
+  by: string;
+  reason?: string;
+}
+
+interface Handback {
+  hold: Hold;
+  note: string;
+  /** The profile's browser was closed rather than handed back. */
+  closed: boolean;
+  /** The model has been told. */
+  delivered: boolean;
+}
+
+type AskOutcome = { kind: "answered"; answer: string } | { kind: "dismissed" } | { kind: "timeout" } | { kind: "cancelled" };
+
+/** What a running chat waits on from its user. */
+interface Human {
+  /** Open questions by tool call id: settling one resolves its call. */
+  asks: Map<string, (o: AskOutcome) => void>;
+  holds: Map<string, Hold>;
+  back: Map<string, Handback>;
+  /** Profiles handed back during this turn: the turn's other calls on them were planned on the old page. */
+  stale: Set<string>;
+  /** Waits woken on any change. */
+  wake: Set<() => void>;
+}
+
+const humans = new Map<string, Human>();
+
+function holdOf(v: unknown): Hold | undefined {
+  const o = (v ?? {}) as Record<string, unknown>;
+  if (typeof o.id !== "string" || !o.id || typeof o.profileId !== "string" || !o.profileId) return undefined;
+  return {
+    id: o.id,
+    profileId: o.profileId,
+    name: typeof o.name === "string" ? o.name : "",
+    by: o.by === "agent" ? "agent" : "user",
+    reason: typeof o.reason === "string" && o.reason ? o.reason : undefined,
+  };
+}
+
+/** The user answers a question (or closes it unanswered): from the window or the API, through the app. */
+export function answer(p: { session?: unknown; id?: unknown; answer?: unknown; dismiss?: unknown }) {
+  const settle = humans.get(String(p.session ?? ""))?.asks.get(String(p.id ?? ""));
+  if (!settle) return { ok: false };
+  if (p.dismiss === true) {
+    settle({ kind: "dismissed" });
+    return { ok: true };
+  }
+  const text = typeof p.answer === "string" ? p.answer.trim() : "";
+  if (!text) throw new RpcError("write an answer, or close the question", "bad_request");
+  settle({ kind: "answered", answer: text.slice(0, ANSWER_MAX) });
+  return { ok: true };
+}
+
+/**
+ * The app tells a running chat that the user took a profile (op "hold") or
+ * gave it back (op "return", with the note they left for the agent).
+ */
+export function control(p: { session?: unknown; op?: unknown; hold?: unknown; note?: unknown; closed?: unknown }) {
+  const h = humans.get(String(p.session ?? ""));
+  if (!h) return { ok: false };
+  const hold = holdOf(p.hold);
+  if (!hold) throw new RpcError("hold: give its id and profileId", "bad_request");
+  if (p.op === "return") {
+    const known = h.holds.get(hold.id) ?? hold;
+    h.holds.delete(hold.id);
+    if (!h.back.has(hold.id)) {
+      const note = typeof p.note === "string" ? p.note.trim().slice(0, ANSWER_MAX) : "";
+      h.back.set(hold.id, { hold: known, note, closed: p.closed === true, delivered: false });
+    }
+  } else if (p.op === "hold") {
+    // A return that came first (the user was quick) wins.
+    if (!h.back.has(hold.id)) h.holds.set(hold.id, hold);
+  } else {
+    throw new RpcError("op is hold or return", "bad_request");
+  }
+  for (const w of [...h.wake]) w();
+  return { ok: true };
+}
+
+/** The profiles a tool call names: its profile, or its profiles (run_recipe). */
+function targets(input: unknown): string[] {
+  const v = (input ?? {}) as Record<string, unknown>;
+  const out: string[] = [];
+  if (typeof v.profile === "string") out.push(v.profile);
+  if (Array.isArray(v.profiles)) for (const x of v.profiles) if (typeof x === "string") out.push(x);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/** A key names the profile by id or (as the tools allow) by its name in any case. */
+function names(hold: Hold, keys: string[]): boolean {
+  return keys.some((k) => k === hold.profileId || (!!hold.name && k.toLowerCase() === hold.name.toLowerCase()));
+}
+
+function textOut(text: string, isError = false): ToolOutput {
+  return { content: [{ type: "text", text }], isError };
+}
+
+const stoppedOut = () => textOut(STOPPED_TOOL, true);
+
+/** ask_user: the question goes to the window; the call ends with the answer, a timeout or Stop. */
+async function ask(session: string, id: string, input: unknown, signal: AbortSignal): Promise<ToolOutput> {
+  const h = humans.get(session);
+  const v = (input ?? {}) as Record<string, unknown>;
+  const question = typeof v.question === "string" ? v.question.trim() : "";
+  if (!question) return textOut("Invalid input: question is required.", true);
+  if (question.length > QUESTION_MAX) return textOut(`Invalid input: the question is longer than ${QUESTION_MAX} characters; ask something shorter.`, true);
+  const raw = v.choices === undefined || v.choices === null ? [] : v.choices;
+  if (!Array.isArray(raw) || raw.length > CHOICES_MAX) return textOut(`Invalid input: choices is a list of at most ${CHOICES_MAX} short answers.`, true);
+  const choices: string[] = [];
+  for (const c of raw) {
+    const t = typeof c === "string" ? c.trim() : "";
+    if (!t || t.length > CHOICE_MAX) return textOut(`Invalid input: each choice is 1 to ${CHOICE_MAX} characters.`, true);
+    if (!choices.includes(t)) choices.push(t);
+  }
+  const minutes = Math.min(Math.max(Number(v.timeout_minutes) || ASK_MINUTES, 1), ASK_MAX_MINUTES);
+  if (!h) return textOut("Nobody can answer questions in this run.", true);
+  if (signal.aborted) return stoppedOut();
+  emit(session, "ask", { id, question, choices, timeoutSec: Math.round(minutes * 60) });
+  const outcome = await new Promise<AskOutcome>((resolve) => {
+    let settled = false;
+    const settle = (o: AskOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      h.asks.delete(id);
+      resolve(o);
+    };
+    const timer = setTimeout(() => settle({ kind: "timeout" }), minutes * minuteMs);
+    const onAbort = () => settle({ kind: "cancelled" });
+    signal.addEventListener("abort", onAbort, { once: true });
+    h.asks.set(id, settle);
+  });
+  emit(session, "asked", { id, outcome: outcome.kind, ...(outcome.kind === "answered" ? { answer: outcome.answer } : {}) });
+  switch (outcome.kind) {
+    case "answered":
+      return textOut(`The user answered: ${outcome.answer}`);
+    case "dismissed":
+      return textOut("The user closed the question without answering. Do not ask it again: go on without it if you safely can, or stop and say what you need.");
+    case "timeout":
+      return textOut(`No answer: the user did not answer within ${minutes} minute(s). Do not wait for them: go on without it if you safely can, or stop and say what you need.`);
+    case "cancelled":
+      return stoppedOut();
+  }
+}
+
+/** Until the hold ends (true) or Stop (false). */
+function untilReturned(h: Human, holdId: string, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = (v: boolean) => {
+      if (finished) return;
+      finished = true;
+      h.wake.delete(check);
+      signal.removeEventListener("abort", onAbort);
+      resolve(v);
+    };
+    const onAbort = () => finish(false);
+    const check = () => {
+      if (!h.holds.has(holdId)) finish(true);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    h.wake.add(check);
+    if (signal.aborted) finish(false);
+    else check();
+  });
+}
+
+/**
+ * What the model reads once the user gives a profile back: what happened,
+ * their note and the page as it is now. The call that waited is not run:
+ * it was planned on a page the user may have changed.
+ */
+async function handback(session: string, id: string, tool: string, b: Handback, signal: AbortSignal, requested: boolean): Promise<ToolOutput> {
+  const h = humans.get(session);
+  b.delivered = true;
+  h?.stale.add(b.hold.profileId);
+  const who = `"${b.hold.name || b.hold.profileId}"`;
+  const lines: string[] = [];
+  if (b.closed) {
+    lines.push(`The user closed the browser of ${who} while they had control of it.${requested ? "" : ` Your ${tool} call was not run.`} Open the profile again with start_profile if you still need it.`);
+  } else if (requested) {
+    lines.push(`The user has given ${who} back to you.`);
+  } else {
+    lines.push(`The user took control of ${who} while you were working and has given it back. Your ${tool} call was not run: the page may have changed, so decide again from the page below.`);
+  }
+  lines.push(b.note ? `Note from the user: ${b.note}` : "The user left no note.");
+  const out: ToolOutput = { content: [{ type: "text", text: lines.join("\n") }] };
+  if (!b.closed) {
+    const page = await callTool(session, `${id}:page`, "browser_snapshot", { profile: b.hold.profileId }, signal);
+    if (signal.aborted) return stoppedOut();
+    out.content.push({ type: "text", text: page.isError ? `The page could not be read: ${page.content.map((c) => (c.type === "text" ? c.text : "")).join(" ")}` : "Current page:" });
+    if (!page.isError) out.content.push(...page.content);
+  }
+  return out;
+}
+
+/** The agent waits for the user to give the profile back, then hears how it went. */
+async function waitForUser(session: string, id: string, tool: string, h: Human, hold: Hold, signal: AbortSignal, requested: boolean): Promise<ToolOutput> {
+  emit(session, "waiting", { holdId: hold.id, tool });
+  if (!(await untilReturned(h, hold.id, signal))) return stoppedOut();
+  const b = h.back.get(hold.id) ?? { hold, note: "", closed: false, delivered: false };
+  return handback(session, id, tool, b, signal, requested);
+}
+
+/**
+ * Runs one of the model's tool calls with the user in the loop: ask_user is
+ * answered here; a call on a profile the user has waits until it comes back.
+ */
+async function useTool(session: string, id: string, name: string, input: unknown, signal: AbortSignal): Promise<ToolOutput> {
+  if (name === "ask_user") return ask(session, id, input, signal);
+  const h = humans.get(session);
+  if (h && name !== "request_takeover") {
+    const keys = targets(input);
+    const hold = [...h.holds.values()].find((x) => names(x, keys));
+    if (hold) return waitForUser(session, id, name, h, hold, signal, false);
+    const back = [...h.back.values()].find((b) => !b.delivered && names(b.hold, keys));
+    if (back) return handback(session, id, name, back, signal, false);
+    const stale = [...h.back.values()].find((b) => h.stale.has(b.hold.profileId) && names(b.hold, keys));
+    if (stale) {
+      return textOut(`Not run: the user had control of "${stale.hold.name || stale.hold.profileId}" just before, and this call was planned on the page as it was then. Decide again from the page you were given after they handed it back.`, true);
+    }
+  }
+  const out = await callTool(session, id, name, input, signal);
+  if (out.hold && h && !signal.aborted) {
+    if (!h.back.has(out.hold.id)) h.holds.set(out.hold.id, out.hold);
+    return waitForUser(session, id, name, h, out.hold, signal, name === "request_takeover");
+  }
+  return out;
+}
+
+/** A model turn begins: calls it makes are planned on the pages as they are now. */
+function newTurn(session: string) {
+  humans.get(session)?.stale.clear();
+}
+
+/**
+ * Notes the user left when giving a profile back that no tool call has
+ * carried to the model: they go in as a message before the turn ends.
+ */
+function unreadNotes(session: string): string | null {
+  const h = humans.get(session);
+  const list = [...(h?.back.values() ?? [])].filter((b) => !b.delivered && b.note);
+  if (!list.length) return null;
+  for (const b of list) b.delivered = true;
+  const lines = list.map((b) => `The user had control of "${b.hold.name || b.hold.profileId}" and gave it back with this note: ${b.note}`);
+  return `[From Camou Manager]\n${lines.join("\n")}\nTake a new snapshot before you act on that profile again.`;
 }
 
 function newUsage(): Usage {
@@ -206,6 +488,7 @@ async function runClaude(p: RunParams, signal: AbortSignal): Promise<RunResult> 
   for (let step = 1; step <= (p.maxSteps ?? 40); step++) {
     if (signal.aborted) return { messages, stop: "cancelled", steps: step - 1, usage, finalText, model };
     emit(p.session, "step", { step });
+    newTurn(p.session);
     const stream = client.beta.messages.stream(
       {
         model: pr.model,
@@ -268,7 +551,14 @@ async function runClaude(p: RunParams, signal: AbortSignal): Promise<RunResult> 
       return { messages, stop: "error", error: "the model's answer was cut off in the middle of a tool call (max tokens)", steps: step, usage, finalText, model };
     }
     messages.push({ role: "assistant", content });
-    if (!calls.length) return { messages, stop: "done", steps: step, usage, finalText, model };
+    if (!calls.length) {
+      const notes = unreadNotes(p.session);
+      if (notes) {
+        messages.push({ role: "user", content: [{ type: "text", text: notes }] });
+        continue;
+      }
+      return { messages, stop: "done", steps: step, usage, finalText, model };
+    }
 
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
     for (const call of calls) {
@@ -277,7 +567,7 @@ async function runClaude(p: RunParams, signal: AbortSignal): Promise<RunResult> 
         results.push({ type: "tool_result", tool_use_id: call.id, is_error: true, content: "Not executed: the user stopped the agent." });
         continue;
       }
-      const out = await callTool(p.session, call.id, call.name, call.input, signal);
+      const out = await useTool(p.session, call.id, call.name, call.input, signal);
       results.push({
         type: "tool_result",
         tool_use_id: call.id,
@@ -344,6 +634,7 @@ async function runOpenAi(p: RunParams, signal: AbortSignal): Promise<RunResult> 
   for (let step = 1; step <= (p.maxSteps ?? 40); step++) {
     if (signal.aborted) return { messages, stop: "cancelled", steps: step - 1, usage, finalText, model: pr.model };
     emit(p.session, "step", { step });
+    newTurn(p.session);
     let res: Response;
     try {
       res = await fetch(`${pr.baseUrl}/chat/completions`, {
@@ -409,7 +700,14 @@ async function runOpenAi(p: RunParams, signal: AbortSignal): Promise<RunResult> 
     const made = calls.filter(Boolean).map((c, i) => ({ ...c, id: c.id || `call_${step}_${i}` }));
     if (content.trim()) finalText = content.trim();
     messages.push({ role: "assistant", content: content || null, ...(made.length ? { tool_calls: made } : {}) });
-    if (!made.length) return { messages, stop: finish === "length" ? "error" : "done", error: finish === "length" ? "the answer was cut off (max tokens)" : undefined, steps: step, usage, finalText, model: pr.model };
+    if (!made.length) {
+      const notes = finish === "length" ? null : unreadNotes(p.session);
+      if (notes) {
+        messages.push({ role: "user", content: notes });
+        continue;
+      }
+      return { messages, stop: finish === "length" ? "error" : "done", error: finish === "length" ? "the answer was cut off (max tokens)" : undefined, steps: step, usage, finalText, model: pr.model };
+    }
 
     const images: { name: string; data: string; mimeType: string }[] = [];
     for (const call of made) {
@@ -424,7 +722,7 @@ async function runOpenAi(p: RunParams, signal: AbortSignal): Promise<RunResult> 
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ INVALID_JSON: call.function.arguments }) });
         continue;
       }
-      const out = await callTool(p.session, call.id, call.function.name, input, signal);
+      const out = await useTool(p.session, call.id, call.function.name, input, signal);
       const text = out.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("\n");
       for (const c of out.content) if (c.type === "image") images.push({ name: call.function.name, data: c.data, mimeType: c.mimeType });
       messages.push({ role: "tool", tool_call_id: call.id, content: `${out.isError ? "Error: " : ""}${text || (images.length ? "(image below)" : "(no output)")}` });

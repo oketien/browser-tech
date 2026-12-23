@@ -2,16 +2,34 @@
  * The AI agent (81): chats in which a model works the profiles through the
  * app's tools, as the user watches; its settings (provider, key, model).
  */
-import { Bot, Brain, Check, ChevronRight, CircleAlert, Image, Loader2, MessageSquarePlus, Pencil, Send, Settings2, Square, Trash2, Users, Wrench, X } from "lucide-react";
+import { Bot, Brain, Check, ChevronRight, CircleAlert, Hand, Image, Loader2, MessageCircleQuestion, MessageSquarePlus, Pencil, Send, Settings2, Square, Trash2, Undo2, Users, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { localeOf } from "@/lib/languages";
 import { ProfileMultiPicker } from "@/components/cookies/ProfilePickers";
 import { askConfirm, askText } from "@/components/Prompt";
 import { Badge, Button, cx, Dialog, EmptyState, IconButton, Input, Segmented, Select, Textarea } from "@/components/ui";
-import { type AgentSettings, type AgentSettingsInput, agentApi, applyEvent, type Chat, type ChatEvent, type ChatInfo, type Effort, type Entry, MODELS, type Provider } from "@/lib/agent";
+import {
+  type AgentSettings,
+  type AgentSettingsInput,
+  agentApi,
+  applyEvent,
+  type Chat,
+  type ChatEvent,
+  type ChatInfo,
+  type Effort,
+  type Entry,
+  MODELS,
+  OPEN_CHAT_EVENT,
+  type Provider,
+  setWatchedChat,
+  takeWantedChat,
+  useHandoff,
+} from "@/lib/agent";
 import { api, on } from "@/lib/ipc";
 import { errorText, formatDateTime, useProfiles } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
+import { QuestionCard, TakeControl, TakeoverBar } from "./Handoff";
 import { Markdown } from "./Markdown";
 
 let lastChat: string | null = null;
@@ -25,7 +43,11 @@ export function AgentView() {
   const { t } = useTranslation();
   const toast = useApp((s) => s.toast);
   const [chats, setChats] = useState<ChatInfo[] | null>(null);
-  const [current, setCurrentState] = useState<string | null>(lastChat);
+  const [current, setCurrentState] = useState<string | null>(() => {
+    // A notice's button asked for this chat.
+    lastChat = takeWantedChat() ?? lastChat;
+    return lastChat;
+  });
   const [chat, setChat] = useState<Chat | null>(null);
   const [settings, setSettings] = useState<AgentSettings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -47,8 +69,24 @@ export function AgentView() {
     void loadList();
     void agentApi.settings().then(setSettings, (e) => toast("error", errorText(e)));
     const sub = on("agent://chats", () => void loadList());
-    return () => void sub.then((f) => f());
+    const show = (e: Event) => {
+      takeWantedChat();
+      setCurrent((e as CustomEvent<string>).detail);
+    };
+    window.addEventListener(OPEN_CHAT_EVENT, show);
+    return () => {
+      void sub.then((f) => f());
+      window.removeEventListener(OPEN_CHAT_EVENT, show);
+    };
   }, [loadList, toast]);
+
+  // News about the chat in view needs no notice.
+  useEffect(() => {
+    setWatchedChat(current);
+    return () => setWatchedChat(null);
+  }, [current]);
+  const questions = useHandoff((s) => s.questions);
+  const holds = useHandoff((s) => s.holds);
 
   useEffect(() => {
     if (!current) {
@@ -109,7 +147,17 @@ export function AgentView() {
               onClick={() => setCurrent(c.id)}
               className={cx("mb-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm", c.id === current ? "bg-accent/12 text-fg" : "text-muted hover:bg-panel-2")}
             >
-              {c.state === "running" ? <Loader2 size={13} className="shrink-0 animate-spin text-accent" /> : c.state === "error" ? <CircleAlert size={13} className="shrink-0 text-danger" /> : <Bot size={13} className="shrink-0" />}
+              {questions.some((q) => q.chatId === c.id) ? (
+                <MessageCircleQuestion size={13} className="shrink-0 text-accent" aria-label={t("automation.agent.handoff.askedTitle")} />
+              ) : holds.some((h) => h.chats.includes(c.id)) ? (
+                <Hand size={13} className="shrink-0 text-warning" aria-label={t("automation.agent.handoff.rowTitle")} />
+              ) : c.state === "running" ? (
+                <Loader2 size={13} className="shrink-0 animate-spin text-accent" />
+              ) : c.state === "error" ? (
+                <CircleAlert size={13} className="shrink-0 text-danger" />
+              ) : (
+                <Bot size={13} className="shrink-0" />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{c.title}</span>
                 <span className="block truncate text-[11px] text-muted">{c.taskName ? `⏱ ${c.taskName}` : formatDateTime(c.updatedAt)}</span>
@@ -170,7 +218,7 @@ export function AgentView() {
 
 function ChatPane({ chat, onScope, onDeleted, onChanged }: { chat: Chat; onScope: () => void; onDeleted: () => void; onChanged: (c: Chat) => void }) {
   const { t, i18n } = useTranslation();
-  const num = (n: number) => n.toLocaleString(i18n.language);
+  const num = (n: number) => n.toLocaleString(localeOf(i18n.language));
   const toast = useApp((s) => s.toast);
   const profiles = useProfiles((s) => s.profiles);
   const [text, setText] = useState("");
@@ -180,6 +228,10 @@ function ChatPane({ chat, onScope, onDeleted, onChanged }: { chat: Chat; onScope
   /** Where the view last scrolled itself to. */
   const autoTop = useRef(0);
   const running = chat.state === "running";
+  const questions = useHandoff((s) => s.questions);
+  const holds = useHandoff((s) => s.holds);
+  const asked = questions.filter((q) => q.chatId === chat.id);
+  const held = holds.filter((h) => h.chats.includes(chat.id) || h.chatId === chat.id);
 
   // Follows the newest line unless the user scrolled up to read.
   useEffect(() => {
@@ -188,7 +240,7 @@ function ChatPane({ chat, onScope, onDeleted, onChanged }: { chat: Chat; onScope
       el.scrollTop = el.scrollHeight;
       autoTop.current = el.scrollTop;
     }
-  }, [chat.log, running]);
+  }, [chat.log, running, asked.length, held.length]);
   useEffect(() => {
     stick.current = true;
   }, [chat.id]);
@@ -278,11 +330,18 @@ function ChatPane({ chat, onScope, onDeleted, onChanged }: { chat: Chat; onScope
             <Line key={i} entry={e} live={running && i === chat.log.length - 1} />
           ))}
           {running && (
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <Loader2 size={13} className="animate-spin" />
-              {t("automation.agent.working")}
+            <div className="flex min-h-7 items-center gap-2 text-xs text-muted">
+              {asked.length || held.some((h) => h.waiting) ? <Hand size={13} className="text-warning" /> : <Loader2 size={13} className="animate-spin" />}
+              <span className="flex-1">{asked.length ? t("automation.agent.handoff.waitingAnswer") : held.some((h) => h.waiting) ? t("automation.agent.handoff.waitingControl") : t("automation.agent.working")}</span>
+              {!held.length && <TakeControl chatId={chat.id} />}
             </div>
           )}
+          {held.map((h) => (
+            <TakeoverBar key={h.id} hold={h} />
+          ))}
+          {asked.map((q) => (
+            <QuestionCard key={q.id} q={q} />
+          ))}
         </div>
       </div>
 
@@ -383,6 +442,45 @@ function Line({ entry: e, live }: { entry: Entry; live: boolean }) {
     }
     case "notice":
       return <div className="text-center text-xs text-muted">{e.text}</div>;
+    case "question":
+      return (
+        <div className="max-w-[85%] rounded-xl border border-line bg-panel px-3 py-2 text-sm">
+          <div className="mb-1 flex items-center gap-1.5 text-xs text-muted">
+            <MessageCircleQuestion size={12} className="text-accent" />
+            {t("automation.agent.handoff.asked")}
+          </div>
+          <p className="whitespace-pre-wrap select-text">{e.text}</p>
+          {e.outcome === "answered" ? (
+            <p className="mt-1.5 border-t border-line pt-1.5 whitespace-pre-wrap select-text">
+              <span className="text-xs text-muted">{t("automation.agent.handoff.yourAnswer")} </span>
+              {e.answer}
+            </p>
+          ) : e.outcome ? (
+            <p className="mt-1.5 border-t border-line pt-1.5 text-xs text-muted">{t(`automation.agent.handoff.outcome_${e.outcome}`, { defaultValue: e.outcome })}</p>
+          ) : null}
+        </div>
+      );
+    case "takeover":
+      return (
+        <div className="flex items-center justify-center gap-1.5 text-center text-xs text-warning">
+          <Hand size={12} />
+          <span>
+            {(e.input as { by?: string } | undefined)?.by === "agent"
+              ? t("automation.agent.handoff.logRequested", { name: e.tool, reason: e.text || "—" })
+              : t("automation.agent.handoff.logTaken", { name: e.tool })}
+          </span>
+        </div>
+      );
+    case "handback":
+      return (
+        <div className="flex flex-col items-center gap-0.5 text-center text-xs text-muted">
+          <span className="flex items-center gap-1.5">
+            <Undo2 size={12} />
+            {e.outcome === "closed" ? t("automation.agent.handoff.logClosed", { name: e.tool }) : t("automation.agent.handoff.logReturned", { name: e.tool })}
+          </span>
+          {e.text && <span className="max-w-[85%] whitespace-pre-wrap select-text">“{e.text}”</span>}
+        </div>
+      );
     case "stopped":
       return <div className={cx("text-center text-xs", e.text === "refusal" ? "text-danger" : "text-muted")}>{t(`automation.agent.stopped_${e.text}`, { defaultValue: e.text })}</div>;
     case "error":

@@ -28,7 +28,8 @@ import {
 import { useApp } from "@/lib/store";
 import { teamCanFile, useSync } from "@/lib/sync";
 
-type Tab = "general" | "proxy" | "location" | "startup" | "fingerprint" | "privacy" | "extensions" | "security" | "notes";
+const TABS = ["general", "proxy", "location", "startup", "fingerprint", "privacy", "extensions", "security", "notes"] as const;
+type Tab = (typeof TABS)[number];
 
 const OS_LABEL: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 const CLEAR_KINDS: ClearKind[] = ["cookies", "history", "cache", "siteData", "sessions", "downloads"];
@@ -125,12 +126,15 @@ export function ProfileForm({
   profile,
   template,
   duplicateOf,
+  initialTab,
   onClose,
 }: {
   mode: "create" | "edit" | "template";
   profile?: Profile;
   template?: Template | null;
   duplicateOf?: Profile | null;
+  /** The tab it opens on (a toast's "Proxy settings" opens "proxy"). */
+  initialTab?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -171,7 +175,7 @@ export function ProfileForm({
   }, [profile, template, duplicateOf, engineDefault, scope]);
 
   const [s, setS] = useState<ProfileSettings>(initial);
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState<Tab>(TABS.includes(initialTab as Tab) ? (initialTab as Tab) : "general");
   const [count, setCount] = useState(template?.count ?? 1);
   const [pattern, setPattern] = useState(template?.namePattern ?? "");
   const [startNumber, setStartNumber] = useState(1);
@@ -428,7 +432,16 @@ export function ProfileForm({
             </div>
           )}
 
-          {tab === "proxy" && <ProxyTab engine={s.engine} value={s.proxy} onChange={(proxy) => patch({ proxy })} setError={setError} />}
+          {tab === "proxy" && (
+            <>
+              <ProxyTab engine={s.engine} value={s.proxy} onChange={(proxy) => patch({ proxy })} setError={setError} />
+              <div className="mt-3 border-t border-line pt-3">
+                <Row label={t("profiles.guard.allowDirect")} hint={t(appSettings?.requireProxy ? "profiles.guard.allowDirectHint" : "profiles.guard.allowDirectHintOff")}>
+                  <Switch checked={!!s.allowDirect} onChange={(allowDirect) => patch({ allowDirect })} label={t("profiles.guard.allowDirect")} />
+                </Row>
+              </div>
+            </>
+          )}
 
           {tab === "location" && (
             <div>

@@ -15,6 +15,7 @@ import { BROWSERS_DIR, CACHE_DIR, DATA_DIR, makePrivate } from "./config.js";
 import * as geoip from "./geoip.js";
 import * as launch from "./launch.js";
 import * as links from "./links.js";
+import * as logins from "./logins.js";
 import * as profileData from "./profileData.js";
 import * as cookies from "./cookies.js";
 import * as extensions from "./extensions.js";
@@ -77,6 +78,8 @@ serve({
   "agent.run": (p) => agent.run(p),
   "agent.cancel": (p) => agent.cancel(p),
   "agent.check": (p) => agent.check(p),
+  "agent.answer": (p) => agent.answer(p),
+  "agent.control": (p) => agent.control(p),
   "net.post": (p) => agent.post(p),
 
   "browser.tabs": (p) => agentBrowser.tabs(p),
@@ -91,6 +94,7 @@ serve({
   "browser.wait": (p) => agentBrowser.wait(p),
   "browser.screenshot": (p) => agentBrowser.screenshot(p),
   "browser.getText": (p) => agentBrowser.getText(p),
+  "browser.focus": (p) => agentBrowser.focus(p),
 
   "profile.launch": (p) => launch.launch(p),
   "profile.close": (p) => launch.close(p),
@@ -156,6 +160,8 @@ serve({
   "transfer.readProfile": (p) => transfer.readProfile(p as { engine?: unknown; dir?: unknown }),
   "transfer.sources": () => transfer.sources(),
   "transfer.readSource": (p) => transfer.readSource(p as { key?: unknown }),
+  // Saved passwords go from the source straight into the new profile: only counts come back.
+  "logins.importSource": (p) => logins.importSource(p as { key?: unknown; engine?: unknown; dir?: unknown }),
   "transfer.parseProfiles": (p) => transfer.parseProfiles(p as { path?: unknown }),
   "transfer.parseCookies": (p) => transfer.parseCookies(String((p as { text?: unknown }).text ?? "")),
 });

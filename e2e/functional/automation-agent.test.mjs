@@ -16,8 +16,10 @@ const T = { timeout: 600_000 };
 const TOOLS = [
   "list_profiles", "create_profiles", "start_profile", "stop_profile", "browser_tabs", "browser_navigate", "browser_snapshot", "browser_click",
   "browser_type", "browser_select_option", "browser_hover", "browser_press_key", "browser_scroll", "browser_wait", "browser_screenshot",
-  "browser_get_text", "list_recipes", "run_recipe", "get_run", "list_tables", "read_table", "save_rows",
+  "browser_get_text", "request_takeover", "list_recipes", "run_recipe", "get_run", "list_tables", "read_table", "save_rows",
 ];
+// The app's own agent can also ask its user (MCP clients ask in their own chat).
+const AGENT_TOOLS = [...TOOLS, "ask_user"];
 const KEY = "sk-test-not-a-real-key-1234";
 
 describe("MCP and the built-in AI agent (PLAN 80-81)", { timeout: 3_600_000 }, () => {
@@ -113,7 +115,7 @@ describe("MCP and the built-in AI agent (PLAN 80-81)", { timeout: 3_600_000 }, (
 
   /* ------------------------------------------------------------ MCP */
 
-  test("MCP over HTTP: initialize agrees on a protocol version; tools/list has the 22 tools", T, async () => {
+  test("MCP over HTTP: initialize agrees on a protocol version; tools/list has the 23 tools", T, async () => {
     const init = await A.mcp(app, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     assert.equal(init.status, 200, init.text);
     assert.equal(init.json.result.protocolVersion, "2025-06-18", "a version the server knows is kept");
@@ -329,7 +331,7 @@ describe("MCP and the built-in AI agent (PLAN 80-81)", { timeout: 3_600_000 }, (
     assert.equal(reqs[0].headers.authorization, `Bearer ${KEY}`);
     assert.equal(reqs[0].body.model, "fake-model");
     assert.equal(reqs[0].body.stream, true);
-    assert.deepEqual(reqs[0].body.tools.map((t) => t.function.name), TOOLS, "the tools go to the model");
+    assert.deepEqual(reqs[0].body.tools.map((t) => t.function.name), AGENT_TOOLS, "the tools go to the model");
     assert.match(reqs[0].body.messages[0].content, /Camou Manager/, "a system prompt");
     const read = A.toolResults(reqs[3].body).at(-1).content;
     assert.match(read, /Apple 3[\s\S]*Banana 5[\s\S]*Cherry 8/, "the page text went back to the model");

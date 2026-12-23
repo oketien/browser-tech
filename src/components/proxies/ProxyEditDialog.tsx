@@ -1,10 +1,10 @@
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { Activity, FileUp } from "lucide-react";
-import { useState } from "react";
+import { Activity, FileUp, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Dialog, Input, Segmented, Select, Textarea } from "@/components/ui";
-import { errorMessage } from "@/lib/ipc";
-import { isTunnel, NO_PROXY, parseProxy } from "@/lib/profiles";
+import { type EngineId, errorMessage } from "@/lib/ipc";
+import { isTunnel, NO_PROXY, parseProxy, tunnelLabel } from "@/lib/profiles";
 import { EMPTY_PROXY, flag, type LibraryKind, type ProxyCheck, type ProxyEntry, proxiesApi } from "@/lib/proxies";
 import { useApp } from "@/lib/store";
 
@@ -49,6 +49,23 @@ export function ProxyEditDialog({
     setTested(null);
     patch({ kind: m === "link" ? "xray" : m === "vpn" ? "wireguard" : "http", config: "", host: "", port: 0 });
   };
+
+  // The link as the engine reads it: its server, or why it cannot run, and what it will not do as asked.
+  const [read, setRead] = useState<{ label: string; warnings: string[] } | { error: string } | null>(null);
+  useEffect(() => {
+    if (mode !== "link" || !e.config.trim()) return setRead(null);
+    let live = true;
+    const timer = window.setTimeout(() => {
+      proxiesApi
+        .describe(e.config)
+        .then((d) => live && setRead({ label: `${tunnelLabel({ kind: "xray", config: e.config })} · ${d.host.includes(":") ? `[${d.host}]` : d.host}:${d.port}`, warnings: d.warnings ?? [] }))
+        .catch((err) => live && setRead({ error: errorMessage(err) }));
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [mode, e.config]);
 
   const save = async () => {
     setBusy(true);
@@ -128,10 +145,11 @@ export function ProxyEditDialog({
             <Textarea
               className="h-24 w-full font-mono text-xs"
               spellCheck={false}
-              placeholder="vless://…  vmess://…  trojan://…  ss://…"
+              placeholder="vless://…  vmess://…  trojan://…  ss://…  hysteria2://…"
               value={e.config}
               onChange={(x) => patch({ config: x.target.value.trim() })}
             />
+            {read && <LinkRead read={read} />}
           </Labeled>
         )}
         {mode === "vpn" && (
@@ -230,8 +248,24 @@ function Labeled({ label, hint, children }: { label: string; hint?: string; chil
   );
 }
 
-/** One check's result in a line. */
-export function CheckLine({ c }: { c: ProxyCheck }) {
+/** A link as the engine read it: the server, or why it cannot run; and what it will not do as the link asks. */
+export function LinkRead({ read }: { read: { label: string; warnings: string[] } | { error: string } }) {
+  if ("error" in read) return <span className="mt-1 block text-xs text-danger">{read.error}</span>;
+  return (
+    <span className="mt-1 block space-y-0.5 text-xs">
+      {read.label && <span className="block font-mono text-muted">{read.label}</span>}
+      {read.warnings.map((w) => (
+        <span key={w} className="flex items-start gap-1 text-warning">
+          <TriangleAlert size={12} className="mt-0.5 shrink-0" />
+          <span>{w}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** One check's result in a line; with `engine`, what its UDP means for that profile's WebRTC. */
+export function CheckLine({ c, engine }: { c: ProxyCheck; engine?: EngineId }) {
   const { t } = useTranslation();
   if (!c.ok) return <div className="rounded-lg border border-danger/40 bg-danger/5 p-2.5 text-xs text-danger">{c.error ?? t("proxies.dead")}</div>;
   return (
@@ -244,6 +278,30 @@ export function CheckLine({ c }: { c: ProxyCheck }) {
       {c.timezone ? ` · ${c.timezone}` : ""}
       {c.isp ? ` · ${c.isp}` : ""}
       {c.type !== "unknown" ? ` · ${t(`proxies.type.${c.type}`)}` : ""}
+      <UdpLine c={c} engine={engine} />
+    </div>
+  );
+}
+
+/** Whether the proxy carries UDP, from where it leaves, and what that means for WebRTC. */
+function UdpLine({ c, engine }: { c: ProxyCheck; engine?: EngineId }) {
+  const { t } = useTranslation();
+  if (c.udp === undefined || c.udp === null) return null;
+  const webrtc =
+    engine === "camoucat" ? t("proxies.udp.webrtcCat") : engine === "camouwolf" ? t(c.udp ? "proxies.udp.webrtcWolfYes" : "proxies.udp.webrtcWolfNo") : t("proxies.udp.webrtcAny");
+  return (
+    <div className="mt-1.5 border-t border-success/20 pt-1.5" data-testid="udp-line">
+      {c.udp ? (
+        <span className="font-medium">
+          {c.udpIp && c.udpIp !== c.ip ? t("proxies.udp.yesFrom", { ip: c.udpIp }) : t("proxies.udp.yes")}
+        </span>
+      ) : (
+        <span className="font-medium text-warning" title={c.udpError ?? ""}>
+          {t("proxies.udp.no")}
+          {c.udpError ? <span className="font-normal text-muted"> ({c.udpError})</span> : null}
+        </span>
+      )}
+      <span className="block text-muted">{webrtc}</span>
     </div>
   );
 }

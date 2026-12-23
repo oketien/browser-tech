@@ -1,6 +1,7 @@
 /**
  * Cookies and bookmarks out of a browser's data folder: a profile's own
- * (when it switches engine) or another browser's on this machine (import).
+ * (when it switches engine) or another browser's on this machine (import;
+ * its saved passwords go through logins.ts, straight into the new profile).
  * Chromium encrypts cookie values with a key from the OS (or a fixed one
  * with --password-store=basic, as Camouwolf runs); Firefox keeps them plain.
  * They go back in through the browser itself (launch's importData), so each
@@ -16,6 +17,7 @@ import { promisify } from "node:util";
 import * as bookmarks from "./bookmarks.js";
 import { DATA_DIR, TMP_DIR } from "./config.js";
 import { RpcError } from "./errors.js";
+import * as keyring from "./keyring.js";
 
 const run = promisify(execFile);
 
@@ -41,7 +43,7 @@ export interface Harvest {
 /* ------------------------------------------------------------ helpers */
 
 /** A copy of an SQLite file and its journal, so a running browser's lock does not matter. */
-function snapshot(file: string): { file: string; done: () => void } {
+export function snapshot(file: string): { file: string; done: () => void } {
   const dir = fs.mkdtempSync(path.join(TMP_DIR, "read-"));
   const copy = path.join(dir, path.basename(file));
   fs.copyFileSync(file, copy);
@@ -125,15 +127,9 @@ export interface Keys {
   v11?: Buffer;
   /** AES-256-GCM key (Windows). */
   gcm?: Buffer;
+  /** Linux: why the keyring gave no v11 key (the values then stay unreadable). */
+  keyring?: Exclude<keyring.Lookup["state"], "found">;
 }
-
-const KEYRING_APP: Record<ChromiumKind, string> = {
-  camouwolf: "chromium",
-  chrome: "chrome",
-  chromium: "chromium",
-  edge: "microsoft-edge",
-  brave: "brave",
-};
 
 const MAC_SERVICE: Record<ChromiumKind, string> = {
   camouwolf: "",
@@ -143,15 +139,16 @@ const MAC_SERVICE: Record<ChromiumKind, string> = {
   brave: "Brave Safe Storage",
 };
 
-function cbcKey(password: string, iterations: number): Buffer {
+function cbcKey(password: string | Buffer, iterations: number): Buffer {
   return pbkdf2Sync(password, "saltysalt", iterations, 16, "sha1");
 }
 
-async function dpapiUnprotect(data: Buffer): Promise<Buffer> {
+/** Windows DPAPI for the current user, through PowerShell (the data travels on stdin, never in argv). */
+async function dpapi(data: Buffer, op: "Protect" | "Unprotect"): Promise<Buffer> {
   const script =
     "Add-Type -AssemblyName System.Security;" +
     "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
-    "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser'))";
+    `[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${op}($b,$null,'CurrentUser'))`;
   const child = execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 20_000 });
   child.stdin?.end(data.toString("base64"));
   let out = "";
@@ -163,13 +160,33 @@ async function dpapiUnprotect(data: Buffer): Promise<Buffer> {
   return Buffer.from(out.trim(), "base64");
 }
 
+export const dpapiProtect = (data: Buffer) => dpapi(data, "Protect");
+
+/**
+ * Keys looked up a moment ago, by browser and folder: an import reads the
+ * cookies and then the saved passwords, and the keyring (or macOS Keychain)
+ * should ask the person once, not twice. Only keys that were found are kept.
+ */
+const recentKeys = new Map<string, { keys: Keys; until: number }>();
+const RECENT_MS = 2 * 60_000;
+
 export async function keysFor(kind: ChromiumKind, userDataDir: string, warnings: string[]): Promise<Keys> {
+  const cacheKey = `${kind}\n${userDataDir}`;
+  const cached = recentKeys.get(cacheKey);
+  if (cached && cached.until > Date.now()) return cached.keys;
+  const keys = await lookupKeys(kind, userDataDir, warnings);
+  const found = process.platform === "win32" ? !!keys.gcm : process.platform === "darwin" ? !!keys.v10 : !!keys.v11 && !keys.keyring;
+  if (kind !== "camouwolf" && found) recentKeys.set(cacheKey, { keys, until: Date.now() + RECENT_MS });
+  return keys;
+}
+
+async function lookupKeys(kind: ChromiumKind, userDataDir: string, warnings: string[]): Promise<Keys> {
   if (process.platform === "win32") {
     try {
       const state = JSON.parse(fs.readFileSync(path.join(userDataDir, "Local State"), "utf8"));
       const enc = Buffer.from(String(state?.os_crypt?.encrypted_key ?? ""), "base64");
       if (enc.subarray(0, 5).toString() !== "DPAPI") throw new Error("no key");
-      return { gcm: await dpapiUnprotect(enc.subarray(5)) };
+      return { gcm: await dpapi(enc.subarray(5), "Unprotect") };
     } catch {
       warnings.push("cookies_key");
       return {};
@@ -188,18 +205,20 @@ export async function keysFor(kind: ChromiumKind, userDataDir: string, warnings:
   }
   const keys: Keys = { v10: cbcKey("peanuts", 1) };
   if (kind !== "camouwolf") {
-    try {
-      const { stdout } = await run("secret-tool", ["lookup", "application", KEYRING_APP[kind]], { timeout: 15_000 });
-      if (stdout.trim()) keys.v11 = cbcKey(stdout.trim(), 1);
-    } catch {
-      /* no keyring: v11 values are reported below */
+    // The desktop's keyring (Secret Service or KWallet) holds the v11 password.
+    const found = await keyring.safeStorage(kind);
+    if (found.password) keys.v11 = cbcKey(found.password, 1);
+    else {
+      // Chromium falls back to an empty password when the keyring gives none.
+      keys.v11 = cbcKey("", 1);
+      keys.keyring = found.state === "found" ? "missing" : found.state;
     }
-    keys.v11 ??= cbcKey("", 1);
   }
   return keys;
 }
 
-function decrypt(enc: Buffer, keys: Keys, hostPrefix: boolean): string | null | "v20" {
+/** A Chromium-encrypted value: its text, null when the key does not open it, "v20" for Chrome's app-bound encryption. */
+export function decrypt(enc: Buffer, keys: Keys, hostPrefix: boolean): string | null | "v20" {
   const tag = enc.subarray(0, 3).toString("latin1");
   let plain: Buffer;
   try {
@@ -351,6 +370,8 @@ export interface Source {
   profile: string;
   cookies: boolean;
   bookmarks: boolean;
+  /** Saved passwords (Login Data, logins.json or logins.db) are there. */
+  logins: boolean;
 }
 
 function chromiumRoots(): [ChromiumKind, string][] {
@@ -426,8 +447,9 @@ export function sources(): Source[] {
       const dir = path.join(root, profile);
       const cookies = fs.existsSync(path.join(dir, "Network", "Cookies")) || fs.existsSync(path.join(dir, "Cookies"));
       const marks = fs.existsSync(path.join(dir, "Bookmarks"));
-      if (!cookies && !marks) continue;
-      out.push({ key: `${browser}|${root}|${profile}`, browser, family: "chromium", name: names[profile]?.name || profile, dir: root, profile, cookies, bookmarks: marks });
+      const logins = fs.existsSync(path.join(dir, "Login Data"));
+      if (!cookies && !marks && !logins) continue;
+      out.push({ key: `${browser}|${root}|${profile}`, browser, family: "chromium", name: names[profile]?.name || profile, dir: root, profile, cookies, bookmarks: marks, logins });
     }
   }
   for (const root of firefoxRoots()) {
@@ -450,6 +472,7 @@ export function sources(): Source[] {
         profile: "",
         cookies: fs.existsSync(path.join(dir, "cookies.sqlite")),
         bookmarks: fs.existsSync(path.join(dir, "places.sqlite")),
+        logins: fs.existsSync(path.join(dir, "logins.json")) || fs.existsSync(path.join(dir, "logins.db")),
       });
     }
   }

@@ -137,7 +137,7 @@ fn load() -> Result<()> {
   };
   let mut reseal = Vec::new();
   let seeded = library.seeded;
-  library.seed(settings::get().language == "vi");
+  library.seed(&settings::get().language);
   library.sanitize();
 
   let mut profiles = BTreeMap::new();

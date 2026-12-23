@@ -73,6 +73,7 @@ export const ROUTES: { method: string; path: string; key: string }[] = [
   { method: "POST", path: "/api/v1/groups", key: "createGroup" },
   { method: "GET", path: "/api/v1/proxies", key: "proxies" },
   { method: "POST", path: "/api/v1/proxies", key: "addProxy" },
+  { method: "POST", path: "/api/v1/proxies/check", key: "checkProxies" },
   { method: "GET", path: "/api/v1/extensions", key: "extensions" },
   { method: "GET", path: "/api/v1/recipes", key: "recipes" },
   { method: "POST", path: "/api/v1/recipes", key: "createRecipe" },
@@ -89,6 +90,10 @@ export const ROUTES: { method: string; path: string; key: string }[] = [
   { method: "DELETE", path: "/api/v1/tables/{id}", key: "deleteTable" },
   { method: "GET", path: "/api/v1/tasks", key: "tasks" },
   { method: "POST", path: "/api/v1/tasks/{id}/run", key: "runTask" },
+  { method: "GET", path: "/api/v1/agent/handoff", key: "agentHandoff" },
+  { method: "POST", path: "/api/v1/agent/questions/{id}/answer", key: "answerQuestion" },
+  { method: "POST", path: "/api/v1/profiles/{id}/take-control", key: "takeControl" },
+  { method: "POST", path: "/api/v1/profiles/{id}/return-control", key: "returnControl" },
   { method: "POST", path: "/mcp", key: "mcp" },
 ];
 
