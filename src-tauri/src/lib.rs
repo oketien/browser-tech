@@ -76,11 +76,6 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
   // WebView2 under a WebDriver: the folder the driver chose is where it
   // looks for the DevTools port, so the window uses that one.
   let driver_folder = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").filter(|_| cfg!(windows)).map(std::path::PathBuf::from);
-  if cfg!(windows) {
-    for (k, v) in std::env::vars().filter(|(k, _)| k.starts_with("WEBVIEW2_")) {
-      eprintln!("webview2 env {k}={v}");
-    }
-  }
   if let Some(dir) = driver_folder {
     #[cfg(windows)]
     {
@@ -89,15 +84,6 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
       if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
         builder = builder.additional_browser_args(&driver_browser_args(&extra));
       }
-      let probe = dir.clone();
-      std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(15));
-        let list = |d: &std::path::Path| {
-          std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")).unwrap_or_else(|e| e.to_string())
-        };
-        eprintln!("webview2 folder {}: {}", probe.display(), list(&probe));
-        eprintln!("webview2 folder EBWebView: {}", list(&probe.join("EBWebView")));
-      });
     }
     builder = builder.data_directory(dir);
   } else if p.portable {
