@@ -39,7 +39,17 @@ function release(engine: "camoucat" | "camouwolf", id: string, zip: Buffer) {
 async function fakeBuildZip(engine: "camoucat" | "camouwolf", marker: string): Promise<Buffer> {
   const { default: AdmZip } = (await import("adm-zip" as string)) as { default: new () => any };
   const zip = new AdmZip();
-  const exe = engine === "camoucat" ? "camoucat-bin" : "camouwolf";
+  // Where camoucore looks for the executable on this OS (Product.launchFiles):
+  // an install without it is refused.
+  const title = engine === "camoucat" ? "Camoucat" : "Camouwolf";
+  const exe =
+    process.platform === "win32"
+      ? `${engine}.exe`
+      : process.platform === "darwin"
+        ? `${title}.app/Contents/MacOS/${engine}`
+        : engine === "camoucat"
+          ? "camoucat-bin"
+          : "camouwolf";
   zip.addFile(`${engine}/${exe}`, Buffer.from(`#!/bin/sh\necho ${marker}\nexit 3\n`), "", 0o755);
   zip.addFile(`${engine}/README.txt`, Buffer.from(`${marker}\n`), "", 0o644);
   return zip.toBuffer();
