@@ -43,8 +43,29 @@ function tail(file, n) {
   }
 }
 
+/** Every DevToolsActivePort file under a few folders (where WebView2 wrote its port). */
+function portFiles() {
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.name === "DevToolsActivePort") out.push(p);
+      else if (e.isDirectory() && depth > 0) walk(p, depth - 1);
+    }
+  };
+  for (const d of [work, os.tmpdir(), process.env.LOCALAPPDATA].filter(Boolean)) walk(d, 4);
+  return out.join("\n") || "(none)";
+}
+
 function driverLog() {
-  return directEdge ? `${tail(logFile, 3000)}\n--- msedgedriver ---\n${tail(edgeLog, 12000)}` : tail(logFile, 4000);
+  if (!directEdge) return tail(logFile, 4000);
+  return `${tail(logFile, 3000)}\n--- msedgedriver ---\n${tail(edgeLog, 6000)}\n--- DevToolsActivePort files ---\n${portFiles()}`;
 }
 
 /** What the driver needs to start the copy under test. */
