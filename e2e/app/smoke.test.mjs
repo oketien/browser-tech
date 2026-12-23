@@ -30,17 +30,32 @@ let app;
 let driver;
 let logFile;
 
-function driverLog() {
+// Windows: msedgedriver runs straight from here (what tauri-driver would
+// start), with its verbose log, so a session that does not start says why.
+const directEdge = process.platform === "win32" && !!process.env.NATIVE_DRIVER;
+let edgeLog;
+
+function tail(file, n) {
   try {
-    return fs.readFileSync(logFile, "utf8").slice(-4000);
+    return fs.readFileSync(file, "utf8").slice(-n);
   } catch {
     return "";
   }
 }
 
+function driverLog() {
+  return directEdge ? `${tail(logFile, 3000)}\n--- msedgedriver ---\n${tail(edgeLog, 12000)}` : tail(logFile, 4000);
+}
+
+/** What the driver needs to start the copy under test. */
+function capabilities() {
+  if (!directEdge) return { "tauri:options": { application: app } };
+  return { browserName: "webview2", "ms:edgeChromium": true, "ms:edgeOptions": { binary: app, args: [] } };
+}
+
 /** Start the app (a new session) and wait for its first page. */
 async function openApp() {
-  const s = await Session.start(base, { "tauri:options": { application: app } }, 120_000).catch((e) => {
+  const s = await Session.start(base, capabilities(), 120_000).catch((e) => {
     throw new Error(`${e.message}\n--- tauri-driver ---\n${driverLog()}`);
   });
   await s.waitFor("nav button", undefined, 60_000);
@@ -90,8 +105,9 @@ before(async () => {
   fs.writeFileSync(path.join(work, "data", "settings.json"), JSON.stringify({ language: "vi" }));
   logFile = path.join(work, "driver.log");
   const log = fs.openSync(logFile, "w");
-  const args = ["--port", String(port)];
-  if (process.env.NATIVE_DRIVER) args.push("--native-driver", process.env.NATIVE_DRIVER);
+  edgeLog = path.join(work, "msedgedriver.log");
+  const args = directEdge ? [`--port=${port}`, "--verbose", `--log-path=${edgeLog}`] : ["--port", String(port)];
+  if (process.env.NATIVE_DRIVER && !directEdge) args.push("--native-driver", process.env.NATIVE_DRIVER);
   // Portable: data next to the copy (work/data), vault key in a file. The
   // XDG folders keep the web view's own cache out of the user's too.
   const env = {
@@ -107,7 +123,7 @@ before(async () => {
     delete env.WAYLAND_DISPLAY;
     env.GDK_BACKEND = "x11";
   }
-  driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", args, {
+  driver = spawn(directEdge ? process.env.NATIVE_DRIVER : (process.env.TAURI_DRIVER ?? "tauri-driver"), args, {
     env,
     // A file, not a pipe: the app inherits it, and a pipe it keeps open
     // would hold this process up after the tests.
