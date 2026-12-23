@@ -82,12 +82,44 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     }
   }
   if let Some(dir) = driver_folder {
+    #[cfg(windows)]
+    {
+      // The driver's switches (--remote-debugging-port among them) go in
+      // with wry's own defaults, as one --disable-features list.
+      if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        builder = builder.additional_browser_args(&driver_browser_args(&extra));
+      }
+      let probe = dir.clone();
+      std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
+        let list = |d: &std::path::Path| {
+          std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")).unwrap_or_else(|e| e.to_string())
+        };
+        eprintln!("webview2 folder {}: {}", probe.display(), list(&probe));
+        eprintln!("webview2 folder EBWebView: {}", list(&probe.join("EBWebView")));
+      });
+    }
     builder = builder.data_directory(dir);
   } else if p.portable {
     builder = builder.data_directory(p.root.join("webview"));
   }
   builder.build()?;
   Ok(())
+}
+
+/// wry's default switches plus a WebDriver's, with one merged --disable-features.
+#[cfg(windows)]
+fn driver_browser_args(extra: &str) -> String {
+  let mut features = vec!["msWebOOUI".to_string(), "msPdfOOUI".into(), "msSmartScreenProtection".into()];
+  let mut out = Vec::new();
+  for a in extra.split_whitespace() {
+    match a.strip_prefix("--disable-features=") {
+      Some(list) => features.extend(list.split(',').filter(|f| !f.is_empty()).map(str::to_string)),
+      None => out.push(a.to_string()),
+    }
+  }
+  out.insert(0, format!("--disable-features={}", features.join(",")));
+  out.join(" ")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
