@@ -40,7 +40,9 @@ function driverLog() {
 
 /** Start the app (a new session) and wait for its first page. */
 async function openApp() {
-  const s = await Session.start(base, { "tauri:options": { application: app } }, 120_000);
+  const s = await Session.start(base, { "tauri:options": { application: app } }, 120_000).catch((e) => {
+    throw new Error(`${e.message}\n--- tauri-driver ---\n${driverLog()}`);
+  });
   await s.waitFor("nav button", undefined, 60_000);
   return s;
 }

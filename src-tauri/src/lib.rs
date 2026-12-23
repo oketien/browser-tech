@@ -73,7 +73,11 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
   };
   let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
   let p = paths::get();
-  if p.portable {
+  // A WebDriver (msedgedriver) hands WebView2 its own user data folder and
+  // reads the DevTools port from there: left alone in that case.
+  let driven = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_ok_and(|a| a.contains("--user-data-dir"))
+    || std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some();
+  if p.portable && !driven {
     builder = builder.data_directory(p.root.join("webview"));
   }
   builder.build()?;
