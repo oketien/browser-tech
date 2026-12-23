@@ -63,6 +63,10 @@ jobs:
           npm run typecheck
           npx vite build
 
+      # Every translation against en.json: keys, plural forms, placeholders.
+      - name: Translations
+        run: npm run check:locales
+
       # The built UI in Chromium against a fake backend (e2e/).
       - name: UI tests
         shell: bash

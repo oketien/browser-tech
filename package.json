@@ -11,6 +11,7 @@
     "bundle-engine": "node scripts/bundle-engine.mjs",
     "release": "tauri build --config src-tauri/tauri.release.conf.json",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "check:locales": "node scripts/check-locales.mjs",
     "test:e2e": "vite build && playwright test -c e2e",
     "test:app": "npm run build --prefix engine && tauri build --debug --no-bundle && node --test e2e/app/smoke.test.mjs",
     "test:functional": "node --test --test-concurrency=4 \"e2e/functional/*.test.mjs\""
