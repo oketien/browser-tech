@@ -262,6 +262,7 @@ export const engineApi = {
   installTool: (tool: ToolStatus["id"]) => engineCall<{ tool: string; version: string }>("tools.install", { tool }),
   removeTool: (tool: ToolStatus["id"]) => engineCall<{ removed: boolean }>("tools.remove", { tool }),
   presets: (os?: string) => engineCall<DevicePreset[]>("fingerprint.presets", os ? { os } : {}),
+  gpus: (engine: EngineId, os: string) => engineCall<{ vendor: string; renderer: string }[]>("fingerprint.gpus", { engine, os }),
   properties: (engine: EngineId, executable?: string) =>
     engineCall<{ property: string; type: string }[]>("fingerprint.properties", { engine, executable }),
 };

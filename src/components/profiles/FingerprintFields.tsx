@@ -18,6 +18,7 @@ import {
   profilesApi,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
+import { extrasOf } from "../../../engine/src/extras";
 
 export const KEEP_GROUPS = ["screen", "gpu", "hardware", "fonts", "voices", "audio", "media", "battery"] as const;
 
@@ -114,6 +115,24 @@ function usePresets(enabled: boolean) {
   return list;
 }
 
+/** The GPUs recorded for the engine on one OS; null while loading or without one OS. */
+function useGpus(engine: EngineId, os: string) {
+  const [list, setList] = useState<{ vendor: string; renderer: string }[] | null>(null);
+  useEffect(() => {
+    setList(null);
+    if (os === "auto") return;
+    let live = true;
+    engineApi
+      .gpus(engine, os)
+      .then((l) => live && setList(l))
+      .catch(() => live && setList([]));
+    return () => {
+      live = false;
+    };
+  }, [engine, os]);
+  return list;
+}
+
 /** Config keys the profile's build reads; empty while unknown (all allowed). */
 function useProperties(engine: EngineId, browserVersion: string | null) {
   const installed = useBrowsers((s) => s.installed);
@@ -150,6 +169,14 @@ export function FingerprintFields({
   const isCat = s.engine === "camoucat";
   const source = isCat && fo.source === "preset" ? "preset" : "random";
   const presets = usePresets(source === "preset");
+  const gpus = useGpus(s.engine, source === "random" ? s.os : "auto");
+  const gpuKey = (g: { vendor: string; renderer: string }) => `${g.vendor}\u0000${g.renderer}`;
+  const gpuOptions = useMemo(() => {
+    const list = [...(gpus ?? [])];
+    // A GPU picked for another OS stays visible, so it can be cleared.
+    if (fo.gpu && !list.some((g) => gpuKey(g) === gpuKey(fo.gpu!))) list.unshift(fo.gpu);
+    return list.map((g) => ({ value: gpuKey(g), label: `${g.renderer.replace(/, or similar$/, "")} (${g.vendor})` }));
+  }, [gpus, fo.gpu]);
   const props = useProperties(s.engine, s.browserVersion);
   // A key set to null is one being removed (see setOverride): not shown.
   const overrides = Object.fromEntries(Object.entries(fo.overrides ?? {}).filter(([, v]) => v !== null && v !== undefined));
@@ -211,6 +238,28 @@ export function FingerprintFields({
             onChange={(v) => set({ cores: v ? Number(v) : null })}
             options={[{ value: "", label: t("profiles.form.cpuAny") }, ...[2, 4, 6, 8, 12, 16, 20, 24, 32].map((n) => ({ value: String(n), label: String(n) }))]}
           />
+        </Row>
+      )}
+      {source === "random" && (
+        <Row label={t("profiles.fp.gpu")} hint={t("profiles.fp.gpuHint")}>
+          {s.os === "auto" ? (
+            <p className="pt-1.5 text-xs text-muted">{t("profiles.fp.gpuNeedsOs")}</p>
+          ) : (
+            <>
+              <Select<string>
+                value={fo.gpu ? gpuKey(fo.gpu) : ""}
+                onChange={(v) => {
+                  if (!v) return set({ gpu: null });
+                  const [vendor, renderer] = v.split("\u0000");
+                  set({ gpu: { vendor, renderer } });
+                }}
+                options={[{ value: "", label: t("profiles.fp.gpuAny") }, ...gpuOptions]}
+              />
+              <p className="mt-1 text-[11px] text-muted">
+                {gpus === null ? t("common.loading") : t("profiles.fp.gpuCount", { count: gpus.length })}
+              </p>
+            </>
+          )}
         </Row>
       )}
       <Row label={t("profiles.fp.keep")} hint={t("profiles.fp.keepHint")}>
@@ -329,6 +378,86 @@ export function PrivacyFields({
         {fo.passthrough && (
           <p className="mt-1.5 flex items-start gap-1 text-xs text-warning">
             <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {t("profiles.fp.passthroughWarning")}
+          </p>
+        )}
+      </Row>
+      <Row label={t("profiles.fp.addonTabs")} hint={t("profiles.fp.addonTabsHint")}>
+        <Switch checked={fo.addonTabs !== false} onChange={(v) => set({ addonTabs: v })} label={t("profiles.fp.addonTabs")} />
+      </Row>
+      <Row label={t("profiles.fp.disableCoop")} hint={t("profiles.fp.disableCoopHint")}>
+        <Switch checked={!!fo.disableCoop} onChange={(v) => set({ disableCoop: v })} label={t("profiles.fp.disableCoop")} />
+      </Row>
+      {s.engine === "camouwolf" && (
+        <Row label={t("profiles.fp.showCursor")} hint={t("profiles.fp.showCursorHint")}>
+          <Switch checked={!!fo.showCursor} onChange={(v) => set({ showCursor: v })} label={t("profiles.fp.showCursor")} />
+        </Row>
+      )}
+      <AdvancedFields fo={fo} engine={s.engine} set={set} Row={Row} />
+    </>
+  );
+}
+
+/** The profile's own browser switches and preferences. */
+function AdvancedFields({
+  fo,
+  engine,
+  set,
+  Row,
+}: {
+  fo: FingerprintOptions;
+  engine: string;
+  set: (p: Partial<FingerprintOptions>) => void;
+  Row: (p: { label: string; hint?: string; children: React.ReactNode }) => React.ReactElement;
+}) {
+  const { t } = useTranslation();
+  const [argsText, setArgsText] = useState((fo.extraArgs ?? []).join("\n"));
+  const [prefsText, setPrefsText] = useState(fo.extraPrefs && Object.keys(fo.extraPrefs).length ? JSON.stringify(fo.extraPrefs, null, 2) : "");
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  const dropped = extrasOf(fo.extraArgs ?? [], fo.extraPrefs ?? {}).dropped;
+  const nested = engine === "camoucat" ? Object.entries(fo.extraPrefs ?? {}).filter(([, v]) => v !== null && typeof v === "object").map(([k]) => k) : [];
+  const ignored = [...dropped, ...nested];
+  return (
+    <>
+      <div className="mt-4 mb-1 border-t border-line pt-3">
+        <div className="text-sm font-medium">{t("profiles.fp.advanced")}</div>
+        <div className="mt-0.5 text-xs text-muted">{t("profiles.fp.advancedHint")}</div>
+      </div>
+      <Row label={t("profiles.fp.extraArgs")} hint={t("profiles.fp.extraArgsHint")}>
+        <Textarea
+          aria-label={t("profiles.fp.extraArgs")}
+          className="h-20 w-full font-mono text-xs"
+          placeholder={engine === "camouwolf" ? "--force-dark-mode\n--lang=fr" : "-purgecaches"}
+          value={argsText}
+          onChange={(e) => setArgsText(e.target.value)}
+          onBlur={() => {
+            const list = argsText.split("\n").map((x) => x.trim()).filter(Boolean);
+            set({ extraArgs: list.length ? list : undefined });
+          }}
+        />
+      </Row>
+      <Row label={t("profiles.fp.extraPrefs")} hint={t(engine === "camouwolf" ? "profiles.fp.extraPrefsHintWolf" : "profiles.fp.extraPrefsHintCat")}>
+        <Textarea
+          aria-label={t("profiles.fp.extraPrefs")}
+          className={cx("h-24 w-full font-mono text-xs", prefsError && "border-danger")}
+          placeholder={engine === "camouwolf" ? '{\n  "browser.theme.color_scheme2": 2\n}' : '{\n  "ui.systemUsesDarkTheme": 1\n}'}
+          value={prefsText}
+          onChange={(e) => setPrefsText(e.target.value)}
+          onBlur={() => {
+            const text = prefsText.trim();
+            try {
+              const parsed = text ? (JSON.parse(text) as unknown) : {};
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(t("profiles.fp.rawObject"));
+              set({ extraPrefs: Object.keys(parsed).length ? (parsed as Record<string, unknown>) : undefined });
+              setPrefsError(null);
+            } catch (e) {
+              setPrefsError(e instanceof Error ? e.message : String(e));
+            }
+          }}
+        />
+        {prefsError && <p className="mt-1 text-xs text-danger">{prefsError}</p>}
+        {ignored.length > 0 && (
+          <p className="mt-1.5 flex items-start gap-1 text-xs text-warning" data-testid="extras-ignored">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {t("profiles.fp.extrasIgnored", { list: ignored.join(", ") })}
           </p>
         )}
       </Row>

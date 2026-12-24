@@ -146,6 +146,14 @@ export const handlers: Record<string, Handler> = {
       .filter((e) => state.installed[e] && (!a.engine || a.engine === e))
       .map(installedBuild),
   "engine:browsers.jobs": () => [],
+  "engine:fingerprint.properties": () => [],
+  "engine:fingerprint.gpus": (a) =>
+    a.os === "windows"
+      ? [
+          { vendor: "Google Inc. (NVIDIA)", renderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)" },
+          { vendor: "Google Inc. (Intel)", renderer: "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)" },
+        ]
+      : [{ vendor: "Mesa", renderer: "Mesa Intel(R) UHD Graphics 620 (KBL GT2)" }],
   "engine:browsers.available": (a) => {
     const engine = a.engine as "camouwolf" | "camoucat";
     const b = installedBuild(engine);

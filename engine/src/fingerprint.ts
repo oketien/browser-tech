@@ -23,6 +23,8 @@ import * as catFp from "camoucore/camoucat/fingerprints.js";
 import * as catUtils from "camoucore/camoucat/utils.js";
 import * as wolfFp from "camoucore/camouwolf/fingerprints.js";
 import * as wolfUtils from "camoucore/camouwolf/utils.js";
+import { firefoxGpus } from "camoucore/camoucat/webgl.js";
+import { chromeGpus } from "camoucore/camouwolf/webgl.js";
 import { hasDisplay, largestDisplay } from "camoucore/display.js";
 import { createRequire } from "node:module";
 import { BROWSERS_DIR, DATA_DIR, portableBrowserEnv } from "./config.js";
@@ -83,6 +85,8 @@ export interface GenerateParams extends IdentitySettings {
   cpu?: unknown;
   /** Camouwolf: the exact core count to claim. */
   cores?: unknown;
+  /** A GPU fpgen recorded on the one OS asked for ({vendor, renderer}, from fingerprint.gpus): the identity is drawn from a machine with it. */
+  gpu?: unknown;
   /** "random" (fpgen, the default) or "preset" (a real device, Camoucat only). */
   source?: unknown;
   /** With source "preset": which one ({os, index} from fingerprint.presets); none picks at random. */
@@ -442,7 +446,7 @@ export async function resolveIdentity(
   raw: Record<string, any>,
   executable: string,
   s: IdentitySettings,
-  opts: { kept?: Identity | null; cpu?: Record<string, string> | null; cores?: number | null } = {},
+  opts: { kept?: Identity | null; cpu?: Record<string, string> | null; cores?: number | null; gpu?: [string, string] | null } = {},
 ): Promise<Identity> {
   const { record } = splitRecord(raw);
   const config: Record<string, unknown> = { ...(opts.kept?.config ?? {}) };
@@ -455,6 +459,8 @@ export async function resolveIdentity(
     config,
   };
   if (opts.cpu && engine === "camoucat") base.cpu = opts.cpu;
+  // Camoucat draws WebGL for the GPU asked for (Camouwolf's record has it).
+  if (opts.gpu && engine === "camoucat") base.webgl_config = opts.gpu;
   const built = await dryRun(engine, executable, base);
   const launched = launchedConfig(engine, built);
   return {
@@ -545,6 +551,22 @@ export async function ensureIdentity(engine: string, file: string, executable: s
 function presetBundle(): Record<string, Record<string, any>[]> {
   const bundle = catFp.loadPresets(150) as { presets?: Record<string, Record<string, any>[]> } | null;
   return bundle?.presets ?? {};
+}
+
+function gpuOf(value: unknown): [string, string] | null {
+  if (!value || typeof value !== "object") return null;
+  const g = value as { vendor?: unknown; renderer?: unknown };
+  return typeof g.vendor === "string" && g.vendor && typeof g.renderer === "string" && g.renderer ? [g.vendor, g.renderer] : null;
+}
+
+/** The GPUs fpgen recorded for an engine on one OS: what the form's GPU list offers. */
+export async function gpus(p: { engine?: unknown; os?: unknown }) {
+  const os = String(p.os ?? "");
+  if (!["windows", "macos", "linux"].includes(os)) throw new RpcError("pick one operating system for a GPU list", "bad_request");
+  const list = p.engine === "camouwolf" ? chromeGpus : p.engine === "camoucat" ? firefoxGpus : null;
+  if (!list) throw new RpcError(`unknown engine: ${String(p.engine)}`, "bad_request");
+  await ensureModel();
+  return list(os).map(([vendor, renderer]) => ({ vendor, renderer }));
 }
 
 export function presets(p: { os?: unknown }) {
@@ -651,12 +673,13 @@ async function drawOnce(
   screen: ScreenBounds | null,
   cpu: Record<string, string> | null,
   cores: number | null,
+  gpu: [string, string] | null,
 ): Promise<Record<string, any>> {
   if (engine === "camouwolf") {
     const s = screen ? new wolfFp.Screen(screen) : null;
     // `cores`: the count the identity will report, which the drawn GPU (and,
     // for a Mac, the machine) must fit; fixedCores keeps Mac GPUs that do.
-    const fp = (await wolfUtils.drawFingerprint(osList, s, null, null, locale, cpu, null, cores ? () => cores : null, cores)) as Record<string, any>;
+    const fp = (await wolfUtils.drawFingerprint(osList, s, null, gpu, locale, cpu, null, cores ? () => cores : null, cores)) as Record<string, any>;
     if (cores) fp.navigator = { ...(fp.navigator ?? {}), hardwareConcurrency: cores };
     return fp;
   }
@@ -671,10 +694,11 @@ export async function draw(
   screen: ScreenBounds | null,
   cpu: Record<string, string> | null,
   cores: number | null = null,
+  gpu: [string, string] | null = null,
 ) {
   await ensureModel();
   for (let i = 0; i < SCREEN_DRAWS; i++) {
-    const fp = await drawOnce(engine, osList, locale, screen, cpu, cores);
+    const fp = await drawOnce(engine, osList, locale, screen, cpu, cores, gpu);
     if (withinBounds(fp, screen)) return fp;
   }
   const b = screen as ScreenBounds;
@@ -693,10 +717,14 @@ export async function generate(p: GenerateParams): Promise<FingerprintSummary> {
   const cores = typeof p.cores === "number" && Number.isInteger(p.cores) && p.cores > 0 && p.cores <= 128 ? p.cores : null;
   const executable = executableOf(p.executable);
   const preset = p.source === "preset";
+  const gpu = preset ? null : gpuOf(p.gpu);
+  if (gpu && osList.length !== 1) throw new RpcError("pick one operating system to choose a GPU", "bad_request");
+  if (gpu && engine === "camoucat" && !executable) throw new RpcError("install a Camoucat build to choose a GPU", "bad_request");
   // The language and the display settings shape the summary; the user's own
   // config keys are not kept in the identity (they stay theirs to change).
   const settings: IdentitySettings = { locale: p.locale, geoip: p.geoip, canvasNoise: p.canvasNoise, blockWebgl: p.blockWebgl, overrides: p.overrides };
-  const keep = Array.isArray(p.keep) ? p.keep.map(String) : [];
+  // A GPU asked for replaces the one a regenerate would keep.
+  const keep = (Array.isArray(p.keep) ? p.keep.map(String) : []).filter((g) => !(gpu && g === "gpu"));
   const oldFile = dir ? path.join(dir, "fingerprint.json") : null;
   let raw: Record<string, any> | null = null;
   try {
@@ -708,7 +736,7 @@ export async function generate(p: GenerateParams): Promise<FingerprintSummary> {
         if (engine !== "camoucat") throw new RpcError("device presets are Camoucat only", "bad_request");
         fp = { [PRESET_KEY]: pickPreset(osList, p.preset) };
       } else {
-        fp = await draw(engine, osList, localeOf(p.locale), screenOf(p.screen), cpuOf(p.cpu), engine === "camouwolf" ? cores : null);
+        fp = await draw(engine, osList, localeOf(p.locale), screenOf(p.screen), cpuOf(p.cpu), engine === "camouwolf" ? cores : null, engine === "camouwolf" ? gpu : null);
       }
       const kept = old ? keptIdentity(old, carryOver(fp, old, keep)) : null;
       if (!executable) {
@@ -722,6 +750,7 @@ export async function generate(p: GenerateParams): Promise<FingerprintSummary> {
           // A preset is a real machine, whose CPU it names.
           cpu: engine === "camoucat" && !preset ? cpuOf(p.cpu) : null,
           cores: engine === "camouwolf" ? cores : null,
+          gpu: engine === "camoucat" ? gpu : null,
         });
         raw = { ...fp, [IDENTITY_KEY]: identity };
       } catch (e) {

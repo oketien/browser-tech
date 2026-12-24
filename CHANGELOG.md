@@ -10,6 +10,8 @@ Tính năng mới:
 - Nhập mật khẩu đã lưu từ Chrome, Edge, Brave, Chromium và Firefox vào profile mới (cả Camouwolf và Camoucat); mật khẩu không đi qua file trung gian, nhật ký hay lịch sử.
 - Trợ lý AI hỏi lại bạn giữa chừng (câu hỏi có lựa chọn, chờ có giới hạn) và cho bạn giành quyền điều khiển profile để tự thao tác (giải captcha, đăng nhập) rồi trả lại kèm ghi chú; có cả trong API và SDK.
 - Giao diện 11 ngôn ngữ: Tiếng Việt, English, Deutsch, Español, Français, 日本語, 한국어, Português (Brasil), Русский, Türkçe, 简体中文. Lần đầu mở tự theo ngôn ngữ của máy; ngày, số và thứ tự sắp xếp theo ngôn ngữ; menu khay và bộ cài Windows cũng đủ 11 ngôn ngữ.
+- Chọn GPU cụ thể khi tạo vân tay (thẻ Vân tay, sau khi chọn hệ điều hành): danh sách lấy từ các máy thật đã ghi nhận, trang web thấy đúng card đã chọn.
+- Thẻ Riêng tư của profile có thêm: cho extension tự mở tab (bật sẵn, để trang chào, trang cài đặt và cửa sổ ví của extension mở như trình duyệt thường), bỏ qua Cross-Origin-Opener-Policy (bấm được ô Turnstile trong iframe), hiện vị trí click của tự động hóa (Camouwolf), và mục Nâng cao để thêm tham số dòng lệnh và pref riêng cho trình duyệt. Tham số và pref điều khiển proxy, DNS, WebRTC, thư mục dữ liệu hay cổng gỡ lỗi bị bỏ qua và được báo ngay trong form.
 
 Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (docs/bugs/2026-12-22-functional.md). Đáng kể nhất:
 

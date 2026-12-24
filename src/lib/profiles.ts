@@ -112,6 +112,8 @@ export interface FingerprintOptions {
   cpu?: { manufacturer?: string } | null;
   /** Camouwolf: an exact core count for the draw. */
   cores?: number | null;
+  /** A GPU from fingerprint.gpus for the profile's one OS: the draw is a machine with it. */
+  gpu?: { vendor: string; renderer: string } | null;
   /** Camoucat: draw with fpgen, or use a real device. */
   source?: "random" | "preset";
   preset?: { os: string; index: number } | null;
@@ -135,6 +137,16 @@ export interface FingerprintOptions {
   /** Camouwolf: a DevTools port on 127.0.0.1 for Puppeteer. */
   remoteDebugging?: boolean;
   window?: { x: number; y: number; width: number; height: number } | null;
+  /** Extensions may open tabs of their own (on unless false). */
+  addonTabs?: boolean;
+  /** Ignore Cross-Origin-Opener-Policy (clicks in cross-origin iframes such as Turnstile). */
+  disableCoop?: boolean;
+  /** Camouwolf: show where automation clicks. */
+  showCursor?: boolean;
+  /** The profile's own browser switches. */
+  extraArgs?: string[];
+  /** The profile's own browser preferences. */
+  extraPrefs?: Record<string, unknown>;
 }
 
 export type RunState = "starting" | "running" | "unresponsive" | "closing";

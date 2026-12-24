@@ -638,6 +638,8 @@ async fn draw_fingerprint(engine_id: &str, os: &str, s: &ProfileSettings, dir: &
     "screen": fo.get("screen").cloned().unwrap_or(Value::Null),
     "cpu": fo.get("cpu").cloned().unwrap_or(Value::Null),
     "cores": if engine_id == "camouwolf" { fo.get("cores").cloned().unwrap_or(Value::Null) } else { Value::Null },
+    // A GPU picked for the one OS asked for; a preset is a real machine with its own.
+    "gpu": if preset || os.is_null() { Value::Null } else { fo.get("gpu").cloned().unwrap_or(Value::Null) },
     "source": if preset { "preset" } else { "random" },
     "preset": if preset { fo.get("preset").cloned().unwrap_or(Value::Null) } else { Value::Null },
     // Parts a regenerate keeps (only applies when `dir` already holds a record).

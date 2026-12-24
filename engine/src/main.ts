@@ -72,6 +72,7 @@ serve({
   "fingerprint.generate": (p) => fingerprint.generate(p as fingerprint.GenerateParams),
   "fingerprint.inspect": (p) => fingerprint.inspect(p as { engine: unknown; dir: unknown }),
   "fingerprint.presets": (p) => fingerprint.presets(p as { os?: unknown }),
+  "fingerprint.gpus": (p) => fingerprint.gpus(p as { engine?: unknown; os?: unknown }),
   "fingerprint.properties": (p) => fingerprint.properties(p as { engine?: unknown; executable?: unknown }),
   "fingerprint.check": (p) => fingerprint.check(p as fingerprint.CheckParams),
 

@@ -608,6 +608,8 @@ pub fn allowed(method: &str) -> Option<Duration> {
     "geoip.update" => Some(Duration::from_secs(1800)),
     // The first draw may download the fingerprint model.
     "fingerprint.osTargets" | "fingerprint.inspect" | "fingerprint.presets" | "fingerprint.properties" => Some(Duration::from_secs(30)),
+    // May download the fingerprint model first.
+    "fingerprint.gpus" => Some(Duration::from_secs(180)),
     "fingerprint.generate" => Some(Duration::from_secs(180)),
     "profileData.clear" | "profileData.usage" => Some(Duration::from_secs(300)),
     // Status may ask GitHub for the newest releases; an install downloads one.

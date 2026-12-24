@@ -21,6 +21,7 @@ import { chunkCodePoints, configJson } from "camoucore/launcher/utils.js";
 import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
 import { BROWSERS_DIR, DATA_DIR, portableBrowserEnv, TMP_DIR } from "./config.js";
 import * as bookmarks from "./bookmarks.js";
+import { extrasOf, firefoxPrefs } from "./extras.js";
 import * as relay from "./relay.js";
 import * as links from "./links.js";
 import * as logins from "./logins.js";
@@ -94,6 +95,16 @@ export interface LaunchParams {
   importFile?: unknown;
   /** Camouwolf: a DevTools port on 127.0.0.1 for Puppeteer and other CDP clients. */
   remoteDebugging?: unknown;
+  /** Extensions may open tabs and windows of their own (on unless false). */
+  addonTabs?: unknown;
+  /** Ignore Cross-Origin-Opener-Policy (clicks in cross-origin iframes such as Turnstile). */
+  disableCoop?: unknown;
+  /** Camouwolf: show where automation clicks (DevTools' click ripple). */
+  showCursor?: unknown;
+  /** The profile's own browser switches. */
+  extraArgs?: unknown;
+  /** The profile's own browser preferences (Firefox prefs, or Chromium Preferences keys). */
+  extraPrefs?: unknown;
 }
 
 interface Session {
@@ -447,6 +458,7 @@ async function launchOwnFirefox(opts: Record<string, any>, headless: boolean): P
   await catUtils.utilsDeps.addDefaultAddons(addons, opts.exclude_addons, executable);
   const config: Record<string, unknown> = {};
   if (addons.length) config.addons = addons;
+  if (opts.allow_addon_new_tab) config.allowAddonNewtab = true;
   if (opts.config?.certificates) config.certificates = opts.config.certificates;
   const prefs: Record<string, unknown> = {
     ...(opts.firefox_user_prefs ?? {}),
@@ -454,6 +466,7 @@ async function launchOwnFirefox(opts: Record<string, any>, headless: boolean): P
     "permissions.default.image": opts.block_images === true ? 2 : 1,
     "media.peerconnection.enabled": opts.block_webrtc !== true,
     "webgl.disabled": opts.block_webgl === true,
+    "browser.tabs.remote.useCrossOriginOpenerPolicy": opts.disable_coop !== true,
   };
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries((opts.env as NodeJS.ProcessEnv | undefined) ?? process.env)) {
@@ -464,6 +477,7 @@ async function launchOwnFirefox(opts: Record<string, any>, headless: boolean): P
   const context = await firefox.launchPersistentContext(String(opts.user_data_dir), {
     executablePath: executable,
     headless,
+    args: (opts.args as string[] | undefined) ?? [],
     proxy: opts.proxy,
     firefoxUserPrefs: prefs as Record<string, string | number | boolean>,
     env,
@@ -700,7 +714,12 @@ export async function launch(p: LaunchParams) {
   }
   const importCookies = imported ? transfer.cookiesOf(imported.cookies) : [];
   const importMarks = imported ? bookmarks.marksOf(imported.bookmarks) : [];
-  const prefs = prefsFor(engine, p, downloadsDir);
+  // The profile's own switches and prefs; the app's prefs below win over them.
+  const extras = extrasOf(p.extraArgs, p.extraPrefs);
+  const own = engine === "camouwolf" ? { prefs: extras.prefs, dropped: [] as string[] } : firefoxPrefs(extras.prefs);
+  const dropped = [...extras.dropped, ...own.dropped];
+  if (dropped.length) log("warn", `left out of the launch (the app sets these, or they would bypass the proxy): ${dropped.join(", ")}`);
+  const prefs = { ...own.prefs, ...prefsFor(engine, p, downloadsDir) };
   if (managed?.marks.length || importMarks.some((m) => m.root === "bar")) {
     // Show the bar the group's folder (or imported bookmarks) sit on.
     if (engine === "camouwolf") prefs["bookmark_bar.show_on_all_tabs"] = true;
@@ -726,6 +745,10 @@ export async function launch(p: LaunchParams) {
     block_webgl: p.blockWebgl === true,
     addons,
     exclude_addons: p.adblock === false ? ["UBO"] : [],
+    // A person drives this browser: an extension's welcome page, options or
+    // wallet popup opens as it does in any browser.
+    allow_addon_new_tab: p.addonTabs !== false,
+    disable_coop: p.disableCoop === true,
     telemetry: !["CAMOUWOLF_TELEMETRY", "CAMOUCAT_TELEMETRY"].some((k) => ["0", "false", "off"].includes((process.env[k] ?? "").toLowerCase())),
   };
   if (passthrough) {
@@ -744,11 +767,13 @@ export async function launch(p: LaunchParams) {
     opts.geoip = p.geoip === true;
     if (Object.keys(config).length) opts.config = config;
   }
+  if (extras.args.length) opts.args = [...extras.args];
   if (remoteDebugging) {
     // Port 0: Chromium picks a free one and writes it to DevToolsActivePort.
-    opts.args = ["--remote-debugging-port=0"];
+    opts.args = [...((opts.args as string[] | undefined) ?? []), "--remote-debugging-port=0"];
     fs.rmSync(path.join(userDataDir, "DevToolsActivePort"), { force: true });
   }
+  if (engine === "camouwolf" && p.showCursor === true) opts.show_cursor = true;
   if (engine === "camouwolf") {
     opts.chromium_prefs = prefs;
     // camoucore grants the position GeoIP gives (geolocation:* keys) through
