@@ -72,7 +72,7 @@ test("a prefs box that is not a JSON object says so and saves nothing from it", 
 });
 
 test.describe("the GPU list", () => {
-  test.use({ fakeOptions: { profiles: [{ id: "p3", name: "Chrome Windows", engine: "camouwolf", os: "windows" }, { id: "p4", name: "Tự chọn OS", engine: "camouwolf", os: "auto" }] } });
+  test.use({ fakeOptions: { profiles: [{ id: "p3", name: "Chrome Windows", engine: "camouwolf", os: "windows" }] } });
 
   test("lists the GPUs of the profile's OS and saves the one picked", async ({ page, fake }) => {
     await openApp(page);
@@ -90,9 +90,9 @@ test.describe("the GPU list", () => {
     });
   });
 
-  test("asks for one OS first", async ({ page }) => {
+  test("a new profile left on any OS asks for one OS first", async ({ page }) => {
     await openApp(page);
-    await profileRow(page, "Tự chọn OS").getByText("Tự chọn OS").dblclick();
+    await page.getByRole("button", { name: "Tạo profile" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Vân tay", exact: true }).or(dialog.getByRole("tab", { name: "Vân tay" })).first().click();
     await expect(dialog.getByText("Chọn một hệ điều hành để chọn GPU.")).toBeVisible();
