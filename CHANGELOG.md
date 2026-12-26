@@ -26,6 +26,7 @@ Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt
 - API: "đã đóng" nghĩa là đã đóng hẳn, lỗi trả mã HTTP đúng, token thông báo được mã hóa.
 - Danh sách bỏ qua proxy của Camoucat so khớp đúng; không tự tải GeoIP khi đã tắt; sai mật khẩu proxy báo đúng lỗi; nhập được proxy IPv6.
 - Chế độ portable giữ dữ liệu trình duyệt, cửa sổ và giao diện trong thư mục data/.
+- Kiểm tra proxy không còn chờ mãi khi proxy SOCKS5 nhận kết nối nhưng không trả lời yêu cầu UDP: bỏ cuộc sau thời gian chờ và báo lỗi.
 
 ## 0.1.0
 

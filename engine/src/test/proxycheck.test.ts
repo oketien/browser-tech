@@ -13,7 +13,26 @@ const pc = await import("../proxycheck.js");
 /* A STUN server that answers with the address each request came from, and SOCKS5 proxies in front of it. */
 const closers: (() => void)[] = [];
 let stunPort = 0;
+/** Where each STUN request came from. */
 const stunSeen: string[] = [];
+/** The proxies' outgoing sockets: a request through a proxy comes from one of them. */
+const exits = new Set<string>();
+
+/**
+ * The address the fake proxies send from, as an exit would. Linux answers on
+ * all of 127/8; macOS has only 127.0.0.1 unless someone adds an alias.
+ */
+const EXIT = await new Promise<string>((resolve) => {
+  const s = dgram.createSocket("udp4");
+  s.once("error", () => {
+    s.close();
+    resolve("127.0.0.1");
+  });
+  s.bind(0, "127.0.0.7", () => {
+    s.close();
+    resolve("127.0.0.7");
+  });
+});
 
 function xorMapped(address: string, port: number, txid: Buffer): Buffer {
   const attr = Buffer.alloc(12);
@@ -33,11 +52,15 @@ function xorMapped(address: string, port: number, txid: Buffer): Buffer {
 
 /**
  * A SOCKS5 proxy on 127.0.0.1: `udp` "relay" relays datagrams (sent out from
- * 127.0.0.7, as an exit would), "refuse" answers UDP ASSOCIATE with code 7,
- * "drop" accepts it and loses every datagram. `login` asks for user/pass.
+ * EXIT, as an exit would), "refuse" answers UDP ASSOCIATE with code 7,
+ * "drop" accepts it and loses every datagram, "silent" never answers it.
+ * `login` asks for user/pass.
  */
-async function socks(udp: "relay" | "refuse" | "drop", login: [string, string] | null = null): Promise<number> {
+async function socks(udp: "relay" | "refuse" | "drop" | "silent", login: [string, string] | null = null): Promise<number> {
+  const conns = new Set<net.Socket>();
   const server = net.createServer((c) => {
+    conns.add(c);
+    c.on("close", () => conns.delete(c));
     let buf = Buffer.alloc(0);
     let stage = 0;
     c.on("error", () => c.destroy());
@@ -59,6 +82,7 @@ async function socks(udp: "relay" | "refuse" | "drop", login: [string, string] |
       }
       if (stage === 2 && buf.length >= 10) {
         c.off("data", onData);
+        if (udp === "silent") return;
         if (buf[1] !== 3 || udp === "refuse") return void c.end(Buffer.from([5, 7, 0, 1, 0, 0, 0, 0, 0, 0]));
         const front = dgram.createSocket("udp4");
         const back = dgram.createSocket("udp4");
@@ -76,7 +100,8 @@ async function socks(udp: "relay" | "refuse" | "drop", login: [string, string] |
         // Answers come back framed as they were asked: by name or by address.
         back.on("message", (m) => client && front.send(Buffer.concat([asked, m]), client.port, client.address));
         front.bind(0, "127.0.0.1", () =>
-          back.bind(0, "127.0.0.7", () => {
+          back.bind(0, EXIT, () => {
+            exits.add(`${EXIT}:${back.address().port}`);
             const p = front.address().port;
             // An unspecified address: "where you reached me".
             c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, p >> 8, p & 255]));
@@ -91,7 +116,10 @@ async function socks(udp: "relay" | "refuse" | "drop", login: [string, string] |
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  closers.push(() => server.close());
+  closers.push(() => {
+    server.close();
+    for (const c of conns) c.destroy();
+  });
   return (server.address() as net.AddressInfo).port;
 }
 
@@ -99,7 +127,7 @@ before(async () => {
   const stun = dgram.createSocket("udp4");
   stun.on("message", (msg, from) => {
     if (msg.length < 20 || msg.readUInt16BE(0) !== 0x0001) return;
-    stunSeen.push(from.address);
+    stunSeen.push(`${from.address}:${from.port}`);
     stun.send(xorMapped(from.address, from.port, msg.subarray(8, 20)), from.port, from.address);
   });
   await new Promise<void>((r) => stun.bind(0, "127.0.0.1", () => r()));
@@ -153,14 +181,15 @@ describe("the UDP check", () => {
     const port = await socks("relay");
     const from = stunSeen.length;
     const r = await pc.udpCheck({ kind: "socks5", host: "127.0.0.1", port }, { host: "127.0.0.1", port: stunPort });
-    assert.deepEqual(r, { udp: true, udpIp: "127.0.0.7", udpError: null });
-    assert.ok(stunSeen.slice(from).every((a) => a === "127.0.0.7"), "the STUN request left from the proxy's side, never from here");
+    assert.deepEqual(r, { udp: true, udpIp: EXIT, udpError: null });
+    const seen = stunSeen.slice(from);
+    assert.ok(seen.length && seen.every((a) => exits.has(a)), "the STUN request left from the proxy's side, never from here");
   });
 
   it("asks the STUN server by name, so the proxy resolves it, and logs in", async () => {
     const port = await socks("relay", ["user", "p:ss"]);
     const r = await pc.udpCheck({ kind: "socks5", host: "127.0.0.1", port, username: "user", password: "p:ss" }, { host: "localhost", port: stunPort });
-    assert.deepEqual(r, { udp: true, udpIp: "127.0.0.7", udpError: null });
+    assert.deepEqual(r, { udp: true, udpIp: EXIT, udpError: null });
   });
 
   it("says no UDP when the proxy refuses UDP ASSOCIATE, or for kinds that have none", async () => {
@@ -181,6 +210,15 @@ describe("the UDP check", () => {
     const r = await pc.udpCheck({ kind: "socks5", host: "127.0.0.1", port }, { host: "127.0.0.1", port: stunPort }, 1500);
     assert.equal(r.udp, false);
     assert.match(String(r.udpError), /no answer from the STUN server/);
+    assert.ok(Date.now() - t0 < 4000, "it gives up after its wait");
+  });
+
+  it("gives up on a proxy that never answers the UDP request", async () => {
+    const port = await socks("silent");
+    const t0 = Date.now();
+    const r = await pc.udpCheck({ kind: "socks5", host: "127.0.0.1", port }, { host: "127.0.0.1", port: stunPort }, 1500);
+    assert.deepEqual([r.udp, r.udpIp], [false, null]);
+    assert.match(String(r.udpError), /timed out/);
     assert.ok(Date.now() - t0 < 4000, "it gives up after its wait");
   });
 

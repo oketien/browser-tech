@@ -119,9 +119,10 @@ function readReply(socket: net.Socket, enough: (buf: Buffer) => number | null): 
   });
 }
 
-function tcp(host: string, port: number): Promise<net.Socket> {
+function tcp(host: string, port: number, track?: (s: net.Socket) => void): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
+    track?.(s);
     s.once("connect", () => {
       s.off("error", reject);
       resolve(s);
@@ -194,8 +195,14 @@ function readSocksAddr(b: Buffer, at: number): { host: string; port: number; end
 }
 
 /** Greets and logs in to a SOCKS5 proxy and sends one command (1 CONNECT, 3 UDP ASSOCIATE). */
-async function socks5Command(u: Upstream, cmd: 1 | 3, host: string, port: number): Promise<{ socket: net.Socket; bind: { host: string; port: number } }> {
-  const s = await tcp(u.host, u.port);
+async function socks5Command(
+  u: Upstream,
+  cmd: 1 | 3,
+  host: string,
+  port: number,
+  track?: (s: net.Socket) => void,
+): Promise<{ socket: net.Socket; bind: { host: string; port: number } }> {
+  const s = await tcp(u.host, u.port, track);
   try {
     s.write(Buffer.from(u.username ? [5, 2, 0, 2] : [5, 1, 0]));
     const hello = await readReply(s, (b) => (b.length >= 2 ? 2 : null));
@@ -578,8 +585,17 @@ export interface UdpAssociation {
 class RelayUnreachable extends Error {}
 
 /** Asks a SOCKS5 upstream for UDP ASSOCIATE and finds where its relay listens. */
-export async function udpAssociation(u: Upstream): Promise<UdpAssociation> {
-  const { socket: ctl, bind } = await socks5Command(u, 3, "0.0.0.0", 0);
+export async function udpAssociation(u: Upstream, timeoutMs = CONNECT_TIMEOUT_MS): Promise<UdpAssociation> {
+  // A proxy that takes the connection and never answers must not hold the
+  // caller forever, nor keep the connection open after the wait.
+  let sock: net.Socket | null = null;
+  const pending = socks5Command(u, 3, "0.0.0.0", 0, (s) => (sock = s));
+  const { socket: ctl, bind } = await withTimeout<Awaited<typeof pending>>(timeoutMs, "asking the proxy for UDP", (ok, fail) => void pending.then(ok, fail)).catch(
+    (e: unknown) => {
+      (sock as net.Socket | null)?.destroy();
+      throw e;
+    },
+  );
   // An unspecified address means "where you reached me" (RFC 1928); a proxy
   // behind NAT may answer one of its own network: both mean the proxy's host.
   const unspecified = !bind.host || bind.host === "0.0.0.0" || /^[0:]+$/.test(bind.host);

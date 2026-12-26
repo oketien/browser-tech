@@ -180,7 +180,7 @@ export async function udpCheck(u: Upstream, stun: { host: string; port: number }
   }
   let a: Awaited<ReturnType<typeof udpAssociation>>;
   try {
-    a = await udpAssociation(u);
+    a = await udpAssociation(u, timeoutMs);
   } catch (e) {
     return { udp: false, udpIp: null, udpError: e instanceof Error ? e.message : String(e) };
   }
