@@ -78,6 +78,9 @@ pub struct Settings {
   pub remove_old_browsers: bool,
   /// camoucore telemetry (api.camoufox.com). Off unless the user turns it on.
   pub telemetry_enabled: bool,
+  /// Linux: a hidden Camouwolf runs headed on an Xvfb display of its own
+  /// instead of Chromium's headless mode, which a page can sometimes tell.
+  pub hidden_virtual_display: bool,
   /// GeoIP database source name; empty: camoucore's default.
   pub geoip_source: String,
   /// Refresh the GeoIP database when it is over a week old.
@@ -143,6 +146,7 @@ impl Default for Settings {
       include_prerelease: false,
       remove_old_browsers: false,
       telemetry_enabled: false,
+      hidden_virtual_display: true,
       geoip_source: String::new(),
       auto_update_geoip: true,
       node_path: String::new(),

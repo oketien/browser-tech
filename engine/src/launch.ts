@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { NewBrowser as NewCatBrowser } from "camoucore/camoucat/sync_api.js";
 import { NewBrowser as NewWolfBrowser } from "camoucore/camouwolf/sync_api.js";
+import { PRODUCT as WOLF_PRODUCT, VirtualDisplay } from "camoucore/camouwolf";
 import { attach as attachHumanize } from "camoucore/camoucat/_humanize_playwright.js";
 import * as catUtils from "camoucore/camoucat/utils.js";
 import { chunkCodePoints, configJson } from "camoucore/launcher/utils.js";
@@ -76,6 +77,8 @@ export interface LaunchParams {
   /** Launch with this machine's own fingerprint (no identity). */
   passthrough?: unknown;
   headless?: unknown;
+  /** A hidden Camouwolf runs headed on an Xvfb display of its own (Linux), not Chromium's headless mode. */
+  virtualDisplay?: unknown;
   /** Ask where to save each download instead of saving to downloadsDir. */
   askDownload?: unknown;
   /** DNS over HTTPS: a resolver URL (https://.../dns-query), or empty for the system's. */
@@ -135,6 +138,8 @@ interface Session {
   server: Promise<string> | null;
   /** The DevTools port (Camouwolf launched with remoteDebugging). */
   cdp: { port: number; path: string } | null;
+  /** The Xvfb display a hidden Camouwolf draws on; it ends with the session. */
+  display: VirtualDisplay | null;
   traffic: { requests: number; bytes: number; hosts: Map<string, { requests: number; bytes: number }> };
 }
 
@@ -629,6 +634,25 @@ async function waitGone(dir: string, ms = 10_000) {
   log("warn", `browser helpers still use ${dir} after ${ms / 1000} s`);
 }
 
+/**
+ * A display for a hidden browser to draw on: Xvfb, on Linux. Null where there
+ * is none to start (another OS, Xvfb not installed): the launch then runs
+ * headless, and the log says why once.
+ */
+let xvfbMissingSaid = false;
+function hiddenDisplay(): VirtualDisplay | null {
+  if (process.platform !== "linux") return null;
+  const display = new VirtualDisplay(WOLF_PRODUCT, false);
+  try {
+    display.xvfbPath;
+    return display;
+  } catch {
+    if (!xvfbMissingSaid) log("warn", "Xvfb is not installed, so hidden Camouwolf profiles run in Chromium's headless mode; install the xvfb package for a virtual display");
+    xvfbMissingSaid = true;
+    return null;
+  }
+}
+
 function finish(s: Session, state: "closed" | "crashed", reason?: string) {
   // This session only: a kill's delayed finish must not end the next session
   // of the same profile, opened again in the meantime.
@@ -648,6 +672,8 @@ function finish(s: Session, state: "closed" | "crashed", reason?: string) {
       emit(s, state, { runSeconds, traffic, ...(reason ? { reason } : {}) });
     })
     .finally(() => {
+      // Once the browser is gone: it draws on the display until then.
+      s.display?.kill();
       if (ending.get(s.id)?.s === s) ending.delete(s.id);
     });
   ending.set(s.id, { s, done });
@@ -819,6 +845,7 @@ export async function launch(p: LaunchParams) {
     exit: null,
     server: null,
     cdp: null,
+    display: null,
     traffic: { requests: 0, bytes: 0, hosts: new Map() },
   };
   sessions.set(id, s);
@@ -922,6 +949,18 @@ export async function launch(p: LaunchParams) {
       // Camouwolf reads the fingerprint model when it starts. A profile made
       // on another device (sync, a team) is opened before any was drawn here.
       await ensureModel();
+      if (p.headless === true && p.virtualDisplay === true) {
+        // Headed on a display of its own: a page cannot tell it from a window
+        // on a desktop, as it sometimes can Chromium's headless mode.
+        // launchOptions sizes the display to the identity and starts it.
+        const xvfb = hiddenDisplay();
+        if (xvfb) {
+          s.display = xvfb;
+          opts.headless = false;
+          opts.virtual_display = xvfb;
+          kwargs.headless = false;
+        }
+      }
       const built = await build();
       const sandbox = wolfSandbox !== false;
       try {
@@ -952,6 +991,7 @@ export async function launch(p: LaunchParams) {
       if (s.tunnel) tunnels.stop(s.tunnel);
     }
     removeQuietly(ephemeralDir);
+    s.display?.kill();
     const message = e instanceof Error ? e.message : String(e);
     emit(s, "closed", { error: message });
     // A build with files gone fails with the browser's loader log ("libxul.so:

@@ -920,6 +920,8 @@
     "proxyCheckStunHint": "프록시 검사 시 프록시를 통해 STUN 요청을 하나 보내 UDP(WebRTC, HTTP/3)를 전달하는지와 UDP가 어떤 IP로 나가는지 확인합니다. host:port 형식이며, 비워 두면 stun.l.google.com:19302를 사용합니다.",
     "telemetry": "camoucore 원격 분석 보내기",
     "telemetryHint": "camoucore는 익명 사용 데이터를 api.camoufox.com으로 보냅니다. 기본값은 꺼짐입니다.",
+    "hiddenVirtualDisplay": "가상 디스플레이에서 숨김 실행",
+    "hiddenVirtualDisplayHint": "숨김으로 여는 Camouwolf 프로필(쿠키 로봇, 자동화, API, AI 도우미)을 페이지가 가끔 감지하는 Chromium 헤드리스 모드 대신 Xvfb 가상 디스플레이의 실제 창으로 실행합니다. xvfb 패키지가 필요하며, 없으면 이전처럼 헤드리스로 실행합니다.",
     "nodePath": "Node.js 경로",
     "nodePathHint": "엔진에는 Node.js 22.15 이상이 필요합니다. 비워 두면 내장된 버전, 그다음 PATH를 사용합니다.",
     "nodePathAuto": "자동",

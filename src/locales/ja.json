@@ -920,6 +920,8 @@
     "proxyCheckStunHint": "プロキシのチェックでは、プロキシ経由で STUN リクエストを 1 回送信し、UDP（WebRTC、HTTP/3）を通せるか、UDP がどの IP から出るかを調べます。host:port 形式。空欄の場合は stun.l.google.com:19302 を使用します。",
     "telemetry": "camoucore のテレメトリを送信",
     "telemetryHint": "camoucore は匿名の使用状況データを api.camoufox.com に送信します。既定ではオフです。",
+    "hiddenVirtualDisplay": "仮想ディスプレイで非表示実行",
+    "hiddenVirtualDisplayHint": "非表示で開く Camouwolf プロファイル（Cookie ロボット、自動化、API、AI アシスタント）を、ページに検出されることがある Chromium のヘッドレスモードではなく、Xvfb 仮想ディスプレイ上の実ウィンドウで実行します。xvfb パッケージが必要です。ない場合は従来どおりヘッドレスで実行します。",
     "nodePath": "Node.js のパス",
     "nodePathHint": "エンジンには Node.js 22.15 以降が必要です。空欄の場合：同梱版、次に PATH を使用します。",
     "nodePathAuto": "自動",

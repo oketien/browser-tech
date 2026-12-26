@@ -85,3 +85,25 @@ test.describe("changed settings", () => {
     expect(await fake.calls("reset_settings")).toHaveLength(1);
   });
 });
+
+test.describe("on Linux", () => {
+  // The app tells the OS from the user agent; the tests' device is Windows.
+  test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" });
+
+  test("hidden profiles use a virtual display unless turned off", async ({ page, fake }) => {
+    await openApp(page);
+    await goTo(page, "Cài đặt");
+    const xvfb = page.getByRole("switch", { name: "Chạy ẩn trên màn hình ảo" });
+    await expect(xvfb).toHaveAttribute("aria-checked", "true");
+    await xvfb.click();
+    await expect(xvfb).toHaveAttribute("aria-checked", "false");
+    expect((await fake.calls("update_settings")).map((c) => c.args.patch)).toContainEqual({ hiddenVirtualDisplay: false });
+  });
+});
+
+test("the virtual display switch is not offered off Linux", async ({ page }) => {
+  await openApp(page);
+  await goTo(page, "Cài đặt");
+  await expect(page.getByRole("switch", { name: "Đóng cửa sổ thì thu xuống khay" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Chạy ẩn trên màn hình ảo" })).toHaveCount(0);
+});

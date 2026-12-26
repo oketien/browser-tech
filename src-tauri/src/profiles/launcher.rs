@@ -646,6 +646,7 @@ async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
     "extraArgs": o.get("extraArgs").filter(|v| v.is_array()).cloned().unwrap_or(Value::Null),
     "extraPrefs": o.get("extraPrefs").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null),
     "headless": headless,
+    "virtualDisplay": headless && p.engine == "camouwolf" && cfg!(target_os = "linux") && settings::get().hidden_virtual_display,
     "bookmarks": bookmarks,
     "windowBounds": screen_bounds(o),
     "importFile": data_dir(id).join(super::IMPORT_FILE),

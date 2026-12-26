@@ -923,6 +923,8 @@
     "proxyCheckStunHint": "Proxy denetimi, UDP taşıyıp taşımadığını (WebRTC, HTTP/3) ve UDP'nin hangi IP'den çıktığını öğrenmek için proxy üzerinden bir STUN isteği gönderir. host:port; boş bırakılırsa stun.l.google.com:19302 kullanılır.",
     "telemetry": "camoucore telemetrisi gönder",
     "telemetryHint": "camoucore, api.camoufox.com adresine anonim kullanım verileri gönderir. Varsayılan olarak kapalıdır.",
+    "hiddenVirtualDisplay": "Sanal ekranda gizli çalıştır",
+    "hiddenVirtualDisplayHint": "Gizli açılan Camouwolf profilleri (çerez robotu, otomasyon, API, yapay zekâ asistanı), sayfaların bazen fark ettiği Chromium headless modu yerine bir Xvfb sanal ekranında gerçek pencereyle çalışır. xvfb paketi gerekir; yoksa eskisi gibi headless çalışır.",
     "nodePath": "Node.js yolu",
     "nodePathHint": "Çekirdek Node.js 22.15 veya daha yenisini gerektirir. Boş: önce paketle gelen, ardından PATH.",
     "nodePathAuto": "Otomatik",

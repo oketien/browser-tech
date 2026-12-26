@@ -84,6 +84,7 @@ export function defaultSettings(): Settings {
     includePrerelease: false,
     removeOldBrowsers: false,
     telemetryEnabled: false,
+    hiddenVirtualDisplay: true,
     geoipSource: "",
     autoUpdateGeoip: false,
     nodePath: "",

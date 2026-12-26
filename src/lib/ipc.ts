@@ -36,6 +36,8 @@ export interface Settings {
   includePrerelease: boolean;
   removeOldBrowsers: boolean;
   telemetryEnabled: boolean;
+  /** Linux: hidden Camouwolf profiles draw on an Xvfb display instead of Chromium's headless mode. */
+  hiddenVirtualDisplay: boolean;
   geoipSource: string;
   autoUpdateGeoip: boolean;
   nodePath: string;

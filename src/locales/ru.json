@@ -929,6 +929,8 @@
     "proxyCheckStunHint": "При проверке прокси через него отправляется один STUN-запрос, чтобы узнать, пропускает ли прокси UDP (WebRTC, HTTP/3) и с какого IP выходит UDP. Формат host:port; если пусто, используется stun.l.google.com:19302.",
     "telemetry": "Отправлять телеметрию camoucore",
     "telemetryHint": "camoucore отправляет анонимные данные об использовании на api.camoufox.com. По умолчанию выключено.",
+    "hiddenVirtualDisplay": "Скрытый запуск на виртуальном экране",
+    "hiddenVirtualDisplayHint": "Скрыто открываемые профили Camouwolf (робот cookie, автоматизация, API, ИИ-помощник) работают с настоящим окном на виртуальном экране Xvfb, а не в headless-режиме Chromium, который страницы иногда распознают. Нужен пакет xvfb; без него они, как раньше, работают в headless-режиме.",
     "nodePath": "Путь к Node.js",
     "nodePathHint": "Движку нужен Node.js 22.15 или новее. Если пусто: сначала встроенный, затем из PATH.",
     "nodePathAuto": "Автоматически",

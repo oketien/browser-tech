@@ -918,6 +918,8 @@
     "proxyCheckStunHint": "Khi kiểm tra proxy, ứng dụng gửi một yêu cầu STUN qua proxy để biết proxy có mang UDP (WebRTC, HTTP/3) không và UDP đi ra từ IP nào. Dạng host:port; để trống thì dùng stun.l.google.com:19302.",
     "telemetry": "Gửi telemetry của camoucore",
     "telemetryHint": "camoucore gửi thống kê sử dụng ẩn danh tới api.camoufox.com. Mặc định tắt.",
+    "hiddenVirtualDisplay": "Chạy ẩn trên màn hình ảo",
+    "hiddenVirtualDisplayHint": "Profile Camouwolf mở ẩn (robot cookie, tự động hóa, API, trợ lý AI) chạy như có cửa sổ thật trên một màn hình ảo Xvfb, thay vì chế độ headless của Chromium mà trang web đôi khi nhận ra. Cần cài gói xvfb; nếu chưa có thì chạy headless như cũ.",
     "nodePath": "Đường dẫn Node.js",
     "nodePathHint": "Bộ máy cần Node.js 22.15 trở lên. Để trống: dùng bản đi kèm, rồi PATH.",
     "nodePathAuto": "Tự tìm",

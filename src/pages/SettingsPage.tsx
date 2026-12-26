@@ -12,6 +12,7 @@ import { useBrowsers } from "@/lib/browsers";
 import { guardState, useProfiles } from "@/lib/profiles";
 import { LANGUAGES } from "@/lib/languages";
 import { useApp } from "@/lib/store";
+import { platform } from "@/lib/platform";
 
 const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
 
@@ -468,6 +469,15 @@ export function SettingsPage() {
                 className="w-72 font-mono text-xs"
               />
             </Field>
+            {platform === "linux" && (
+              <Field label={t("settings.hiddenVirtualDisplay")} hint={t("settings.hiddenVirtualDisplayHint")}>
+                <Switch
+                  checked={settings.hiddenVirtualDisplay !== false}
+                  onChange={(hiddenVirtualDisplay) => void set({ hiddenVirtualDisplay })}
+                  label={t("settings.hiddenVirtualDisplay")}
+                />
+              </Field>
+            )}
             <Field label={t("settings.telemetry")} hint={t("settings.telemetryHint")}>
               <Switch checked={settings.telemetryEnabled} onChange={(telemetryEnabled) => void setForEngine({ telemetryEnabled })} label={t("settings.telemetry")} />
             </Field>

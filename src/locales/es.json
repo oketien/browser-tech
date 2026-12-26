@@ -926,6 +926,8 @@
     "proxyCheckStunHint": "La comprobación de un proxy envía una solicitud STUN a través del proxy para saber si transporta UDP (WebRTC, HTTP/3) y desde qué IP sale el UDP. host:port; vacío usa stun.l.google.com:19302.",
     "telemetry": "Enviar telemetría de camoucore",
     "telemetryHint": "camoucore envía datos de uso anónimos a api.camoufox.com. Desactivado de forma predeterminada.",
+    "hiddenVirtualDisplay": "Ejecutar oculto en una pantalla virtual",
+    "hiddenVirtualDisplayHint": "Los perfiles Camouwolf ocultos (robot de cookies, automatización, API, asistente de IA) se ejecutan con una ventana real en una pantalla virtual Xvfb, en lugar del modo headless de Chromium, que las páginas a veces detectan. Requiere el paquete xvfb; sin él se ejecutan en headless como antes.",
     "nodePath": "Ruta de Node.js",
     "nodePathHint": "El motor necesita Node.js 22.15 o posterior. Vacío: el incluido y, después, el del PATH.",
     "nodePathAuto": "Automático",

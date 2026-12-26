@@ -12,6 +12,7 @@ Tính năng mới:
 - Giao diện 11 ngôn ngữ: Tiếng Việt, English, Deutsch, Español, Français, 日本語, 한국어, Português (Brasil), Русский, Türkçe, 简体中文. Lần đầu mở tự theo ngôn ngữ của máy; ngày, số và thứ tự sắp xếp theo ngôn ngữ; menu khay và bộ cài Windows cũng đủ 11 ngôn ngữ.
 - Chọn GPU cụ thể khi tạo vân tay (thẻ Vân tay, sau khi chọn hệ điều hành): danh sách lấy từ các máy thật đã ghi nhận, trang web thấy đúng card đã chọn.
 - Thẻ Riêng tư của profile có thêm: cho extension tự mở tab (bật sẵn, để trang chào, trang cài đặt và cửa sổ ví của extension mở như trình duyệt thường), bỏ qua Cross-Origin-Opener-Policy (bấm được ô Turnstile trong iframe), hiện vị trí click của tự động hóa (Camouwolf), và mục Nâng cao để thêm tham số dòng lệnh và pref riêng cho trình duyệt. Tham số và pref điều khiển proxy, DNS, WebRTC, thư mục dữ liệu hay cổng gỡ lỗi bị bỏ qua và được báo ngay trong form.
+- Trên Linux, profile Camouwolf mở ẩn (robot cookie, tự động hóa, API, trợ lý AI) chạy như có cửa sổ thật trên màn hình ảo Xvfb riêng thay vì chế độ headless của Chromium (Cài đặt → Chạy ẩn trên màn hình ảo, bật sẵn). Gói .deb và .rpm khuyến nghị cài kèm xvfb; máy không có Xvfb thì chạy headless như cũ.
 
 Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (docs/bugs/2026-12-22-functional.md). Đáng kể nhất:
 
