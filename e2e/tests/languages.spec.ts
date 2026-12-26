@@ -103,7 +103,7 @@ test("the command palette finds a language by its own or its English name", asyn
   test.skip(!de, "src/locales/de.json is not there yet");
   if (!de) return;
   await openApp(page);
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press("Control+k");
   const palette = page.getByPlaceholder("Gõ lệnh hoặc tên trang…");
   // Nothing typed: no language rows among the commands.
   await expect(page.getByRole("option", { name: "Deutsch" })).toHaveCount(0);
@@ -116,7 +116,7 @@ test("the command palette finds a language by its own or its English name", asyn
   expect((await fake.calls("update_settings")).map((c) => c.args.patch)).toEqual([{ language: "de" }]);
 
   // Back again, the palette now in German: "English" by name.
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press("Control+k");
   await page.getByPlaceholder(at(de, "palette.placeholder")).fill("English");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("navigation").getByRole("button", { name: "Settings", exact: true })).toBeVisible();

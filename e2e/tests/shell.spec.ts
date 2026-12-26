@@ -29,7 +29,7 @@ test("opens every page without an error", async ({ page, fake }) => {
 
 test("the command palette goes to a page", async ({ page, fake }) => {
   await openApp(page);
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press("Control+k");
   const palette = page.getByPlaceholder("Gõ lệnh hoặc tên trang…");
   await expect(palette).toBeVisible();
   await palette.fill("nhật ký");

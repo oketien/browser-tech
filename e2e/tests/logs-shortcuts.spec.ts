@@ -37,9 +37,9 @@ test.describe("the log", () => {
 
 test("goes to pages by shortcut, and takes a new one", async ({ page, fake }) => {
   await openApp(page);
-  await page.keyboard.press("ControlOrMeta+7");
+  await page.keyboard.press("Control+7");
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Nhật ký" })).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+/");
+  await page.keyboard.press("Control+/");
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Phím tắt" })).toBeVisible();
 
   const row = page.getByRole("main").locator("div.flex.items-center.justify-between").filter({ hasText: "Đi tới Nhật ký" });
@@ -50,7 +50,7 @@ test("goes to pages by shortcut, and takes a new one", async ({ page, fake }) =>
   expect((await fake.state()).settings.shortcuts).toEqual({ goLogs: "Alt+Shift+L" });
 
   await goTo(page, "Profile");
-  await page.keyboard.press("ControlOrMeta+7");
+  await page.keyboard.press("Control+7");
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Tất cả" })).toBeVisible();
   await page.keyboard.press("Alt+Shift+L");
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Nhật ký" })).toBeVisible();
