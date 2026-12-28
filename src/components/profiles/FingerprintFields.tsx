@@ -3,7 +3,7 @@
  * from (fpgen or a real device), what a regenerate keeps, values set by hand,
  * and a consistency check against the IP.
  */
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileUp, Info, ShieldAlert, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Checkbox, Input, Segmented, Select, Switch, Textarea, cx } from "@/components/ui";
@@ -18,7 +18,7 @@ import {
   profilesApi,
 } from "@/lib/profiles";
 import { useApp } from "@/lib/store";
-import { extrasOf } from "../../../engine/src/extras";
+import { extrasOf, iccBytes, MAX_ICC_BYTES } from "../../../engine/src/extras";
 
 export const KEEP_GROUPS = ["screen", "gpu", "hardware", "fonts", "voices", "audio", "media", "battery"] as const;
 
@@ -275,6 +275,8 @@ export function FingerprintFields({
           ))}
         </div>
       </Row>
+      {isCat && <FontFields fo={fo} set={set} Row={Row} />}
+      {isCat && <DisplayProfileField fo={fo} set={set} Row={Row} />}
       <div className="mt-4 mb-1 border-t border-line pt-3">
         <div className="text-sm font-medium">{t("profiles.fp.overrides")}</div>
         <div className="mt-0.5 text-xs text-muted">{t("profiles.fp.overridesHint")}</div>
@@ -318,6 +320,94 @@ export function FingerprintFields({
         {rawError && <p className="mt-1 text-xs text-danger">{rawError}</p>}
       </Row>
     </>
+  );
+}
+
+type RowComponent = (p: { label: string; hint?: string; children: React.ReactNode }) => React.ReactElement;
+
+/** Camoucat: fonts a page can find, beside the profile's own or instead of them. */
+function FontFields({ fo, set, Row }: { fo: FingerprintOptions; set: (p: Partial<FingerprintOptions>) => void; Row: RowComponent }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState((fo.fonts ?? []).join("\n"));
+  const has = (fo.fonts ?? []).length > 0;
+  return (
+    <>
+      <Row label={t("profiles.fp.fonts")} hint={t("profiles.fp.fontsHint")}>
+        <Textarea
+          aria-label={t("profiles.fp.fonts")}
+          className="h-20 w-full font-mono text-xs"
+          placeholder={"Bahnschrift\nCambria"}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => {
+            const list = [...new Set(text.split("\n").map((x) => x.trim()).filter(Boolean))];
+            set(list.length ? { fonts: list } : { fonts: null, customFontsOnly: false });
+          }}
+        />
+        <div className="mt-2">
+          <Checkbox
+            checked={has && !!fo.customFontsOnly}
+            disabled={!has}
+            onChange={(v) => set({ customFontsOnly: v })}
+            label={t("profiles.fp.fontsOnly")}
+          />
+        </div>
+        {has && fo.customFontsOnly && (
+          <p className="mt-1.5 flex items-start gap-1 text-xs text-warning" data-testid="fonts-only-warning">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {t("profiles.fp.fontsOnlyWarning")}
+          </p>
+        )}
+      </Row>
+    </>
+  );
+}
+
+/** Camoucat: the display's ICC colour profile, picked from a file. */
+function DisplayProfileField({ fo, set, Row }: { fo: FingerprintOptions; set: (p: Partial<FingerprintOptions>) => void; Row: RowComponent }) {
+  const { t } = useTranslation();
+  const [error, setError] = useState<string | null>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_ICC_BYTES) return setError(t("profiles.fp.displayProfileTooBig", { kb: MAX_ICC_BYTES / 1024 }));
+    const bytes = iccBytes(new Uint8Array(await file.arrayBuffer()));
+    if (!bytes) return setError(t("profiles.fp.displayProfileBad"));
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    setError(null);
+    set({ displayProfile: { name: file.name.slice(0, 200), data: btoa(bin) } });
+  };
+  return (
+    <Row label={t("profiles.fp.displayProfile")} hint={t("profiles.fp.displayProfileHint")}>
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-1 text-xs hover:bg-panel-2">
+          <FileUp size={13} />
+          {t(fo.displayProfile ? "profiles.fp.displayProfileChange" : "profiles.fp.displayProfilePick")}
+          <input
+            type="file"
+            accept=".icc,.icm"
+            className="hidden"
+            aria-label={t("profiles.fp.displayProfile")}
+            onChange={(e) => {
+              void pick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {fo.displayProfile ? (
+          <>
+            <span className="text-xs" data-testid="display-profile-name">
+              {fo.displayProfile.name} · {Math.ceil((fo.displayProfile.data.length * 3) / 4 / 1024)} KB
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => set({ displayProfile: null })}>
+              <X size={13} /> {t("profiles.fp.displayProfileClear")}
+            </Button>
+          </>
+        ) : (
+          <span className="text-xs text-muted">{t("profiles.fp.displayProfileNone")}</span>
+        )}
+      </div>
+      {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+    </Row>
   );
 }
 
@@ -431,7 +521,8 @@ function AdvancedFields({
           onChange={(e) => setArgsText(e.target.value)}
           onBlur={() => {
             const list = argsText.split("\n").map((x) => x.trim()).filter(Boolean);
-            set({ extraArgs: list.length ? list : undefined });
+            // null, not left out: saving merges, and only null clears.
+            set({ extraArgs: list.length ? list : null });
           }}
         />
       </Row>
@@ -447,7 +538,7 @@ function AdvancedFields({
             try {
               const parsed = text ? (JSON.parse(text) as unknown) : {};
               if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(t("profiles.fp.rawObject"));
-              set({ extraPrefs: Object.keys(parsed).length ? (parsed as Record<string, unknown>) : undefined });
+              set({ extraPrefs: Object.keys(parsed).length ? (parsed as Record<string, unknown>) : null });
               setPrefsError(null);
             } catch (e) {
               setPrefsError(e instanceof Error ? e.message : String(e));

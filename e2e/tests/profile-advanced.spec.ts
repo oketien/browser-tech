@@ -98,3 +98,87 @@ test.describe("the GPU list", () => {
     await expect(dialog.getByText("Chọn một hệ điều hành để chọn GPU.")).toBeVisible();
   });
 });
+
+async function fingerprintTab(page: import("@playwright/test").Page, name: string) {
+  await profileRow(page, name).getByText(name).dblclick();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Vân tay", exact: true }).or(dialog.getByRole("tab", { name: "Vân tay" })).first().click();
+  return dialog;
+}
+
+/** A minimal ICC profile: its size, then "acsp" at 36. */
+function iccFile(size = 256): Buffer {
+  const b = Buffer.alloc(size);
+  b.writeUInt32BE(size, 0);
+  b.write("acsp", 36, "latin1");
+  return b;
+}
+
+test("saves added fonts and only-these-fonts (Camoucat)", async ({ page, fake }) => {
+  await openApp(page);
+  const dialog = await fingerprintTab(page, "Firefox một");
+  const only = dialog.getByRole("checkbox", { name: "Chỉ dùng các font này" });
+  await expect(only).toBeDisabled();
+  const fonts = dialog.getByRole("textbox", { name: "Font thêm" });
+  await fonts.fill(" Bahnschrift \nCambria\nBahnschrift\n");
+  await fonts.blur();
+  await only.check();
+  await expect(dialog.getByTestId("fonts-only-warning")).toBeVisible();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  const [call] = await fake.calls("profiles_update");
+  expect(call.args).toMatchObject({ id: "p1", patch: { fingerprintOptions: { fonts: ["Bahnschrift", "Cambria"], customFontsOnly: true } } });
+});
+
+test("Camouwolf offers neither added fonts nor a display profile", async ({ page }) => {
+  await openApp(page);
+  const dialog = await fingerprintTab(page, "Chrome một");
+  await expect(dialog.getByRole("textbox", { name: "Font thêm" })).toHaveCount(0);
+  await expect(dialog.getByText("Profile màu màn hình (ICC)")).toHaveCount(0);
+});
+
+test("an emptied font list and prefs box are sent as cleared", async ({ page, fake }) => {
+  await openApp(page);
+  const dialog = await fingerprintTab(page, "Firefox một");
+  const fonts = dialog.getByRole("textbox", { name: "Font thêm" });
+  await fonts.fill("Roboto");
+  await fonts.blur();
+  await fonts.fill("");
+  await fonts.blur();
+  await dialog.getByRole("button", { name: "Riêng tư", exact: true }).or(dialog.getByRole("tab", { name: "Riêng tư" })).first().click();
+  const args = dialog.getByRole("textbox", { name: "Tham số dòng lệnh" });
+  await args.fill("--x");
+  await args.blur();
+  await args.fill("");
+  await args.blur();
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  const [call] = await fake.calls("profiles_update");
+  const fo = (call.args as { patch: { fingerprintOptions: Record<string, unknown> } }).patch.fingerprintOptions;
+  // null, not left out: the app merges a patch, and only null clears.
+  expect(fo).toMatchObject({ fonts: null, customFontsOnly: false, extraArgs: null });
+});
+
+test("picks a Camoucat display profile, refuses a file that is not one, and removes it", async ({ page, fake }) => {
+  await openApp(page);
+  const dialog = await fingerprintTab(page, "Firefox một");
+  const input = dialog.getByLabel("Profile màu màn hình (ICC)");
+  await input.setInputFiles({ name: "notes.icc", mimeType: "application/octet-stream", buffer: Buffer.from("not a colour profile") });
+  await expect(dialog.getByText("File này không phải profile màu ICC.")).toBeVisible();
+  await input.setInputFiles({ name: "Dell U2720Q.icc", mimeType: "application/vnd.iccprofile", buffer: iccFile() });
+  await expect(dialog.getByTestId("display-profile-name")).toHaveText("Dell U2720Q.icc · 1 KB");
+  await expect(dialog.getByText("File này không phải profile màu ICC.")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
+  const [call] = await fake.calls("profiles_update");
+  expect(call.args).toMatchObject({
+    id: "p1",
+    patch: { fingerprintOptions: { displayProfile: { name: "Dell U2720Q.icc", data: iccFile().toString("base64") } } },
+  });
+
+  await profileRow(page, "Firefox một").getByText("Firefox một").dblclick();
+  await page.getByRole("dialog").getByRole("button", { name: "Vân tay", exact: true }).or(page.getByRole("dialog").getByRole("tab", { name: "Vân tay" })).first().click();
+  await expect(page.getByRole("dialog").getByTestId("display-profile-name")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Bỏ", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText("Của máy này", { exact: true })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Lưu", exact: true }).click();
+  const calls = await fake.calls("profiles_update");
+  expect(calls[1].args).toMatchObject({ id: "p1", patch: { fingerprintOptions: { displayProfile: null } } });
+});

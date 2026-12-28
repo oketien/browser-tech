@@ -557,17 +557,22 @@ fn merge(target: &mut Value, patch: Value) {
   }
 }
 
-/// `merge` for a profile patch. The fingerprint overrides are one value, as
-/// the form and its raw JSON box send them whole: a key left out of the new
-/// set is gone. Merged key by key, an override cleared in the form stayed
-/// saved and kept applying at every launch.
+/// Fingerprint options the form sends whole (the overrides, the profile's own
+/// prefs, the ICC profile): a key left out of the new set is gone. Merged key
+/// by key, a value cleared in the form stayed saved and kept applying at every
+/// launch.
+const WHOLE_OPTIONS: [&str; 3] = ["overrides", "extraPrefs", "displayProfile"];
+
+/// `merge` for a profile patch, with WHOLE_OPTIONS replaced rather than merged.
 fn merge_profile(target: &mut Value, patch: Value) {
-  let overrides = patch.get("fingerprintOptions").and_then(|fo| fo.get("overrides"));
-  if overrides.is_some_and(Value::is_object) {
-    if let Some(fo) = target.get_mut("fingerprintOptions").and_then(Value::as_object_mut) {
-      // An empty object, not none: the new set's nulls still remove nothing
-      // and are not stored.
-      fo.insert("overrides".into(), json!({}));
+  for key in WHOLE_OPTIONS {
+    let sent = patch.get("fingerprintOptions").and_then(|fo| fo.get(key));
+    if sent.is_some_and(Value::is_object) {
+      if let Some(fo) = target.get_mut("fingerprintOptions").and_then(Value::as_object_mut) {
+        // An empty object, not none: the new set's nulls still remove nothing
+        // and are not stored.
+        fo.insert(key.into(), json!({}));
+      }
     }
   }
   merge(target, patch);
@@ -1962,6 +1967,16 @@ mod tests {
     assert_eq!(v["fingerprintOptions"], json!({ "canvasNoise": true, "blockWebgl": true, "overrides": { "webGl:vendor": "Y" } }));
     merge_profile(&mut v, json!({ "fingerprintOptions": { "overrides": null } }));
     assert_eq!(v["fingerprintOptions"], json!({ "canvasNoise": true, "blockWebgl": true }));
+  }
+
+  #[test]
+  fn a_patch_replaces_the_profile_prefs_whole() {
+    let mut v = json!({ "fingerprintOptions": { "extraPrefs": { "a.b": 1, "c.d": true }, "extraArgs": ["--x", "--y"] } });
+    merge_profile(&mut v, json!({ "fingerprintOptions": { "extraPrefs": { "c.d": false }, "extraArgs": ["--y"] } }));
+    assert_eq!(v["fingerprintOptions"], json!({ "extraPrefs": { "c.d": false }, "extraArgs": ["--y"] }));
+    // Cleared in the form: sent as null.
+    merge_profile(&mut v, json!({ "fingerprintOptions": { "extraPrefs": null, "extraArgs": null } }));
+    assert_eq!(v["fingerprintOptions"], json!({}));
   }
 
   #[test]

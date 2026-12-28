@@ -91,3 +91,76 @@ export function firefoxPrefs(prefs: Record<string, unknown>): { prefs: Record<st
   }
   return { prefs: out, dropped };
 }
+
+/* ------------------------------------------------------------ fonts, ICC */
+
+export interface FontChoice {
+  /** Families added to the identity's list (or, with `only`, the whole list). */
+  list: string[];
+  /** Report only `list`, without the identity's own. */
+  only: boolean;
+}
+
+/** launcher.rs's `fonts`: {list, only}, or null when none were added. */
+export function fontsOf(v: unknown): FontChoice | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as { list?: unknown; only?: unknown };
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const f of Array.isArray(o.list) ? o.list : []) {
+    if (typeof f !== "string") continue;
+    const name = f.trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    list.push(name);
+  }
+  return list.length ? { list, only: o.only === true } : null;
+}
+
+/**
+ * Put the profile's fonts in Camoucat's launch config. Its config `fonts` is
+ * the list a page can find (of the fonts the build ships for the identity's
+ * OS): the added ones join the list kept for the profile, or, with `only`,
+ * are the list. Not camoucore's own options: its `fonts` replaces the drawn
+ * list, and its custom_fonts_only turns the bundled fonts off, which leaves a
+ * page no font at all. Camouwolf draws what it ships whatever the list says,
+ * so it takes none. Returns a warning for the log, or null.
+ */
+export function applyFonts(engine: string, opts: Record<string, unknown>, choice: FontChoice | null): string | null {
+  if (!choice || engine !== "camoucat") return null;
+  const config = (opts.config ?? {}) as Record<string, unknown>;
+  if (choice.only) {
+    opts.config = { ...config, fonts: [...choice.list] };
+    return null;
+  }
+  const base = Array.isArray(config.fonts) ? (config.fonts as unknown[]).filter((f): f is string => typeof f === "string") : null;
+  if (!base) return "the profile's own font list is not known yet; the added fonts apply from the next launch";
+  const have = new Set(base);
+  opts.config = { ...config, fonts: [...base, ...choice.list.filter((f) => !have.has(f))] };
+  return null;
+}
+
+/** The largest ICC profile launched (launcher.rs keeps the same bound). */
+export const MAX_ICC_BYTES = 512 * 1024;
+
+/** The ICC profile bytes in `b64`, if they are one (its declared size fits,
+ * "acsp" at 36). The form checks a picked file with it too, hence atob. */
+export function iccOf(b64: unknown): Uint8Array | null {
+  if (typeof b64 !== "string" || !b64 || b64.length > (MAX_ICC_BYTES * 4) / 3 + 4) return null;
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  return iccBytes(bytes);
+}
+
+/** `bytes` cut to the ICC profile's declared size, if they are one. */
+export function iccBytes(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 128 || bytes.length > MAX_ICC_BYTES) return null;
+  if (String.fromCharCode(...bytes.subarray(36, 40)) !== "acsp") return null;
+  const declared = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+  if (declared < 128 || declared > bytes.length) return null;
+  return bytes.subarray(0, declared);
+}

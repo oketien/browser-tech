@@ -610,7 +610,18 @@ async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
     // No group: the engine takes a folder left from an earlier group away.
     .unwrap_or(Value::Null);
   let flag = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
-  let params = json!({
+  // Camoucat only: Camouwolf draws the fonts it ships whatever the list says.
+  let fonts = match o.get("fonts").filter(|v| v.is_array() && p.engine == "camoucat") {
+    Some(list) => json!({ "list": list, "only": flag("customFontsOnly") }),
+    None => Value::Null,
+  };
+  // Camoucat only: Chromium has no display profile option.
+  let display_profile = o
+    .get("displayProfile")
+    .filter(|_| p.engine == "camoucat")
+    .and_then(|v| super::model::display_profile_of(v).map(|_| v["data"].clone()))
+    .unwrap_or(Value::Null);
+  let mut params = json!({
     "id": id,
     "engine": p.engine,
     "executable": build["executable"],
@@ -653,6 +664,9 @@ async fn open(p: &Profile, opts: LaunchOpts) -> Result<Value> {
     // Values set by hand in the fingerprint form, as camoucore config keys.
     "config": o.get("overrides").filter(|v| v.is_object()).cloned().unwrap_or(Value::Null),
   });
+  // Set apart: the json! above is at the macro's recursion limit.
+  params["fonts"] = fonts;
+  params["displayProfile"] = display_profile;
   // Firefox refuses a profile a newer build wrote last; the engine lets the
   // older build through, and the user hears about the step back (once: the
   // launch makes this build the last one).

@@ -22,7 +22,7 @@ import { chunkCodePoints, configJson } from "camoucore/launcher/utils.js";
 import { type BrowserContext, chromium, firefox, type Page } from "playwright-core";
 import { BROWSERS_DIR, DATA_DIR, portableBrowserEnv, TMP_DIR } from "./config.js";
 import * as bookmarks from "./bookmarks.js";
-import { extrasOf, firefoxPrefs } from "./extras.js";
+import { applyFonts, extrasOf, firefoxPrefs, fontsOf, iccOf } from "./extras.js";
 import * as relay from "./relay.js";
 import * as links from "./links.js";
 import * as logins from "./logins.js";
@@ -108,6 +108,10 @@ export interface LaunchParams {
   extraArgs?: unknown;
   /** The profile's own browser preferences (Firefox prefs, or Chromium Preferences keys). */
   extraPrefs?: unknown;
+  /** Fonts the profile reports installed: {list, only}. */
+  fonts?: unknown;
+  /** Camoucat: the display's ICC colour profile, base64. */
+  displayProfile?: unknown;
 }
 
 interface Session {
@@ -910,6 +914,13 @@ export async function launch(p: LaunchParams) {
       Object.assign(opts, identity.options);
       // The user's own keys (overrides, time zone, position, certificates) win.
       opts.config = { ...identity.config, ...((opts.config as object) ?? {}) };
+      const fontNote = applyFonts(engine, opts, fontsOf(p.fonts));
+      if (fontNote) log("warn", fontNote);
+      if (engine === "camoucat" && p.displayProfile) {
+        const icc = iccOf(p.displayProfile);
+        if (icc) opts.display_profile = icc;
+        else log("warn", "the profile's display colour profile is not an ICC profile; the browser uses its own");
+      }
     }
     // camoucore's options are built once, here, and the browser starts with
     // them (from_options): what the app is told it presents is what it got.

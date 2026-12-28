@@ -13,6 +13,7 @@ Tính năng mới:
 - Chọn GPU cụ thể khi tạo vân tay (thẻ Vân tay, sau khi chọn hệ điều hành): danh sách lấy từ các máy thật đã ghi nhận, trang web thấy đúng card đã chọn.
 - Thẻ Riêng tư của profile có thêm: cho extension tự mở tab (bật sẵn, để trang chào, trang cài đặt và cửa sổ ví của extension mở như trình duyệt thường), bỏ qua Cross-Origin-Opener-Policy (bấm được ô Turnstile trong iframe), hiện vị trí click của tự động hóa (Camouwolf), và mục Nâng cao để thêm tham số dòng lệnh và pref riêng cho trình duyệt. Tham số và pref điều khiển proxy, DNS, WebRTC, thư mục dữ liệu hay cổng gỡ lỗi bị bỏ qua và được báo ngay trong form.
 - Trên Linux, profile Camouwolf mở ẩn (robot cookie, tự động hóa, API, trợ lý AI) chạy như có cửa sổ thật trên màn hình ảo Xvfb riêng thay vì chế độ headless của Chromium (Cài đặt → Chạy ẩn trên màn hình ảo, bật sẵn). Gói .deb và .rpm khuyến nghị cài kèm xvfb; máy không có Xvfb thì chạy headless như cũ.
+- Thẻ Vân tay của profile Camoucat có thêm ô Font thêm (mỗi dòng một font, thêm vào các font đã chọn cho profile, hoặc chỉ dùng các font này; trang web chỉ thấy font Camoucat có sẵn cho hệ điều hành giả lập, không bao giờ thấy font của máy thật) và Profile màu màn hình (ICC): chọn file .icc hoặc .icm, ví dụ lấy từ một máy thật, để ảnh có quản lý màu hiển thị như trên máy đó.
 
 Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt thật (docs/bugs/2026-12-22-functional.md). Đáng kể nhất:
 
@@ -27,6 +28,7 @@ Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt
 - API: "đã đóng" nghĩa là đã đóng hẳn, lỗi trả mã HTTP đúng, token thông báo được mã hóa.
 - Danh sách bỏ qua proxy của Camoucat so khớp đúng; không tự tải GeoIP khi đã tắt; sai mật khẩu proxy báo đúng lỗi; nhập được proxy IPv6.
 - Chế độ portable giữ dữ liệu trình duyệt, cửa sổ và giao diện trong thư mục data/.
+- Xóa hết tham số dòng lệnh hoặc bớt pref riêng trong form rồi lưu giờ có tác dụng; trước đây giá trị cũ vẫn được giữ và vẫn áp dụng khi mở profile.
 - Kiểm tra proxy không còn chờ mãi khi proxy SOCKS5 nhận kết nối nhưng không trả lời yêu cầu UDP: bỏ cuộc sau thời gian chờ và báo lỗi.
 
 ## 0.1.0

@@ -445,6 +445,54 @@ pub fn sanitize(p: &mut ProfileSettings) {
   if !p.fingerprint_options.is_object() {
     p.fingerprint_options = Value::Object(Default::default());
   }
+  if let Some(fo) = p.fingerprint_options.as_object_mut() {
+    sanitize_fonts(fo);
+    if fo.get("displayProfile").is_some_and(|v| !v.is_null()) && display_profile_of(&fo["displayProfile"]).is_none() {
+      fo.remove("displayProfile");
+    }
+  }
+}
+
+/// The most fonts a profile adds, and the longest family name.
+const MAX_FONTS: usize = 300;
+/// The largest ICC profile a profile keeps (display profiles are a few KB;
+/// ones with calibration curves some tens).
+pub const MAX_ICC_BYTES: usize = 512 * 1024;
+
+/// fingerprintOptions.fonts: family names, trimmed, each once.
+fn sanitize_fonts(fo: &mut serde_json::Map<String, Value>) {
+  let Some(list) = fo.get("fonts").and_then(Value::as_array) else {
+    fo.remove("fonts");
+    fo.remove("customFontsOnly");
+    return;
+  };
+  let mut seen = std::collections::HashSet::new();
+  let fonts: Vec<Value> = list
+    .iter()
+    .filter_map(Value::as_str)
+    .map(|f| clip(f.trim(), 100))
+    .filter(|f| !f.is_empty() && !f.chars().any(char::is_control) && seen.insert(f.to_lowercase()))
+    .take(MAX_FONTS)
+    .map(Value::String)
+    .collect();
+  if fonts.is_empty() {
+    fo.remove("fonts");
+    fo.remove("customFontsOnly");
+  } else {
+    fo.insert("fonts".into(), Value::Array(fonts));
+  }
+}
+
+/// The ICC bytes of fingerprintOptions.displayProfile ({name, data: base64}),
+/// if they are an ICC profile: its declared size fits and "acsp" is at 36.
+pub fn display_profile_of(v: &Value) -> Option<Vec<u8>> {
+  let data = v.get("data")?.as_str()?;
+  if data.len() > MAX_ICC_BYTES * 4 / 3 + 4 {
+    return None;
+  }
+  let bytes = data_encoding::BASE64.decode(data.as_bytes()).ok()?;
+  let declared = u32::from_be_bytes(bytes.get(0..4)?.try_into().ok()?) as usize;
+  (bytes.len() >= 128 && bytes.len() <= MAX_ICC_BYTES && &bytes[36..40] == b"acsp" && declared >= 128 && declared <= bytes.len()).then_some(bytes)
 }
 
 pub fn sanitize_profile(p: &mut Profile) {
@@ -469,6 +517,44 @@ pub fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn icc(len: usize, declared: u32) -> Vec<u8> {
+    let mut b = vec![0u8; len];
+    b[0..4].copy_from_slice(&declared.to_be_bytes());
+    b[36..40].copy_from_slice(b"acsp");
+    b
+  }
+
+  #[test]
+  fn sanitize_keeps_fonts_and_an_icc_profile_only_when_valid() {
+    let good = data_encoding::BASE64.encode(&icc(200, 200));
+    let mut s = ProfileSettings {
+      fingerprint_options: serde_json::json!({
+        "fonts": [" Roboto ", "roboto", "", "Noto\nSans", 3, "Ubuntu"],
+        "customFontsOnly": true,
+        "displayProfile": { "name": "x.icc", "data": good },
+      }),
+      ..Default::default()
+    };
+    sanitize(&mut s);
+    assert_eq!(s.fingerprint_options["fonts"], serde_json::json!(["Roboto", "Ubuntu"]));
+    assert_eq!(s.fingerprint_options["customFontsOnly"], true);
+    assert!(display_profile_of(&s.fingerprint_options["displayProfile"]).is_some());
+
+    for bad in [
+      data_encoding::BASE64.encode(b"not an icc profile at all"),
+      data_encoding::BASE64.encode(&icc(200, 400)),
+      data_encoding::BASE64.encode(&{ let mut b = icc(200, 200); b[36] = b'x'; b }),
+      "%%%".to_string(),
+    ] {
+      let mut s = ProfileSettings {
+        fingerprint_options: serde_json::json!({ "fonts": [], "customFontsOnly": true, "displayProfile": { "name": "x", "data": bad } }),
+        ..Default::default()
+      };
+      sanitize(&mut s);
+      assert_eq!(s.fingerprint_options, serde_json::json!({}), "{bad}");
+    }
+  }
 
   #[test]
   fn sanitize_repairs_bad_values() {

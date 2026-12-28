@@ -143,10 +143,16 @@ export interface FingerprintOptions {
   disableCoop?: boolean;
   /** Camouwolf: show where automation clicks. */
   showCursor?: boolean;
-  /** The profile's own browser switches. */
-  extraArgs?: string[];
-  /** The profile's own browser preferences. */
-  extraPrefs?: Record<string, unknown>;
+  /** The profile's own browser switches (null: cleared). */
+  extraArgs?: string[] | null;
+  /** The profile's own browser preferences (sent whole; null: cleared). */
+  extraPrefs?: Record<string, unknown> | null;
+  /** Camoucat: font families a page can find, beside its own (null: none). */
+  fonts?: string[] | null;
+  /** Report only `fonts`, without the identity's own. */
+  customFontsOnly?: boolean;
+  /** Camoucat: the display's ICC colour profile (null: the browser's own). */
+  displayProfile?: { name: string; data: string } | null;
 }
 
 export type RunState = "starting" | "running" | "unresponsive" | "closing";

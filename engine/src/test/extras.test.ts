@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extrasOf, firefoxPrefs } from "../extras.js";
+import { applyFonts, extrasOf, firefoxPrefs, fontsOf, iccBytes, iccOf } from "../extras.js";
 
 describe("a profile's own switches and prefs", () => {
   it("keeps harmless switches and drops what the app owns or what bypasses the proxy", () => {
@@ -69,5 +69,64 @@ describe("a profile's own switches and prefs", () => {
     const f = firefoxPrefs({ a: 1, b: "x", c: true, d: { e: 1 }, n: null });
     assert.deepEqual(f.prefs, { a: 1, b: "x", c: true });
     assert.deepEqual(f.dropped, ["d", "n"]);
+  });
+});
+
+function icc(len: number, declared = len): Uint8Array {
+  const b = new Uint8Array(len);
+  new DataView(b.buffer).setUint32(0, declared);
+  b.set([0x61, 0x63, 0x73, 0x70], 36);
+  return b;
+}
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+
+describe("fonts", () => {
+  it("reads the list, trimmed and each once", () => {
+    assert.deepEqual(fontsOf({ list: [" Roboto ", "roboto", "", 3, "Ubuntu"], only: true }), { list: ["Roboto", "Ubuntu"], only: true });
+    assert.equal(fontsOf({ list: [] }), null);
+    assert.equal(fontsOf(null), null);
+  });
+
+  it("adds Camoucat's fonts to the kept list rather than replacing it", () => {
+    const opts: Record<string, unknown> = { config: { fonts: ["Arial", "Tahoma"], "screen.width": 1 } };
+    assert.equal(applyFonts("camoucat", opts, { list: ["Roboto", "Arial"], only: false }), null);
+    assert.deepEqual(opts.config, { fonts: ["Arial", "Tahoma", "Roboto"], "screen.width": 1 });
+    assert.equal(opts.fonts, undefined);
+  });
+
+  it("leaves Camoucat's list alone when it is not known", () => {
+    const opts: Record<string, unknown> = { config: {} };
+    assert.match(applyFonts("camoucat", opts, { list: ["Roboto"], only: false }) ?? "", /next launch/);
+    assert.deepEqual(opts.config, {});
+  });
+
+  it("makes only these fonts Camoucat's list, without camoucore's custom_fonts_only", () => {
+    const only: Record<string, unknown> = { config: { fonts: ["Arial", "Tahoma"] } };
+    applyFonts("camoucat", only, { list: ["Calibri", "Arial"], only: true });
+    assert.deepEqual(only.config, { fonts: ["Calibri", "Arial"] });
+    assert.equal(only.fonts, undefined);
+    assert.equal(only.custom_fonts_only, undefined);
+  });
+
+  it("gives Camouwolf none", () => {
+    const wolf: Record<string, unknown> = { config: { a: 1 } };
+    assert.equal(applyFonts("camouwolf", wolf, { list: ["Roboto"], only: true }), null);
+    assert.deepEqual(wolf, { config: { a: 1 } });
+  });
+});
+
+describe("ICC profile", () => {
+  it("takes an ICC profile, cut to its declared size", () => {
+    assert.equal(iccOf(b64(icc(300)))?.length, 300);
+    assert.equal(iccOf(b64(icc(300, 200)))?.length, 200);
+  });
+
+  it("refuses what is not one", () => {
+    assert.equal(iccOf(b64(new Uint8Array(300))), null);
+    assert.equal(iccOf(b64(icc(300, 400))), null);
+    assert.equal(iccOf(b64(icc(100))), null);
+    assert.equal(iccOf("%%%"), null);
+    assert.equal(iccOf(""), null);
+    assert.equal(iccBytes(icc(600 * 1024)), null);
   });
 });
