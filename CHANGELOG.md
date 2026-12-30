@@ -28,6 +28,8 @@ Sửa 71 lỗi tìm được khi chạy ứng dụng thật với trình duyệt
 - API: "đã đóng" nghĩa là đã đóng hẳn, lỗi trả mã HTTP đúng, token thông báo được mã hóa.
 - Danh sách bỏ qua proxy của Camoucat so khớp đúng; không tự tải GeoIP khi đã tắt; sai mật khẩu proxy báo đúng lỗi; nhập được proxy IPv6.
 - Chế độ portable giữ dữ liệu trình duyệt, cửa sổ và giao diện trong thư mục data/.
+- Mục Nâng cao của profile báo cả những pref ứng dụng tự đặt theo cài đặt của nó (nơi lưu và hỏi khi tải file, chặn vị trí, trình quản lý mật khẩu), thay vì lặng lẽ ghi đè.
+- Profile Camoucat tạo bằng bản đầu tiên (chưa lưu danh sách font) nhận danh sách font ở lần mở đầu, nên ô Font thêm có tác dụng ngay.
 - Xóa hết tham số dòng lệnh hoặc bớt pref riêng trong form rồi lưu giờ có tác dụng; trước đây giá trị cũ vẫn được giữ và vẫn áp dụng khi mở profile.
 - Kiểm tra proxy không còn chờ mãi khi proxy SOCKS5 nhận kết nối nhưng không trả lời yêu cầu UDP: bỏ cuộc sau thời gian chờ và báo lỗi.
 

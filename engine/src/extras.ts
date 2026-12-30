@@ -1,7 +1,8 @@
 /**
  * A profile's own browser switches and preferences (Profile › Advanced).
  * What would undo the app's proxy, WebRTC guard, data folder or DevTools
- * port is dropped, and the launch logs what it dropped.
+ * port, and the prefs the app sets from its own settings, are dropped: the
+ * form lists them and the launch logs them.
  */
 
 /** Switches the app sets itself, or that would send traffic around the proxy. */
@@ -19,6 +20,28 @@ const BLOCKED_ARG = [
   /^-{1,2}load-extension/i,
   /^-{1,2}disable-extensions-except/i,
 ];
+
+/** Preferences the app sets from its own settings at every launch
+ * (launch.prefsFor, logins.managerPrefs), which would override the profile's:
+ * the download folder and prompt, blocked location, the password manager,
+ * and Camoucat's canvas randomization (PLAN 37). */
+const APP_PREFS = new Set([
+  "credentials_enable_service",
+  "profile.password_manager_enabled",
+  "download.default_directory",
+  "savefile.default_directory",
+  "download.prompt_for_download",
+  "profile.default_content_setting_values.geolocation",
+  "signon.rememberSignons",
+  "signon.autofillForms",
+  "browser.download.useDownloadDir",
+  "browser.download.always_ask_before_handling_new_types",
+  "browser.download.dir",
+  "browser.download.folderList",
+  "permissions.default.geo",
+  "privacy.baselineFingerprintingProtection.overrides",
+  "privacy.fingerprintingProtection.overrides",
+]);
 
 /** Preferences that steer the proxy, DNS or WebRTC: the app's own. */
 const BLOCKED_PREF = [
@@ -42,7 +65,7 @@ function argOk(a: string): boolean {
 }
 
 function prefOk(k: string): boolean {
-  return !BLOCKED_PREF.some((re) => re.test(k));
+  return !APP_PREFS.has(k) && !BLOCKED_PREF.some((re) => re.test(k));
 }
 
 /** The switches and preferences a launch may add, and what it leaves out. */
@@ -134,7 +157,9 @@ export function applyFonts(engine: string, opts: Record<string, unknown>, choice
     return null;
   }
   const base = Array.isArray(config.fonts) ? (config.fonts as unknown[]).filter((f): f is string => typeof f === "string") : null;
-  if (!base) return "the profile's own font list is not known yet; the added fonts apply from the next launch";
+  // fingerprint.ensureIdentity gives every Camoucat identity its list; a
+  // guard, should camoucore ever draw none.
+  if (!base) return "the profile has no font list of its own; the added fonts are left out";
   const have = new Set(base);
   opts.config = { ...config, fonts: [...base, ...choice.list.filter((f) => !have.has(f))] };
   return null;

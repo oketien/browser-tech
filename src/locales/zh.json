@@ -741,7 +741,7 @@
       "showCursor": "显示自动化的点击位置",
       "showCursorHint": "脚本或助手每次点击都会在窗口和截图中显示一个圆圈。网页无法读取。",
       "advanced": "高级",
-      "advancedHint": "浏览器自身的开关和首选项。控制代理、DNS、WebRTC、数据文件夹或调试端口的项由应用管理，会被忽略。",
+      "advancedHint": "浏览器自身的开关和首选项。控制代理、DNS、WebRTC、数据文件夹、调试端口、下载、位置或密码管理器的项由应用管理，会被忽略。",
       "extraArgs": "命令行开关",
       "extraArgsHint": "每行一个，以 - 开头。",
       "extraPrefs": "浏览器首选项 (prefs)",

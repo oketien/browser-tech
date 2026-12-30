@@ -533,12 +533,16 @@ function writeRecord(file: string, raw: Record<string, any>): number {
 /**
  * fingerprint.json with its identity resolved for this build: a profile drawn
  * before identities were kept (or on a computer with no build installed) gets
- * one now, from what camoucore makes of its record here, and keeps it.
+ * one now, from what camoucore makes of its record here, and keeps it. A
+ * Camoucat identity kept before its font list was (0.1.0's first builds) gets
+ * the list camoucore draws for it, its other keys kept as they are: added
+ * fonts (extras.applyFonts) go onto that list.
  */
 export async function ensureIdentity(engine: string, file: string, executable: string, s: IdentitySettings): Promise<Record<string, any>> {
   const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, any>;
-  if (splitRecord(raw).identity) return raw;
-  const identity = await resolveIdentity(engine, raw, executable, s);
+  const kept = splitRecord(raw).identity;
+  if (kept && (engine !== "camoucat" || Array.isArray(kept.config.fonts))) return raw;
+  const identity = await resolveIdentity(engine, raw, executable, s, kept ? { kept } : {});
   const next = { ...raw, [IDENTITY_KEY]: identity };
   writeRecord(file, next);
   return next;

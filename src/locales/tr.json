@@ -744,7 +744,7 @@
       "showCursor": "Otomasyonun tıkladığı yeri göster",
       "showCursorHint": "Bir betiğin veya asistanın her tıklaması pencerede ve ekran görüntülerinde bir halka gösterir. Sayfalar bunu okuyamaz.",
       "advanced": "Gelişmiş",
-      "advancedHint": "Tarayıcının kendi anahtarları ve tercihleri. Proxy, DNS, WebRTC, veri klasörü veya hata ayıklama bağlantı noktasını yöneten her şey uygulamanındır ve dışarıda bırakılır.",
+      "advancedHint": "Tarayıcının kendi anahtarları ve tercihleri. Proxy, DNS, WebRTC, veri klasörü, hata ayıklama bağlantı noktası, indirmeler, konum veya parola yöneticisini yöneten her şey uygulamanındır ve dışarıda bırakılır.",
       "extraArgs": "Komut satırı anahtarları",
       "extraArgsHint": "Her satıra bir anahtar, - ile başlayarak.",
       "extraPrefs": "Tarayıcı tercihleri (prefs)",

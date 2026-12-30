@@ -747,7 +747,7 @@
       "showCursor": "Mostrar onde a automação clica",
       "showCursorHint": "Cada clique de um script ou do assistente mostra um círculo, na janela e nas capturas de tela. As páginas não conseguem ler.",
       "advanced": "Avançado",
-      "advancedHint": "Parâmetros e preferências próprios do navegador. O que controla o proxy, DNS, WebRTC, a pasta de dados ou a porta de depuração é gerido pelo app e fica de fora.",
+      "advancedHint": "Parâmetros e preferências próprios do navegador. O que controla o proxy, DNS, WebRTC, a pasta de dados, a porta de depuração, os downloads, a localização ou o gerenciador de senhas é gerido pelo app e fica de fora.",
       "extraArgs": "Parâmetros de linha de comando",
       "extraArgsHint": "Um parâmetro por linha, começando com -.",
       "extraPrefs": "Preferências do navegador (prefs)",

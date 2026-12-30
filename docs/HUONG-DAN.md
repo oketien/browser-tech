@@ -693,7 +693,7 @@ Cuối thẻ **Riêng tư** có mục **Nâng cao**, dành cho người thành t
 - **Tham số dòng lệnh**: mỗi dòng một tham số, bắt đầu bằng dấu `-`, ví dụ `--force-dark-mode` (Camouwolf) hoặc `-purgecaches` (Camoucat). Dòng không bắt đầu bằng `-` bị bỏ qua.
 - **Tùy chọn trình duyệt (prefs)**: một đối tượng JSON. Với Camoucat là các pref của Firefox (giống `about:config`), ví dụ `{"ui.systemUsesDarkTheme": 1}`; giá trị phải là chữ, số hoặc đúng/sai. Với Camouwolf là các khóa của file Preferences của Chromium, viết dạng có dấu chấm.
 
-Ứng dụng tự quản lý proxy, DNS, WebRTC, thư mục dữ liệu, cổng gỡ lỗi, chế độ chạy ẩn và việc nạp extension, nên tham số hay pref đụng tới những thứ này bị bỏ qua khi mở profile; dưới ô hiện dòng "Sẽ bị bỏ qua khi mở:" kèm danh sách. Pref mà ứng dụng tự đặt (ví dụ nơi lưu file tải về, chặn vị trí) luôn theo cài đặt của ứng dụng.
+Ứng dụng tự quản lý proxy, DNS, WebRTC, thư mục dữ liệu, cổng gỡ lỗi, chế độ chạy ẩn và việc nạp extension, nên tham số hay pref đụng tới những thứ này bị bỏ qua khi mở profile. Pref mà ứng dụng tự đặt theo cài đặt của nó (nơi lưu và hỏi khi tải file, chặn vị trí, trình quản lý mật khẩu, nhiễu canvas của Camoucat) cũng bị bỏ qua: hãy đổi những thứ này ở cài đặt của profile hoặc của ứng dụng. Dưới ô hiện dòng "Sẽ bị bỏ qua khi mở:" kèm danh sách những mục bị bỏ qua.
 
 Thay đổi có hiệu lực từ lần mở sau. Xóa hết nội dung ô rồi **Lưu** là gỡ hết. Với Camoucat, xóa một pref khỏi ô không đưa pref đó về giá trị cũ trong profile.
 

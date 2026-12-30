@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { applyFonts, extrasOf, firefoxPrefs, fontsOf, iccBytes, iccOf } from "../extras.js";
+import * as launch from "../launch.js";
 
 describe("a profile's own switches and prefs", () => {
   it("keeps harmless switches and drops what the app owns or what bypasses the proxy", () => {
@@ -61,6 +62,17 @@ describe("a profile's own switches and prefs", () => {
     assert.deepEqual(e.dropped.sort(), ["media.peerconnection.enabled", "network.proxy.type", "network.trr.mode", "proxy.mode", "webrtc.ip_handling_policy"]);
   });
 
+  it("drops and lists every pref the app sets from its own settings", () => {
+    for (const engine of ["camouwolf", "camoucat"] as const) {
+      const own = launch.prefsFor(engine, { geolocation: "block", askDownload: true, doh: "https://dns.example/dns-query" }, "/tmp/downloads");
+      const keys = [...Object.keys(own), "signon.autofillForms"];
+      const e = extrasOf(null, Object.fromEntries(keys.map((k) => [k, 1])));
+      assert.deepEqual(e.prefs, {}, engine);
+      assert.deepEqual(e.dropped.sort(), [...keys].sort(), engine);
+    }
+    assert.deepEqual(extrasOf(null, { "browser.download.start_downloads_in_tmp_dir": true }).dropped, []);
+  });
+
   it("ignores anything but a list and an object", () => {
     assert.deepEqual(extrasOf("--lang=fr", ["a"]), { args: [], prefs: {}, dropped: [] });
   });
@@ -96,7 +108,7 @@ describe("fonts", () => {
 
   it("leaves Camoucat's list alone when it is not known", () => {
     const opts: Record<string, unknown> = { config: {} };
-    assert.match(applyFonts("camoucat", opts, { list: ["Roboto"], only: false }) ?? "", /next launch/);
+    assert.match(applyFonts("camoucat", opts, { list: ["Roboto"], only: false }) ?? "", /left out/);
     assert.deepEqual(opts.config, {});
   });
 

@@ -744,7 +744,7 @@
       "showCursor": "Klicks der Automatisierung anzeigen",
       "showCursorHint": "Jeder Klick eines Skripts oder des Assistenten zeigt einen Kreis, im Fenster und auf Screenshots. Seiten können ihn nicht lesen.",
       "advanced": "Erweitert",
-      "advancedHint": "Eigene Schalter und Einstellungen des Browsers. Alles, was Proxy, DNS, WebRTC, den Datenordner oder den Debug-Port steuert, verwaltet die App und wird ausgelassen.",
+      "advancedHint": "Eigene Schalter und Einstellungen des Browsers. Alles, was Proxy, DNS, WebRTC, den Datenordner, den Debug-Port, Downloads, den Standort oder den Passwortmanager steuert, verwaltet die App und wird ausgelassen.",
       "extraArgs": "Befehlszeilenschalter",
       "extraArgsHint": "Ein Schalter pro Zeile, beginnend mit -.",
       "extraPrefs": "Browsereinstellungen (Prefs)",

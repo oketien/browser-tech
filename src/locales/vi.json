@@ -739,7 +739,7 @@
       "showCursor": "Hiện vị trí click của tự động hóa",
       "showCursorHint": "Mỗi lần kịch bản hay trợ lý bấm chuột sẽ hiện một vòng tròn, thấy được trong cửa sổ và ảnh chụp. Trang web không đọc được.",
       "advanced": "Nâng cao",
-      "advancedHint": "Tham số và tùy chọn riêng của trình duyệt. Các mục điều khiển proxy, DNS, WebRTC, thư mục dữ liệu hay cổng gỡ lỗi do ứng dụng quản lý nên sẽ bị bỏ qua.",
+      "advancedHint": "Tham số và tùy chọn riêng của trình duyệt. Các mục điều khiển proxy, DNS, WebRTC, thư mục dữ liệu, cổng gỡ lỗi, tải file, vị trí hay trình quản lý mật khẩu do ứng dụng quản lý nên sẽ bị bỏ qua.",
       "extraArgs": "Tham số dòng lệnh",
       "extraArgsHint": "Mỗi dòng một tham số, bắt đầu bằng dấu -.",
       "extraPrefs": "Tùy chọn trình duyệt (prefs)",

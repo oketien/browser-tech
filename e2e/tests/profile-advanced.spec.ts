@@ -35,9 +35,9 @@ test("saves the new switches and the profile's own switches and prefs", async ({
   await args.fill("-purgecaches\n--proxy-server=1.2.3.4\n");
   await args.blur();
   const prefs = dialog.getByRole("textbox", { name: "Tùy chọn trình duyệt (prefs)" });
-  await prefs.fill('{"ui.systemUsesDarkTheme": 1, "network.proxy.type": 0, "x": {"y": 1}}');
+  await prefs.fill('{"ui.systemUsesDarkTheme": 1, "network.proxy.type": 0, "browser.download.dir": "/tmp", "x": {"y": 1}}');
   await prefs.blur();
-  await expect(dialog.getByTestId("extras-ignored")).toHaveText(/--proxy-server=1\.2\.3\.4, network\.proxy\.type, x/);
+  await expect(dialog.getByTestId("extras-ignored")).toHaveText(/--proxy-server=1\.2\.3\.4, network\.proxy\.type, browser\.download\.dir, x/);
 
   await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -49,7 +49,7 @@ test("saves the new switches and the profile's own switches and prefs", async ({
         addonTabs: false,
         disableCoop: true,
         extraArgs: ["-purgecaches", "--proxy-server=1.2.3.4"],
-        extraPrefs: { "ui.systemUsesDarkTheme": 1, "network.proxy.type": 0, x: { y: 1 } },
+        extraPrefs: { "ui.systemUsesDarkTheme": 1, "network.proxy.type": 0, "browser.download.dir": "/tmp", x: { y: 1 } },
       },
     },
   });

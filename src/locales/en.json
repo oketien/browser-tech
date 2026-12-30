@@ -744,7 +744,7 @@
       "showCursor": "Show where automation clicks",
       "showCursorHint": "Each click a script or the assistant makes shows a ripple, in the window and in screenshots. Pages cannot read it.",
       "advanced": "Advanced",
-      "advancedHint": "The browser's own switches and preferences. Anything that controls the proxy, DNS, WebRTC, the data folder or the debugging port is managed by the app and is left out.",
+      "advancedHint": "The browser's own switches and preferences. Anything that controls the proxy, DNS, WebRTC, the data folder, the debugging port, downloads, location or the password manager is managed by the app and is left out.",
       "extraArgs": "Command-line switches",
       "extraArgsHint": "One switch per line, starting with -.",
       "extraPrefs": "Browser preferences (prefs)",

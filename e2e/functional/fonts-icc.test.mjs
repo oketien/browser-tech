@@ -3,11 +3,14 @@
 // - added fonts (shipped for the identity's OS, not drawn for it) reach the
 //   page beside the drawn ones; this computer's own fonts never do
 // - only these fonts: the page finds those alone
+// - a profile kept without its font list gets one at its first launch, with
+//   the added fonts on it
 // - the ICC file picked reaches Firefox's display profile pref, byte for byte
 
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { startApp, webServer } from "./harness.mjs";
 import { hostFonts, launchConfig, probe, probeRoutes, startAppRetry } from "./fingerprint-helpers.mjs";
@@ -83,6 +86,26 @@ describe("fonts camoucat", () => {
     assert.ok(c.extra.slice(0, 2).some((f) => c.only.fonts[f]), JSON.stringify(c.only.fonts));
     for (const f of [...c.extra.slice(2), ...c.drawnSome]) assert.equal(c.only.fonts[f], false, f);
     assert.notEqual(c.only.config?.prefs?.["gfx.bundled-fonts.activate"], 0, "the bundled fonts stay on");
+  });
+
+  it("a profile kept without its font list (0.1.0's first builds) gets one, with the added fonts, at its first launch", { timeout: 200_000 }, async () => {
+    assert.ok(c.extra, "opened");
+    const p = await app.createProfile({ engine: "camoucat", os: "windows", fingerprintOptions: { fonts: c.extra } });
+    const file = path.join(app.data, "profiles", p.id, "fingerprint.json");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.ok(raw["$identity"]?.config, "an identity is kept");
+    const screen = raw["$identity"].config["screen.width"];
+    delete raw["$identity"].config.fonts;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const common = ["Segoe UI", "Arial", "Calibri"];
+    const v = await visit(p.id, "old", [...c.extra, ...common]);
+    assert.deepEqual(c.extra.filter((f) => !v.fonts[f]), [], JSON.stringify(v.fonts));
+    const kept = JSON.parse(fs.readFileSync(file, "utf8"))["$identity"].config;
+    assert.ok(Array.isArray(kept.fonts) && kept.fonts.length > 20, "the drawn list is kept now");
+    const drawn = common.filter((f) => kept.fonts.includes(f));
+    assert.ok(drawn.length, "a common font drawn");
+    assert.deepEqual(drawn.filter((f) => !v.fonts[f]), [], "drawn fonts too, not the added ones alone");
+    assert.equal(kept["screen.width"], screen, "the rest of the identity stays");
   });
 
   it("a Camouwolf profile's fonts are not used", { timeout: 200_000 }, async () => {

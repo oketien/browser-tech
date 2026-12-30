@@ -747,7 +747,7 @@
       "showCursor": "Montrer où l'automatisation clique",
       "showCursorHint": "Chaque clic d'un script ou de l'assistant affiche un cercle, dans la fenêtre et sur les captures. Les pages ne peuvent pas le lire.",
       "advanced": "Avancé",
-      "advancedHint": "Options et préférences propres au navigateur. Ce qui contrôle le proxy, le DNS, WebRTC, le dossier de données ou le port de débogage est géré par l'application et ignoré.",
+      "advancedHint": "Options et préférences propres au navigateur. Ce qui contrôle le proxy, le DNS, WebRTC, le dossier de données, le port de débogage, les téléchargements, la localisation ou le gestionnaire de mots de passe est géré par l'application et ignoré.",
       "extraArgs": "Options de ligne de commande",
       "extraArgsHint": "Une option par ligne, commençant par -.",
       "extraPrefs": "Préférences du navigateur (prefs)",
