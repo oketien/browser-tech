@@ -20,7 +20,7 @@ Cách đọc tài liệu:
 4. [Profile](#4-profile)
    - [Tạo profile đầu tiên](#tạo-profile-đầu-tiên) · [Các thẻ trong form profile](#các-thẻ-trong-form-profile) · [Tạo nhiều profile cùng lúc](#tạo-nhiều-profile-cùng-lúc) · [Dùng mẫu profile](#dùng-mẫu-profile) · [Sửa, đổi tên và đổi nhân](#sửa-đổi-tên-và-đổi-nhân) · [Sửa hàng loạt](#sửa-hàng-loạt) · [Nhân bản profile](#nhân-bản-profile) · [Nhóm, trạng thái, thẻ, ghim và ghi chú](#nhóm-trạng-thái-thẻ-ghim-và-ghi-chú) · [Tìm, lọc, sắp xếp và chọn cột](#tìm-lọc-sắp-xếp-và-chọn-cột) · [Mở, đóng và buộc dừng](#mở-đóng-và-buộc-dừng) · [Mở nhiều profile một lúc](#mở-nhiều-profile-một-lúc) · [Theo dõi profile đang chạy](#theo-dõi-profile-đang-chạy) · [Lịch sử hoạt động](#lịch-sử-hoạt-động) · [Thùng rác](#thùng-rác) · [Khóa profile bằng mật khẩu](#khóa-profile-bằng-mật-khẩu) · [Mã 2FA](#mã-2fa) · [Profile tạm và xóa dữ liệu khi đóng](#profile-tạm-và-xóa-dữ-liệu-khi-đóng) · [Bookmark dùng chung cho cả nhóm](#bookmark-dùng-chung-cho-cả-nhóm) · [Xuất và nhập profile](#xuất-và-nhập-profile) · [Sao lưu và khôi phục toàn bộ](#sao-lưu-và-khôi-phục-toàn-bộ) · [Nhập từ trình duyệt hoặc công cụ khác](#nhập-từ-trình-duyệt-hoặc-công-cụ-khác)
 5. [Vân tay](#5-vân-tay)
-   - [Vân tay là gì](#vân-tay-là-gì) · [Chọn hệ điều hành giả lập](#chọn-hệ-điều-hành-giả-lập) · [Màn hình, CPU và nguồn vân tay](#màn-hình-cpu-và-nguồn-vân-tay) · [Đặt tay từng thông số](#đặt-tay-từng-thông-số) · [Kiểm tra vân tay](#kiểm-tra-vân-tay) · [Tạo vân tay mới và giữ lại một phần](#tạo-vân-tay-mới-và-giữ-lại-một-phần) · [Các tùy chọn riêng tư](#các-tùy-chọn-riêng-tư)
+   - [Vân tay là gì](#vân-tay-là-gì) · [Chọn hệ điều hành giả lập](#chọn-hệ-điều-hành-giả-lập) · [Màn hình, CPU và nguồn vân tay](#màn-hình-cpu-và-nguồn-vân-tay) · [Chọn GPU, font và profile màu](#chọn-gpu-font-và-profile-màu) · [Đặt tay từng thông số](#đặt-tay-từng-thông-số) · [Kiểm tra vân tay](#kiểm-tra-vân-tay) · [Tạo vân tay mới và giữ lại một phần](#tạo-vân-tay-mới-và-giữ-lại-một-phần) · [Các tùy chọn riêng tư](#các-tùy-chọn-riêng-tư) · [Tham số và tùy chọn nâng cao](#tham-số-và-tùy-chọn-nâng-cao)
 6. [Proxy và VPN](#6-proxy-và-vpn)
    - [Các loại proxy và VPN được hỗ trợ](#các-loại-proxy-và-vpn-được-hỗ-trợ) · [Gắn proxy cho một profile](#gắn-proxy-cho-một-profile) · [Nhập danh sách proxy](#nhập-danh-sách-proxy) · [Kiểm tra proxy](#kiểm-tra-proxy) · [Gán proxy cho nhiều profile](#gán-proxy-cho-nhiều-profile) · [Xoay IP](#xoay-ip) · [Xuất danh sách proxy](#xuất-danh-sách-proxy) · [Múi giờ, ngôn ngữ và vị trí theo proxy](#múi-giờ-ngôn-ngữ-và-vị-trí-theo-proxy) · [Tránh lộ IP thật](#tránh-lộ-ip-thật) · [Chặn mở profile khi không có proxy](#chặn-mở-profile-khi-không-có-proxy)
 7. [Extension](#7-extension)
@@ -226,7 +226,7 @@ Phím tắt phải có Ctrl (⌘ trên macOS) hoặc Alt đi kèm; riêng F1 đ�
 **Cài đặt** → **Giao diện**:
 
 - **Chế độ màu**: **Theo hệ thống**, **Sáng** hoặc **Tối**. Đổi nhanh bằng Ctrl+Shift+L.
-- **Màu chủ đạo**: chọn một màu có sẵn hoặc tự chọn màu.
+- **Màu chủ đạo**: chọn một màu có sẵn hoặc tự chọn màu. Mặc định là màu xanh dương.
 - **Cỡ giao diện**: từ 80% đến 140%. Phím nhanh: Ctrl+= (to hơn), Ctrl+- (nhỏ hơn), Ctrl+0 (về mặc định).
 
 ### Đổi ngôn ngữ
@@ -290,9 +290,9 @@ Mọi lựa chọn đều sửa lại được sau ([Sửa, đổi tên và đ�
 | **Chung** | **Tên**, **Số lượng**, **Nhân trình duyệt**, **Phiên bản** (để mặc định thì luôn dùng bản mặc định của nhân), **Nhóm**, **Trạng thái**, **Thẻ** (gõ rồi nhấn Enter), **Dùng mẫu** |
 | **Proxy** | Không dùng proxy, chọn proxy đã lưu hoặc nhập tay; danh sách đi thẳng không qua proxy; xoay IP; chứng chỉ CA |
 | **Vị trí và ngôn ngữ** | **Ngôn ngữ**, **Múi giờ**, **Vị trí**: **Tự động** (theo IP ra mỗi lần mở, cần GeoIP), **Tự đặt**, hoặc **Chặn** (riêng vị trí) |
-| **Vân tay** | Hệ điều hành giả lập, màn hình, CPU, nguồn vân tay, giữ khi tạo lại, đặt tay thông số, kiểm tra vân tay |
+| **Vân tay** | Hệ điều hành giả lập, màn hình, CPU, nguồn vân tay, GPU, giữ khi tạo lại, font thêm và profile màu (chỉ Camoucat), đặt tay thông số, kiểm tra vân tay |
 | **Trang khởi động** | **Trang mở khi khởi động**, mỗi dòng một địa chỉ |
-| **Riêng tư** | Chặn WebRTC, chặn ảnh, tắt WebGL, nhiễu canvas, chặn quảng cáo, DNS qua HTTPS, **Profile tạm**, **Xóa khi đóng**… |
+| **Riêng tư** | Chặn WebRTC, chặn ảnh, tắt WebGL, nhiễu canvas, chặn quảng cáo, DNS qua HTTPS, cho extension mở tab, mục **Nâng cao** (tham số dòng lệnh, pref), **Profile tạm**, **Xóa khi đóng**… |
 | **Extension** | Tích chọn extension trong kho cho riêng profile này |
 | **Mật khẩu** | Chỉ có khi tạo mới: đặt mật khẩu khóa profile |
 | **Ghi chú** | Ghi chú có định dạng: đậm, tiêu đề, danh sách, danh sách việc, liên kết… |
@@ -521,10 +521,9 @@ Nhập:
 3. Tích các profile muốn nhập, chọn **Đưa vào nhóm** hoặc **Giữ nhóm như trong file**.
 4. Bấm nút "Nhập N profile".
 
-Lưu ý ở bản 0.1.0:
+Profile vừa nhập dùng được ngay, không cần khởi động lại ứng dụng.
 
-- File do bản cũ (trước khi sửa lỗi này) xuất ra giữ ghi chú, tài khoản proxy, cấu hình VPN và khóa 2FA của profile không đặt mật khẩu ở dạng mã hóa bằng két của máy đã xuất (xem [Két mã hóa](#két-mã-hóa)). Nhập trên chính máy đó thì vẫn đọc được; trên máy khác, ứng dụng báo rõ profile nào thiếu gì, hãy nhập lại các giá trị đó. Xuất lại bằng bản mới thì không còn vấn đề này.
-- Sau khi nhập hoặc khôi phục, nên khởi động lại ứng dụng trước khi mở các profile vừa nhập.
+Lưu ý với file do bản cũ của ứng dụng xuất ra: các bản đầu giữ ghi chú, tài khoản proxy, cấu hình VPN và khóa 2FA của profile không đặt mật khẩu ở dạng mã hóa bằng két của máy đã xuất (xem [Két mã hóa](#két-mã-hóa)). Nhập trên chính máy đó thì vẫn đọc được; trên máy khác, ứng dụng báo rõ profile nào thiếu gì, hãy nhập lại các giá trị đó. Xuất lại bằng bản hiện tại thì không còn vấn đề này.
 
 ### Sao lưu và khôi phục toàn bộ
 
@@ -538,12 +537,12 @@ Bản sao lưu gồm mọi profile (cả trong thùng rác) kèm ghi chú, tài 
 
 Khôi phục:
 
-1. **Cài đặt** → **Profile, sao lưu và khôi phục** → **Khôi phục bản sao lưu** → **Khôi phục…** → **Chọn file…**.
+1. Đóng mọi profile đang mở (ứng dụng không khôi phục khi còn profile chạy). **Cài đặt** → **Profile, sao lưu và khôi phục** → **Khôi phục bản sao lưu** → **Khôi phục…** → **Chọn file…**.
 2. Nhập mật khẩu nếu có. Ứng dụng hiện tóm tắt bản sao lưu.
 3. Chọn cách khôi phục:
    - **Gộp: thêm những gì chưa có**: profile, proxy, extension, kịch bản, bảng, lịch chạy và robot hiện có được giữ nguyên; chỉ thêm những mục chưa có.
    - **Thay thế: dùng đúng như bản sao lưu**: các profile hiện tại và các kho có trong bản sao lưu được chuyển sang một thư mục riêng trong dữ liệu ứng dụng (không bị xóa), rồi bản sao lưu được nạp vào.
-4. Tích **Khôi phục cả cài đặt** nếu muốn, rồi bấm **Khôi phục…**.
+4. Tích **Khôi phục cả cài đặt** nếu muốn, rồi bấm **Khôi phục…**. Khôi phục xong là dùng được ngay, không cần khởi động lại ứng dụng.
 
 ### Nhập từ trình duyệt hoặc công cụ khác
 
@@ -601,18 +600,41 @@ Lựa chọn không giả được trên máy này có ghi "máy này không gi�
 
 ### Màn hình, CPU và nguồn vân tay
 
-- **Màn hình**: giới hạn độ phân giải khi tạo vân tay (**Rộng tối thiểu**, **Rộng tối đa**, **Cao tối thiểu**, **Cao tối đa**). Để trống là tùy ý.
+- **Màn hình**: giới hạn độ phân giải khi tạo vân tay (**Rộng tối thiểu**, **Rộng tối đa**, **Cao tối thiểu**, **Cao tối đa**). Để trống là tùy ý. Không có máy mẫu nào nằm trong giới hạn thì vân tay không được tạo; màn hình lớn hơn màn hình của máy này được thu nhỏ cho vừa.
 - **CPU**: hãng CPU mà vân tay khai báo: **Tùy ý**, Intel, AMD, Apple (cho macOS) hoặc Qualcomm (cho Windows trên chip ARM).
 - **Số nhân CPU** (chỉ Camouwolf): vân tay sẽ báo đúng số nhân này.
 - **Nguồn vân tay** (chỉ Camoucat): **Sinh ngẫu nhiên** (vô số máy khác nhau) hoặc **Máy thật** (lấy từ bộ vài trăm cấu hình máy thật có sẵn: Windows, macOS, Linux). Với **Máy thật**, chọn **Máy thật bất kỳ** hoặc một máy cụ thể trong danh sách (hệ điều hành, card đồ họa, màn hình, số nhân CPU).
 
 Camouwolf chỉ có vân tay sinh ngẫu nhiên, không có bộ máy thật.
 
+### Chọn GPU, font và profile màu
+
+Thẻ **Vân tay** có thêm các ô sau.
+
+**GPU**: chọn card đồ họa mà vân tay khai báo.
+
+- Chỉ có khi vân tay sinh ngẫu nhiên (Camouwolf, hoặc Camoucat với **Nguồn vân tay** là **Sinh ngẫu nhiên**) và đã chọn một **Hệ điều hành giả lập** cụ thể. Chưa chọn hệ điều hành thì ô ghi "Chọn một hệ điều hành để chọn GPU."
+- Danh sách lấy từ các card đồ họa đã ghi nhận trên máy thật, cho đúng nhân và hệ điều hành đó (dòng "GPU có sẵn" cho biết có bao nhiêu). **Ngẫu nhiên** để ứng dụng tự chọn.
+- Vân tay được tạo từ một máy có card này: WebGL, canvas và phần cứng đi kèm khớp với nhau. Trang web thấy đúng card đã chọn.
+- GPU chỉ áp dụng khi tạo hoặc tạo lại vân tay. Với profile có sẵn: chọn GPU, bấm **Lưu**, rồi **Tạo vân tay mới**. Khi đã chọn GPU, tạo lại vân tay luôn dùng card này, kể cả khi tích **Card đồ họa (WebGL)** ở **Giữ khi tạo lại**.
+
+**Font thêm** (chỉ Camoucat): mỗi dòng một tên font, được thêm vào các font của profile.
+
+- Trang web chỉ thấy font mà Camoucat có sẵn cho hệ điều hành giả lập. Font cài trên máy bạn không bao giờ lộ ra, nên tên font Camoucat không có sẽ không hiện với trang web.
+- Tích **Chỉ dùng các font này** để profile chỉ báo các font trong danh sách. Rất ít máy thật có ít font như vậy, nên profile có thể bị chú ý; chỉ dùng khi biết mình cần gì.
+- Camouwolf không có ô này: Camouwolf luôn dùng mọi font đi kèm của nó, dù danh sách nói gì.
+
+**Profile màu màn hình (ICC)** (chỉ Camoucat): bấm **Chọn file** rồi chọn file `.icc` hoặc `.icm`, ví dụ lấy từ một máy thật, để ảnh có quản lý màu hiển thị như trên máy đó.
+
+- File tối đa 512 KB và phải là profile màu ICC thật; không đúng thì ứng dụng báo ngay dưới ô.
+- File được lưu trong profile, nên vẫn dùng được khi bạn xóa hay dời file gốc.
+- **Đổi** để chọn file khác, **Bỏ** để gỡ. Không chọn file (ô ghi **Của máy này**) thì trình duyệt dùng profile màu của máy bạn.
+
 ### Đặt tay từng thông số
 
-**Đặt tay từng thông số** liệt kê những thông số mà bản trình duyệt đã cài đọc được: RAM, điểm cảm ứng, độ sâu màu, WebGL, font thêm, giọng đọc, bố cục bàn phím, pin, mạng, Client Hints… Ô để trống thì dùng giá trị trong vân tay ("Theo vân tay").
+**Đặt tay từng thông số** liệt kê những thông số mà bản trình duyệt đã cài đọc được: RAM, điểm cảm ứng, độ sâu màu, WebGL, font, giọng đọc, bố cục bàn phím, pin, mạng, Client Hints… Ô để trống thì dùng giá trị trong vân tay ("Theo vân tay"). Với profile Camoucat, font đặt ở ô **Font thêm** phía trên (xem [Chọn GPU, font và profile màu](#chọn-gpu-font-và-profile-màu)); ô font ở phần đặt tay chỉ hiện khi profile đã có danh sách font đặt tay từ trước, và danh sách đó thay hẳn danh sách font của vân tay.
 
-- Đổi riêng tên card đồ họa có thể làm các thông số WebGL khác không khớp. Nên tạo lại vân tay thay vì đặt tay.
+- Đổi riêng tên card đồ họa có thể làm các thông số WebGL khác không khớp. Muốn đổi card đồ họa, hãy chọn ở ô **GPU** rồi tạo lại vân tay thay vì đặt tay.
 - **Thông số khác (JSON)** dành cho người thành thạo: nhập khóa cấu hình của camoucore dạng JSON. Khóa mà bản trình duyệt không đọc sẽ bị báo và bỏ qua.
 
 ### Kiểm tra vân tay
@@ -650,16 +672,30 @@ Thẻ **Riêng tư** trong form profile:
 
 | Tùy chọn | Tác dụng | Gợi ý |
 |---|---|---|
-| **Chặn WebRTC UDP** | WebRTC chỉ đi qua TCP của proxy, không lộ IP thật qua UDP | Bật khi proxy không hỗ trợ UDP |
+| **Chặn WebRTC UDP** | Camouwolf: WebRTC chỉ đi qua TCP của proxy, không lộ IP thật qua UDP. Camoucat: tắt hẳn WebRTC | Camouwolf: bật khi proxy không hỗ trợ UDP. Camoucat có proxy thì WebRTC đã luôn tắt, không cần bật |
 | **Chặn ảnh** | Tải trang nhanh, tiết kiệm băng thông | Trang web có thể nhận ra |
 | **Tắt WebGL** | Tắt đồ họa 3D | Rất ít trình duyệt thật tắt WebGL, dễ bị chú ý |
-| **Nhiễu canvas** | **Tự động**, **Bật** hoặc **Tắt** | Để **Tự động**: chỉ thêm nhiễu khi vân tay khác hệ điều hành hoặc card đồ họa của máy này |
+| **Nhiễu canvas** | **Tự động**, **Bật** hoặc **Tắt** | Để **Tự động**: chỉ thêm nhiễu khi vân tay khác hệ điều hành hoặc card đồ họa của máy này. Nhiễu của Camouwolf giữ nguyên cho mỗi profile; nhiễu của Camoucat đổi sau mỗi lần trang đọc canvas. Muốn canvas của profile Camoucat giả Windows hoặc macOS giữ nguyên, chọn **Tắt** |
 | **Chặn quảng cáo (uBlock Origin)** | Chặn quảng cáo, bật sẵn | Nhiều người dùng thật cũng cài |
 | **DNS qua HTTPS (DoH)** | Tra tên miền qua máy chủ DNS mã hóa riêng của profile: Cloudflare, Google, Quad9, AdGuard, Mullvad hoặc **Tự nhập…** | Khi có proxy, trang đi qua proxy dùng DNS của proxy |
-| **Thao tác giống người** | Chuột, bàn phím di chuyển và gõ như người thật | Chỉ có tác dụng khi chạy tự động hóa |
+| **Thao tác giống người** | Chuột, bàn phím di chuyển và gõ như người thật | Chỉ có tác dụng với tự động hóa của chính ứng dụng: kịch bản, Trợ lý AI và công cụ MCP. Script riêng của bạn nối qua API thì gửi thao tác đúng như script viết |
 | **Mở cổng CDP cho Puppeteer** | Mở cổng DevTools trên 127.0.0.1 (chỉ Camouwolf) | Chỉ bật khi cần Puppeteer; chương trình nào trên máy cũng gọi được cổng này |
 | **Hỏi nơi lưu khi tải file** | Hỏi nơi lưu mỗi lần tải | Tắt thì file nằm trong thư mục downloads riêng của profile |
 | **Dùng thông tin máy thật** | Không giả vân tay: trang web thấy đúng máy này (proxy vẫn áp dụng) | Các profile bật mục này trông giống hệt nhau và giống máy thật của bạn |
+| **Cho extension mở tab** | Trang chào, trang cài đặt hay cửa sổ ví của extension mở như ở trình duyệt thường. Bật sẵn | Tắt thì extension không tự mở được tab hay cửa sổ |
+| **Bỏ qua Cross-Origin-Opener-Policy** | Bấm được ô nằm trong khung của trang khác, như ô xác minh Cloudflare Turnstile, và giữ liên kết với cửa sổ bật lên. Tắt sẵn | Trang dùng COOP đọc được việc này: chỉ bật khi cần |
+| **Hiện vị trí click của tự động hóa** | Mỗi lần kịch bản hay Trợ lý AI bấm chuột hiện một vòng tròn, thấy được trong cửa sổ và ảnh chụp (chỉ Camouwolf) | Giúp xem lại kịch bản bấm vào đâu. Trang web không đọc được |
+
+### Tham số và tùy chọn nâng cao
+
+Cuối thẻ **Riêng tư** có mục **Nâng cao**, dành cho người thành thạo trình duyệt:
+
+- **Tham số dòng lệnh**: mỗi dòng một tham số, bắt đầu bằng dấu `-`, ví dụ `--force-dark-mode` (Camouwolf) hoặc `-purgecaches` (Camoucat). Dòng không bắt đầu bằng `-` bị bỏ qua.
+- **Tùy chọn trình duyệt (prefs)**: một đối tượng JSON. Với Camoucat là các pref của Firefox (giống `about:config`), ví dụ `{"ui.systemUsesDarkTheme": 1}`; giá trị phải là chữ, số hoặc đúng/sai. Với Camouwolf là các khóa của file Preferences của Chromium, viết dạng có dấu chấm.
+
+Ứng dụng tự quản lý proxy, DNS, WebRTC, thư mục dữ liệu, cổng gỡ lỗi, chế độ chạy ẩn và việc nạp extension, nên tham số hay pref đụng tới những thứ này bị bỏ qua khi mở profile; dưới ô hiện dòng "Sẽ bị bỏ qua khi mở:" kèm danh sách. Pref mà ứng dụng tự đặt (ví dụ nơi lưu file tải về, chặn vị trí) luôn theo cài đặt của ứng dụng.
+
+Thay đổi có hiệu lực từ lần mở sau. Xóa hết nội dung ô rồi **Lưu** là gỡ hết. Với Camoucat, xóa một pref khỏi ô không đưa pref đó về giá trị cũ trong profile.
 
 ## 6. Proxy và VPN
 
@@ -733,6 +769,8 @@ Trang **Proxy** là kho dùng chung cho mọi profile.
 
 Đặt tên cho proxy: thêm ` # ` và tên ở cuối dòng, ví dụ `user:pass@proxy.example:3128 # Shop A`.
 
+Proxy có địa chỉ IPv6: đặt địa chỉ trong ngoặc vuông, có hoặc không có tài khoản, ví dụ `http://[2001:db8::1]:8080`, `[2001:db8::1]:8080` hoặc `[2001:db8::1]:8080:user:pass`.
+
 Thêm từng proxy: **Thêm proxy** → chọn **Proxy**, **Link V2Ray/Xray** hoặc **WireGuard / AmneziaWG** → dán dòng proxy rồi bấm **Điền** (hoặc điền từng ô) → **Tên**, **Nhóm**, **Thẻ (cách nhau dấu phẩy)**, **Link đổi IP**, **Ghi chú** → **Kiểm tra** → **Lưu**.
 
 ### Kiểm tra proxy
@@ -782,6 +820,7 @@ Khi **Ngôn ngữ**, **Múi giờ** và **Vị trí** để **Tự động**, m�
 
 - Proxy không kết nối được thì profile không mở, chứ không tự chuyển sang mạng thật.
 - Proxy không có UDP (HTTP, AmneziaWG): WebRTC và HTTP/3 bị chặn như sau tường lửa. Có thể bật thêm **Chặn WebRTC UDP**.
+- Profile Camoucat có proxy luôn bị tắt WebRTC, vì bản Camoucat hiện tại gửi gói UDP của WebRTC đi thẳng, không qua proxy. Trang web thấy như trình duyệt không có WebRTC; gọi video trong trình duyệt sẽ không chạy. Cần WebRTC qua proxy thì dùng Camouwolf với proxy có UDP.
 - Các host trong **Không qua proxy với** đi thẳng bằng IP thật: chỉ thêm host bạn chắc chắn.
 - Extension có quyền đổi proxy hoặc WebRTC có thể đưa lưu lượng ra ngoài proxy ([Extension có thể làm lộ IP](#extension-có-thể-làm-lộ-ip)).
 - Bật **Dùng thông tin máy thật** thì vân tay là máy thật của bạn, dù vẫn đi qua proxy.
@@ -875,7 +914,7 @@ Tên miền có dấu chấm đầu (`.example.com`) thì gồm cả tên miền
 ### Nhập cookie
 
 1. Thẻ **Cookie**, chọn profile → **Nhập**.
-2. **Từ file…** hoặc **Dán**. Nhận cookie dạng JSON (của Cookie-Editor, EditThisCookie, Playwright, các trình duyệt antidetect khác) hoặc cookies.txt (Netscape). Cookie hết hạn được bỏ qua.
+2. **Từ file…** hoặc **Dán**. Nhận cookie dạng JSON (của Cookie-Editor, EditThisCookie, Playwright, các trình duyệt antidetect khác) hoặc cookies.txt (Netscape). Cookie hết hạn được bỏ qua. Cookie có hạn xa hơn 400 ngày được rút về 400 ngày, vì trình duyệt không giữ cookie lâu hơn thế.
 3. Tùy chọn **Xóa cookie cũ của các trang này trước**.
 4. Muốn nhập cùng lúc vào nhiều profile: tích **Nhập vào cả profile khác**, chọn từng profile hoặc cả nhóm.
 5. Bấm nút "Nhập N cookie".
@@ -1062,7 +1101,7 @@ Khi trợ lý hỏi bạn:
 
 - Gặp chỗ chỉ bạn biết (chọn tài khoản nào, có gửi đơn không…), trợ lý dừng lại và hỏi. Trong cuộc trò chuyện hiện khung **Trợ lý cần bạn trả lời** với câu hỏi, các nút câu trả lời gợi ý (nếu có) và ô **Câu trả lời của bạn…**. Bấm một câu gợi ý, hoặc gõ câu trả lời rồi bấm **Trả lời** (Enter); bấm **Bỏ qua** nếu không muốn trả lời. Trợ lý đọc câu trả lời rồi làm tiếp.
 - Trợ lý chờ tối đa thời gian ghi trên khung (mặc định 10 phút). Hết giờ, nó được báo là bạn không trả lời và tự quyết: làm tiếp nếu an toàn, nếu không thì dừng và nói cần gì.
-- Đang ở trang khác hoặc cửa sổ bị ẩn: ứng dụng kêu một tiếng, hiện cửa sổ lên và báo "Trợ lý AI đang hỏi bạn trong …"; bấm **Mở** để tới cuộc trò chuyện đó.
+- Đang ở trang khác hoặc cửa sổ bị ẩn: ứng dụng kêu một tiếng, hiện cửa sổ lên (kể cả khi đang ở khay hệ thống), nhấp nháy biểu tượng trên thanh tác vụ và báo "Trợ lý AI đang hỏi bạn trong …"; bấm **Mở** để tới cuộc trò chuyện đó. Chưa có thông báo của hệ điều hành.
 
 Giành quyền điều khiển profile:
 
@@ -1091,7 +1130,7 @@ Phần này dành cho người viết script. Thẻ **API**:
 
 Nối vào trình duyệt:
 
-- Playwright dùng được cho cả hai nhân, nhưng phải đúng bản Playwright mà ứng dụng ghi trong phần **Ví dụ code** (bản 1.62.x); bản khác bị từ chối.
+- Playwright dùng được cho cả hai nhân. Hãy dùng đúng bản Playwright mà ứng dụng ghi trong phần **Ví dụ code** (bản 1.62.x). Bản khác có thể vẫn nối được nhưng không được hỗ trợ: một số thao tác có thể hỏng mà không báo lỗi rõ ràng.
 - Puppeteer chỉ dùng được với profile Camouwolf (qua cổng CDP). Profile Camouwolf cũng nối được Playwright mọi bản qua CDP.
 - Ngắt kết nối thì profile vẫn mở.
 - Chuột phải profile → **Kết nối bằng code…** cho code nối riêng vào profile đó (nút **Mở cài đặt API** nếu API đang tắt).
@@ -1132,7 +1171,7 @@ Quản lý ở trang **Team** → **Phiên chia sẻ**: **Mở link chia sẻ** 
 
 ### Đồng bộ thao tác giữa các profile
 
-Thao tác trên một profile, các profile khác làm theo: cú nhấp, gõ phím, chọn, chuyển tab, đi tới link và cuộn trang.
+Thao tác trên một profile, các profile khác làm theo: cú nhấp, gõ phím, chọn, chuyển tab, đóng tab, đi tới link và cuộn trang.
 
 1. Mở ít nhất hai profile.
 2. Chuột phải một profile đang chạy → **Đồng bộ thao tác…**.
@@ -1268,7 +1307,7 @@ Mở bằng **Cài đặt** ở cuối thanh bên (Ctrl+,). Thay đổi được
 | **Khởi động và khay hệ thống** | Biểu tượng khay, thu xuống khay khi đóng, tự khởi động cùng máy |
 | **Trình duyệt mặc định** | Đặt Camou Manager làm trình duyệt mặc định |
 | **Cập nhật** | Phiên bản, kiểm tra và cài bản mới, máy chủ cập nhật |
-| **Trình duyệt và GeoIP** | Nhân mặc định, cập nhật trình duyệt và GeoIP, telemetry, Node.js, GitHub token |
+| **Trình duyệt và GeoIP** | Nhân mặc định, cập nhật trình duyệt và GeoIP, máy chủ STUN kiểm tra UDP, chạy ẩn trên màn hình ảo (Linux), telemetry, Node.js, GitHub token |
 | **Bảo vệ khi mở profile** | Chặn mở profile khi không có proxy ([mục 6](#chặn-mở-profile-khi-không-có-proxy)) |
 | **Profile, sao lưu và khôi phục** | Thùng rác, số profile mở cùng lúc, sao lưu, khôi phục |
 | **Đồng bộ** | Camou Sync ([mục 11](#11-đồng-bộ-và-team)) |
@@ -1281,6 +1320,8 @@ Trong **Trình duyệt và GeoIP**:
 - **Nhân mặc định**: nhân của profile mới.
 - **Kiểm tra bản trình duyệt mới**; **Tự tải bản mới** (tải ở nền, profile dùng bản mới từ lần mở sau); **Gỡ bản cũ sau khi cập nhật** (giữ lại bản đặt làm mặc định, các bản profile đã chọn riêng và bản đang có profile mở); **Nhận bản thử nghiệm** (bản alpha, beta có thể lỗi).
 - **Tự cập nhật GeoIP**.
+- **Máy chủ STUN để kiểm tra UDP**: xem [Kiểm tra proxy](#kiểm-tra-proxy).
+- **Chạy ẩn trên màn hình ảo** (chỉ có trên Linux, bật sẵn): profile Camouwolf mở ẩn (robot nuôi cookie, kịch bản chạy không hiện cửa sổ, API, Trợ lý AI) chạy như có cửa sổ thật trên một màn hình ảo Xvfb riêng, thay vì chế độ headless của Chromium mà trang web đôi khi nhận ra. Màn hình ảo có cỡ theo vân tay và tắt khi profile đóng. Cần gói `xvfb` (Fedora: `xorg-x11-server-Xvfb`): gói `.deb` và `.rpm` đề nghị cài kèm; với AppImage, cài tay, ví dụ `sudo apt install xvfb`. Máy chưa có Xvfb thì profile vẫn chạy headless như cũ, và **Nhật ký** ghi một cảnh báo. Profile Camoucat không cần mục này.
 - **Gửi telemetry của camoucore**: camoucore gửi thống kê sử dụng ẩn danh tới api.camoufox.com. Mặc định tắt.
 - **Đường dẫn Node.js**: để trống thì ứng dụng dùng bản Node.js đi kèm (xem [Bộ máy không khởi động](#bộ-máy-không-khởi-động)).
 - **GitHub token**: không bắt buộc; giúp tránh giới hạn 60 lần mỗi giờ khi ứng dụng xem danh sách bản phát hành trên GitHub.
@@ -1296,7 +1337,7 @@ Bản cài chính thức tự kiểm tra bản mới khi mở ứng dụng (tùy
 2. Có bản mới thì bấm **Tải và cài đặt**.
 3. Cài xong, bấm **Khởi động lại**.
 
-**Địa chỉ máy chủ cập nhật** và **Khóa công khai ký bản cập nhật**: để trống thì dùng nguồn cập nhật có sẵn trong bản cài chính thức. Bản tự build không có nguồn sẵn nên cập nhật tắt và ứng dụng báo "Chưa cấu hình máy chủ cập nhật." Khi đó, cập nhật bằng cách tải bộ cài mới và cài đè lên; dữ liệu của bạn vẫn giữ nguyên.
+**Địa chỉ máy chủ cập nhật** và **Khóa công khai ký bản cập nhật**: để trống thì dùng nguồn cập nhật có sẵn trong bản cài chính thức. Bản tự build không có nguồn sẵn nên cập nhật tắt và ứng dụng báo "Chưa cấu hình máy chủ cập nhật." Khi đó, cập nhật bằng cách tải bộ cài mới và cài đè lên; dữ liệu của bạn vẫn giữ nguyên. Nếu bạn tự nhập địa chỉ máy chủ cập nhật mà để trống khóa công khai, ứng dụng báo thiếu khóa công khai và chưa cập nhật được: nhập cả hai ô.
 
 ### Đặt làm trình duyệt mặc định
 
@@ -1310,7 +1351,7 @@ Khi bạn bấm một link, hộp thoại "Mở link bằng profile nào?" hiệ
 
 ### Két mã hóa
 
-Ứng dụng mã hóa các giá trị bí mật trước khi ghi ra đĩa: tài khoản, mật khẩu và cấu hình proxy, link đổi IP, ghi chú, mã 2FA, token API và GitHub, khóa của Trợ lý AI, khóa của tài khoản đồng bộ. Khóa của két nằm trong két của hệ điều hành: Keychain (macOS), Credential Manager (Windows), Secret Service, ví dụ GNOME Keyring (Linux). Vì vậy, chép riêng thư mục dữ liệu sang máy khác thì không đọc được các giá trị này.
+Ứng dụng mã hóa các giá trị bí mật trước khi ghi ra đĩa: tài khoản, mật khẩu và cấu hình proxy, link đổi IP, ghi chú, mã 2FA, token API và GitHub, khóa của Trợ lý AI, khóa của tài khoản đồng bộ, token bot Telegram và địa chỉ webhook dùng để báo khi lịch chạy xong. Khóa của két nằm trong két của hệ điều hành: Keychain (macOS), Credential Manager (Windows), Secret Service, ví dụ GNOME Keyring (Linux). Vì vậy, chép riêng thư mục dữ liệu sang máy khác thì không đọc được các giá trị này.
 
 **Cài đặt** → **Bảo mật**:
 
