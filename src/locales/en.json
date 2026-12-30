@@ -550,6 +550,7 @@
     },
     "errors": {
       "locked": "The profile is locked; unlock it first.",
+      "vault_needed": "The encryption vault is not open, so encrypted data cannot be read. Unlock the system's key store, then restart the app.",
       "logins_locked": "The original browser is open and holds its password file; close it and import again.",
       "logins_source": "The original browser's passwords could not be read: {{message}}",
       "logins_target": "The passwords could not be written into the new profile: {{message}}",

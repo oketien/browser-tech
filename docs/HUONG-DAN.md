@@ -1351,7 +1351,7 @@ Khi bạn bấm một link, hộp thoại "Mở link bằng profile nào?" hiệ
 
 ### Két mã hóa
 
-Ứng dụng mã hóa các giá trị bí mật trước khi ghi ra đĩa: tài khoản, mật khẩu và cấu hình proxy, link đổi IP, ghi chú, mã 2FA, token API và GitHub, khóa của Trợ lý AI, khóa của tài khoản đồng bộ, token bot Telegram và địa chỉ webhook dùng để báo khi lịch chạy xong. Khóa của két nằm trong két của hệ điều hành: Keychain (macOS), Credential Manager (Windows), Secret Service, ví dụ GNOME Keyring (Linux). Vì vậy, chép riêng thư mục dữ liệu sang máy khác thì không đọc được các giá trị này.
+Ứng dụng mã hóa các giá trị bí mật trước khi ghi ra đĩa: tài khoản, mật khẩu và cấu hình proxy, link đổi IP, ghi chú, mã 2FA, token API và GitHub, khóa của Trợ lý AI, khóa của tài khoản đồng bộ, token bot Telegram và địa chỉ webhook dùng để báo khi lịch chạy xong, giá trị biến và chữ gõ vào ô trong kịch bản, lịch sử trò chuyện với Trợ lý AI. Khóa của két nằm trong két của hệ điều hành: Keychain (macOS), Credential Manager (Windows), Secret Service, ví dụ GNOME Keyring (Linux). Vì vậy, chép riêng thư mục dữ liệu sang máy khác thì không đọc được các giá trị này.
 
 **Cài đặt** → **Bảo mật**:
 

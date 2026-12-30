@@ -30,6 +30,8 @@ const S = {
   openaiKey: `sk-proj-${rnd(20)}`,
   totpSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
   notes: `private note ${rnd()}`,
+  recipeVariable: `Rv-${rnd()}`,
+  recipeTyped: `Rt-${rnd()}`,
 };
 const telegramToken = `123456789:AA${crypto.randomBytes(24).toString("base64url").slice(0, 33)}`;
 const PROXY_USER = "proxyuser";
@@ -149,6 +151,17 @@ describe("security (89-91)", { timeout: 900_000 }, () => {
       await app.invoke("task_save", {
         task: { name: "Notify task", kind: "agent", enabled: false, agent: { prompt: "Say hi" }, schedule: { kind: "manual" }, notify: { kind: "telegram", token: telegramToken, chatId: "42" } },
       });
+      // A recipe: a variable's value and the text a step types are sealed.
+      const recipe = await app.invoke("recipe_save", {
+        recipe: {
+          name: "Login recipe",
+          variables: [{ name: "pw", value: S.recipeVariable, secret: true }],
+          steps: [
+            { action: "navigate", url: "https://shop.example/login" },
+            { action: "fill", selector: "#password", value: S.recipeTyped },
+          ],
+        },
+      });
 
       const vault = await app.invoke("vault_status");
       assert.deepEqual([vault.health, vault.store, vault.portable, vault.lostValues], ["ready", "file", true, 0], "the vault is open, its key in vault.key");
@@ -181,6 +194,10 @@ describe("security (89-91)", { timeout: 900_000 }, () => {
       assert.equal(p.proxy.password, S.profileProxyPassword, "the profile's proxy password opens after a restart");
       assert.equal(p.notes, S.notes, "the notes open after a restart");
       assert.equal((await app.invoke("profiles_totp_codes", { id: profile.id })).length ?? 1, 1, "the 2FA entry still gives codes");
+      const r = (await app.invoke("recipes_list")).find((x) => x.id === recipe.id);
+      assert.equal(r.variables[0].value, S.recipeVariable, "the recipe's variable opens after a restart");
+      assert.equal(r.steps[1].value, S.recipeTyped, "the text a step types opens after a restart");
+      assert.equal(r.steps[0].url, "https://shop.example/login", "the address stays as it was");
     } catch (e) {
       throw new Error(`${e.message}\n${app.logs(3000)}`);
     }

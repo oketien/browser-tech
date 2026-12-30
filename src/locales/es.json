@@ -553,6 +553,7 @@
     },
     "errors": {
       "locked": "El perfil está bloqueado; desbloquéelo primero.",
+      "vault_needed": "La bóveda de cifrado no está abierta, así que no se pueden leer los datos cifrados. Desbloquea el almacén de claves del sistema y reinicia la aplicación.",
       "logins_locked": "El navegador original está abierto y bloquea su archivo de contraseñas; ciérrelo e importe de nuevo.",
       "logins_source": "No se pudieron leer las contraseñas del navegador original: {{message}}",
       "logins_target": "No se pudieron escribir las contraseñas en el nuevo perfil: {{message}}",

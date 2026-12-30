@@ -263,7 +263,7 @@ Chưa kiểm được bằng máy: kéo thả (profile vào nhóm, đổi thứ 
      - Chưa thử két trên Windows (Credential Manager, icacls cho bản portable) và macOS (Keychain).
      - Khi khóa nằm trong vault.key (bản portable, máy không có két) thì kém an toàn hơn: khóa nằm cạnh dữ liệu, chỉ được bảo vệ bằng quyền file.
      - api.json vẫn để chữ thường có chủ đích (SDK cần đọc token); chỉ chủ đọc được.
-     - Công thức tự động hóa và lịch sử trò chuyện với AI chưa mã hóa.
+     - (XONG 30/12/2026) Công thức tự động hóa và lịch sử trò chuyện với AI chưa mã hóa. Công thức: giá trị biến, chữ bước gõ hay chọn (value, values) và chữ bước kiểm tra (text) được mã hóa trong recipes.json, kể cả trong sao lưu; công thức còn giá trị chưa mở được (két chưa mở) không chạy. Trò chuyện AI: mã hóa nguyên file agent/chats/<id>.json. File cũ đọc được và được mã hóa lại khi mở ứng dụng.
      - Khi máy tải nặng, engine có thể mất 50–90 giây mới sẵn sàng (chờ đọc module từ đĩa, không do nhóm K); nên xem lại thời gian chờ engine khi đóng gói.
 
 ## L. Đóng gói, kiểm thử, phát hành

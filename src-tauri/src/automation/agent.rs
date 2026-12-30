@@ -5,8 +5,9 @@
 //!
 //! Keys live in <data>/agent/settings.json, readable by this user only, never
 //! sent to the window whole, and not part of backups. A chat is kept in
-//! <data>/agent/chats/<id>.json: the provider's message list (only ever added
-//! to) and a log for the window, built live from the engine's events.
+//! <data>/agent/chats/<id>.json, sealed whole with the vault: the provider's
+//! message list (only ever added to) and a log for the window, built live
+//! from the engine's events.
 //!
 //! The user stays in the loop (handoff.rs): the agent asks them things and
 //! they take its profiles over; the log keeps both.
@@ -319,7 +320,12 @@ fn load_index() {
         continue;
       }
       // Only the head is needed; a chat with screenshots can be large.
-      if let Ok(c) = std::fs::read(&p).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Chat>(&b).map_err(|_| ())) {
+      let Ok(bytes) = std::fs::read(&p) else { continue };
+      if let Some(c) = open_chat(&bytes) {
+        // A chat from before chats were sealed: sealed now.
+        if !crate::vault::is_sealed_file(&bytes) && crate::vault::ready() {
+          let _ = paths::write_atomic(&p, &crate::vault::seal_file(&bytes));
+        }
         let mut info = ChatInfo::from(&c);
         if info.state == "running" {
           info.state = "idle".into();
@@ -347,9 +353,16 @@ fn emit_chat(id: &str, payload: Value) {
   }
 }
 
+/// A chat file: sealed whole (vault.rs), or plain from before chats were.
+fn open_chat(bytes: &[u8]) -> Option<Chat> {
+  crate::vault::open_file(bytes).and_then(|b| serde_json::from_slice::<Chat>(&b).ok())
+}
+
 fn store(c: &Chat) -> Result<()> {
   std::fs::create_dir_all(chats_dir())?;
-  paths::write_atomic(&chat_file(&c.id), &serde_json::to_vec(c)?)?;
+  // What was said, typed and seen in pages is sealed like the app's other
+  // secrets; written plain only while the vault has no key.
+  paths::write_atomic(&chat_file(&c.id), &crate::vault::seal_file(&serde_json::to_vec(c)?))?;
   load_index();
   let mut idx = INDEX.lock();
   idx.retain(|i| i.id != c.id);
@@ -366,7 +379,8 @@ fn read(id: &str) -> Result<Chat> {
     return Ok(c.clone());
   }
   let bytes = std::fs::read(chat_file(id)).map_err(|_| coded("not_found", "no such chat"))?;
-  let mut c: Chat = serde_json::from_slice(&bytes)?;
+  let plain = crate::vault::open_file(&bytes).ok_or_else(|| coded("vault_needed", "this chat is sealed and the encryption vault is not open"))?;
+  let mut c: Chat = serde_json::from_slice(&plain)?;
   if c.state == "running" {
     // The app closed while it worked.
     c.state = "idle".into();
@@ -961,6 +975,23 @@ pub async fn test_notice(mut n: Notify) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn chats_are_sealed_whole_and_old_plain_ones_still_open() {
+    crate::vault::init_for_tests();
+    let c = Chat { id: "c1".into(), title: "Mật khẩu shop là hunter2".into(), ..Default::default() };
+    let plain = serde_json::to_vec(&c).unwrap();
+    let sealed = crate::vault::seal_file(&plain);
+    assert!(crate::vault::is_sealed_file(&sealed));
+    assert!(!String::from_utf8_lossy(&sealed).contains("hunter2"));
+    assert_eq!(open_chat(&sealed).unwrap().title, c.title);
+    assert!(!crate::vault::is_sealed_file(&plain));
+    assert_eq!(open_chat(&plain).unwrap().title, c.title);
+    let mut broken = sealed.clone();
+    let last = broken.len() - 1;
+    broken[last] ^= 1;
+    assert!(open_chat(&broken).is_none());
+  }
 
   #[test]
   fn notices_per_service() {

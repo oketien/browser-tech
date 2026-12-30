@@ -553,6 +553,7 @@
     },
     "errors": {
       "locked": "Le profil est verrouillé ; déverrouillez-le d'abord.",
+      "vault_needed": "Le coffre de chiffrement n'est pas ouvert : les données chiffrées ne peuvent pas être lues. Déverrouillez le trousseau du système, puis redémarrez l'application.",
       "logins_locked": "Le navigateur d'origine est ouvert et bloque son fichier de mots de passe ; fermez-le et relancez l'importation.",
       "logins_source": "Les mots de passe du navigateur d'origine n'ont pas pu être lus : {{message}}",
       "logins_target": "Les mots de passe n'ont pas pu être écrits dans le nouveau profil : {{message}}",

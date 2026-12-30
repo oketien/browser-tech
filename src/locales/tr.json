@@ -550,6 +550,7 @@
     },
     "errors": {
       "locked": "Profil kilitli; önce kilidini açın.",
+      "vault_needed": "Şifreleme kasası açık değil, bu yüzden şifreli veriler okunamıyor. Sistemin anahtar deposunun kilidini açın, ardından uygulamayı yeniden başlatın.",
       "logins_locked": "Kaynak tarayıcı açık ve parola dosyasını kullanıyor; kapatıp yeniden içe aktarın.",
       "logins_source": "Kaynak tarayıcının parolaları okunamadı: {{message}}",
       "logins_target": "Parolalar yeni profile yazılamadı: {{message}}",

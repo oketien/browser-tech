@@ -95,8 +95,18 @@ fn file() -> PathBuf {
   paths::get().root.join("recipes.json")
 }
 
+/// What a recipe may hold that is private, kept sealed in the file (vault.rs):
+/// the variables' values, and what a step types, picks or looks for (a
+/// password typed while recording, say). Selectors and addresses stay plain.
+pub(crate) const SECRET_FIELDS: &[&str] = &[
+  "recipes.*.variables.*.value",
+  "recipes.*.steps.*.value",
+  "recipes.*.steps.*.values.*",
+  "recipes.*.steps.*.text",
+];
+
 fn save_all(r: &Recipes) -> Result<()> {
-  paths::write_atomic(&file(), &serde_json::to_vec_pretty(r)?)?;
+  paths::write_atomic(&file(), &crate::vault::to_vec_sealed(r, SECRET_FIELDS)?)?;
   Ok(())
 }
 
@@ -109,11 +119,28 @@ fn emit() {
 
 pub fn init() {
   if let Ok(bytes) = std::fs::read(file()) {
-    match serde_json::from_slice::<Recipes>(&bytes) {
-      Ok(r) => *RECIPES.lock() = r,
+    match crate::vault::from_slice_sealed::<Recipes>(&bytes, SECRET_FIELDS) {
+      Ok((r, found)) => {
+        // A file from before recipes were sealed: sealed now.
+        let reseal = found.plain > 0 && crate::vault::ready();
+        if reseal {
+          let _ = save_all(&r);
+        }
+        *RECIPES.lock() = r;
+      }
       Err(e) => tracing::warn!("recipes.json is unreadable: {e}"),
     }
   }
+}
+
+/// A recipe whose private values are still sealed (the vault had no key when
+/// they were read) would type the sealed text: it does not run.
+pub fn check_open(r: &Recipe) -> Result<()> {
+  let doc = json!({ "recipes": [r] });
+  if crate::vault::count_sealed(&doc, SECRET_FIELDS) > 0 {
+    return Err(coded("vault_needed", "the encryption vault is not open, so this recipe's private values cannot be read"));
+  }
+  Ok(())
 }
 
 fn valid_var_name(n: &str) -> bool {
@@ -402,6 +429,46 @@ pub fn sync_apply(upserts: Vec<Value>, removes: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn private_values_are_sealed_in_the_file() {
+    crate::vault::init_for_tests();
+    let r = Recipe {
+      id: "rc1".into(),
+      name: "Đăng nhập".into(),
+      variables: vec![Variable { name: "pw".into(), value: "hunter2".into(), secret: true, ..Default::default() }],
+      steps: vec![
+        json!({ "action": "navigate", "url": "https://shop.example/login" }),
+        json!({ "action": "fill", "selector": "#password", "value": "S3cretTyped" }),
+        json!({ "action": "select", "selector": "#plan", "values": ["gold-plan"] }),
+        json!({ "action": "assertText", "selector": "h1", "text": "Xin chào Lan" }),
+      ],
+      ..Default::default()
+    };
+    let all = Recipes { recipes: vec![r.clone()] };
+    let bytes = crate::vault::to_vec_sealed(&all, SECRET_FIELDS).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    for private in ["hunter2", "S3cretTyped", "gold-plan", "Xin chào Lan"] {
+      assert!(!text.contains(private), "{private} sealed: {text}");
+    }
+    for plain in ["Đăng nhập", "#password", "https://shop.example/login", "\"pw\""] {
+      assert!(text.contains(plain), "{plain} stays readable: {text}");
+    }
+    let (back, found) = crate::vault::from_slice_sealed::<Recipes>(&bytes, SECRET_FIELDS).unwrap();
+    assert_eq!(found.plain, 0);
+    assert_eq!(back.recipes[0].variables, r.variables);
+    assert_eq!(back.recipes[0].steps, r.steps);
+    assert!(check_open(&back.recipes[0]).is_ok());
+    // A file from before: read as it is, its values counted as plain (sealed by init).
+    let old = serde_json::to_vec(&all).unwrap();
+    let (back, found) = crate::vault::from_slice_sealed::<Recipes>(&old, SECRET_FIELDS).unwrap();
+    assert_eq!((back.recipes[0].steps[1]["value"].as_str(), found.plain), (Some("S3cretTyped"), 4));
+    // A value the vault could not open (no key then) stays sealed: the recipe does not run.
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut locked = r.clone();
+    locked.steps[1]["value"] = doc["recipes"][0]["steps"][1]["value"].clone();
+    assert!(check_open(&locked).unwrap_err().to_string().contains("vault"));
+  }
 
   #[test]
   fn recipes_are_checked() {

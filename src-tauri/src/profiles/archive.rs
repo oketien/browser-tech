@@ -305,7 +305,7 @@ const COLLECTIONS: &[Collection] = &[
     key: "recipes",
     file: "recipes.json",
     list: Some("recipes"),
-    secrets: no_secrets,
+    secrets: || crate::automation::recipes::SECRET_FIELDS,
     files: no_files,
     folder: None,
     reload: || {

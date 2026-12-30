@@ -279,6 +279,7 @@ fn budget(recipe: &Recipe, req: &RunRequest) -> Duration {
 /// Starts a run in the background and returns its id.
 pub fn start(req: RunRequest) -> Result<String> {
   let recipe = recipes::find(&req.recipe_id)?;
+  recipes::check_open(&recipe)?;
   if recipe.steps.is_empty() {
     return Err(coded("bad_request", "the recipe has no steps"));
   }

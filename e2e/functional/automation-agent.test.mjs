@@ -382,6 +382,14 @@ describe("MCP and the built-in AI agent (PLAN 80-81)", { timeout: 3_600_000 }, (
     await app.invoke("agent_send", { id, text: "UI-CHECK: and now?" });
     const after = await chatDone(id);
     assert.match(after.result, /UI-CHECK: I found 1 matching profile/);
+    // The chat is sealed on disk (the vault), and reads back whole.
+    const file = path.join(app.data, "agent", "chats", `${id}.json`);
+    const disk = fs.readFileSync(file);
+    for (const said of ["SLOW: take your time", "UI-CHECK: and now?", "I found 1 matching profile"]) {
+      assert.equal(disk.includes(said), false, `"${said}" is not in the chat file as plain text`);
+    }
+    assert.ok((await app.invoke("agent_chats")).some((c) => c.id === id), "the chat is listed");
+    assert.equal((await app.invoke("agent_chat_get", { id })).log.some((e) => e.text === "UI-CHECK: and now?"), true, "and opens");
   });
 
   test("Stop ends the agent promptly while a tool is running", T, async () => {

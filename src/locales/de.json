@@ -550,6 +550,7 @@
     },
     "errors": {
       "locked": "Das Profil ist gesperrt; entsperren Sie es zuerst.",
+      "vault_needed": "Der Verschlüsselungstresor ist nicht geöffnet, daher können verschlüsselte Daten nicht gelesen werden. Entsperren Sie den Schlüsselspeicher des Systems und starten Sie die App neu.",
       "logins_locked": "Der Ursprungsbrowser ist geöffnet und blockiert seine Passwortdatei; schließen Sie ihn und importieren Sie erneut.",
       "logins_source": "Die Passwörter des Ursprungsbrowsers konnten nicht gelesen werden: {{message}}",
       "logins_target": "Die Passwörter konnten nicht in das neue Profil geschrieben werden: {{message}}",

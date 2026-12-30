@@ -524,6 +524,11 @@ pub fn seal_file(plain: &[u8]) -> Vec<u8> {
   }
 }
 
+/// Whether `bytes` were written by `seal_file` with a key (not plain).
+pub fn is_sealed_file(bytes: &[u8]) -> bool {
+  bytes.starts_with(FILE_MAGIC.as_slice())
+}
+
 /// The plain bytes of a file from `seal_file`, or of a plain one.
 pub fn open_file(bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
   let Some(body) = bytes.strip_prefix(FILE_MAGIC.as_slice()) else { return Some(Zeroizing::new(bytes.to_vec())) };

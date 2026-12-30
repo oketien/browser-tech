@@ -545,6 +545,7 @@
     },
     "errors": {
       "locked": "Profile đang khóa, hãy mở khóa trước.",
+      "vault_needed": "Két mã hóa chưa mở nên chưa đọc được dữ liệu đã mã hóa. Hãy mở khóa két của hệ thống rồi khởi động lại ứng dụng.",
       "logins_locked": "Trình duyệt gốc đang mở và giữ file mật khẩu; hãy đóng nó rồi nhập lại.",
       "logins_source": "Không đọc được mật khẩu của trình duyệt gốc: {{message}}",
       "logins_target": "Không ghi được mật khẩu vào profile mới: {{message}}",

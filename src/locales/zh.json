@@ -547,6 +547,7 @@
     },
     "errors": {
       "locked": "环境已锁定，请先解锁。",
+      "vault_needed": "加密保险库未打开，无法读取加密数据。请解锁系统的密钥存储，然后重新启动应用。",
       "logins_locked": "原浏览器正在运行并占用了其密码文件；请关闭后重新导入。",
       "logins_source": "无法读取原浏览器的密码：{{message}}",
       "logins_target": "无法将密码写入新环境：{{message}}",

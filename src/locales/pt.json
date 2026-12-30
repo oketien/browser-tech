@@ -553,6 +553,7 @@
     },
     "errors": {
       "locked": "O perfil está bloqueado; desbloqueie-o primeiro.",
+      "vault_needed": "O cofre de criptografia não está aberto, então os dados criptografados não podem ser lidos. Desbloqueie o armazenamento de chaves do sistema e reinicie o app.",
       "logins_locked": "O navegador original está aberto e mantém o arquivo de senhas em uso; feche-o e importe novamente.",
       "logins_source": "Não foi possível ler as senhas do navegador original: {{message}}",
       "logins_target": "Não foi possível gravar as senhas no novo perfil: {{message}}",
