@@ -223,6 +223,7 @@ describe("security (89-91)", { timeout: 900_000 }, () => {
   it("hides the secrets the vault knows wherever they turn up in the log, the console and a bug report (90)", { timeout: 120_000 }, async () => {
     const known = { ...S, apiToken: app.apiToken };
     delete known.notes; // notes are sealed but, being ordinary words, not hidden from the log
+    delete known.recipeTyped; // so is what a recipe step types (a secret variable's value is hidden)
     delete known.vlessId; // a tunnel link is hidden by its form (vless://…@), checked below
     const mark = `secrets-line-${Date.now()}`;
     await app.invoke("log_from_frontend", { level: "error", message: `${mark} ${Object.values(known).join(" | ")}` });

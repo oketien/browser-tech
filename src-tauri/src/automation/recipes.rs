@@ -106,8 +106,17 @@ pub(crate) const SECRET_FIELDS: &[&str] = &[
 ];
 
 fn save_all(r: &Recipes) -> Result<()> {
+  hide_secrets(r);
   paths::write_atomic(&file(), &crate::vault::to_vec_sealed(r, SECRET_FIELDS)?)?;
   Ok(())
+}
+
+/// The values of variables marked secret are hidden wherever they turn up in
+/// the log. What steps type stays visible there: often ordinary words.
+fn hide_secrets(r: &Recipes) {
+  for v in r.recipes.iter().flat_map(|x| &x.variables).filter(|v| v.secret) {
+    crate::logging::hide(&v.value);
+  }
 }
 
 fn emit() {
@@ -126,6 +135,7 @@ pub fn init() {
         if reseal {
           let _ = save_all(&r);
         }
+        hide_secrets(&r);
         *RECIPES.lock() = r;
       }
       Err(e) => tracing::warn!("recipes.json is unreadable: {e}"),

@@ -68,7 +68,7 @@ Lớp này trả lời câu hỏi "dùng thật có chạy không": ứng dụng
 
 Mỗi file test tự dựng một "hộp cát" bằng `e2e/functional/harness.mjs`: màn hình Xvfb riêng (từ :120, không bao giờ :99), phiên D-Bus riêng, HOME, XDG và thư mục runtime riêng, bản app chạy cầm tay trong `~/.cache/camou-func/<tên>-*`, cổng tự chọn, API cục bộ bật sẵn kèm mã khóa. Biến `WAYLAND_DISPLAY` bị bỏ để không cửa sổ nào hiện lên màn hình thật. Xong thì tắt hết tiến trình và xóa thư mục. Tối đa `FUNC_SLOTS` (mặc định 5) app chạy cùng lúc trên cả máy.
 
-Trình duyệt không được tải lại cho từng test: đặt sẵn các thư mục `browsers/`, `tools/` (và `geoip/` nếu có) của một bản cài vào `FUNC_SEED` (mặc định `~/.cache/camou-func/seed`), test sẽ hard-link chúng vào từng hộp cát. Cách dễ nhất là mở app, tải Camoucat và Camouwolf ở trang Trình duyệt, rồi chép (`cp -al`) hai thư mục đó từ thư mục dữ liệu của app.
+Trình duyệt không được tải lại cho từng test: đặt sẵn các thư mục `browsers/`, `tools/` (và `geoip/` nếu có) của một bản cài vào `FUNC_SEED` (mặc định `~/.cache/camou-func/seed`), test sẽ hard-link chúng vào từng hộp cát. Cách dễ nhất là mở app, tải Camoucat và Camouwolf ở trang Trình duyệt, rồi chép (`cp -al`) hai thư mục đó từ thư mục dữ liệu của app. Nên đặt thêm `camouwolf-addons/` (extension mặc định uBlock Origin Lite mà camoucore tải ở lần mở Camouwolf đầu tiên, khoảng 9 MB): chép thư mục `cache/engine/camouwolf/addons` từ dữ liệu của app sau một lần mở Camouwolf. Thiếu nó thì mỗi hộp cát tự tải lại, và mạng chậm có thể làm lần mở đầu quá 180 giây.
 
 ```sh
 npm run build --prefix engine

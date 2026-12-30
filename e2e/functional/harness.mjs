@@ -189,7 +189,8 @@ process.once("exit", stopAllNow);
 /**
  * Start the app in a new sandbox. Options:
  * - name: a label for the folder
- * - seed: hard-link FUNC_SEED's browsers/tools/geoip into the data folder (default true)
+ * - seed: hard-link FUNC_SEED's browsers/tools/geoip into the data folder, and
+ *   copy its camouwolf-addons (default true)
  * - settings: merged into settings.json before the first start
  * - env: more environment for the app
  */
@@ -235,6 +236,12 @@ export class App {
         const from = path.join(seedDir, part);
         if (fs.existsSync(from)) linkTree(from, path.join(this.data, part));
       }
+      // Camouwolf's default addons (uBlock Origin Lite), which camoucore
+      // otherwise downloads at the first Camouwolf launch of every app: a
+      // slow network made that launch outlast its 180 s. Copied, as camoucore
+      // replaces the folder when the pin changes.
+      const addons = path.join(seedDir, "camouwolf-addons");
+      if (fs.existsSync(addons)) fs.cpSync(addons, path.join(this.data, "cache", "engine", "camouwolf", "addons"), { recursive: true });
     }
     this.apiPort = await freePort();
     this.apiToken = crypto.randomBytes(16).toString("hex");

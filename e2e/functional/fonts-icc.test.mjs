@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { startApp, webServer } from "./harness.mjs";
-import { hostFonts, launchConfig, probe, probeRoutes, startAppRetry } from "./fingerprint-helpers.mjs";
+import { hostFonts, launchConfig, probe, probeRoutes, record, startAppRetry } from "./fingerprint-helpers.mjs";
 
 const require = createRequire(import.meta.url);
 let app;
@@ -60,6 +60,8 @@ describe("fonts camoucat", () => {
     const probeFonts = [...c.extra, ...HOST_ONLY, ...c.drawnSome];
     c.plain = await visit(plain.id, "plain2", probeFonts);
     const added = await mk({ fonts: [...c.extra, ...HOST_ONLY] });
+    // Each profile draws its own list: the added one's, as kept.
+    c.addedOwn = record(app, added.id)["$identity"]?.config?.fonts ?? [];
     const only = await mk({ fonts: c.extra.slice(0, 2), customFontsOnly: true });
     c.added = await visit(added.id, "added", probeFonts);
     c.only = await visit(only.id, "only", probeFonts);
@@ -76,7 +78,9 @@ describe("fonts camoucat", () => {
     assert.deepEqual(c.drawnSome.filter((f) => !c.added.fonts[f]), [], "the drawn fonts stay");
     assert.deepEqual(HOST_ONLY.filter((f) => c.added.fonts[f]), [], "no font of this computer");
     const list = c.added.config?.config?.fonts ?? [];
-    assert.ok(list.length >= (c.plain.config?.config?.fonts ?? []).length + c.extra.length, `the drawn list kept: ${list.length}`);
+    assert.ok(c.addedOwn.length > 20, `the profile's own list: ${c.addedOwn.length}`);
+    assert.deepEqual(c.addedOwn.filter((f) => !list.includes(f)), [], "the profile's own list is kept");
+    assert.deepEqual(c.extra.filter((f) => !list.includes(f)), [], "the added fonts are on it");
   });
 
   it("only these fonts: the page finds those alone", () => {
