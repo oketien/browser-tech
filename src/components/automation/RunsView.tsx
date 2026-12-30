@@ -12,7 +12,7 @@ import { errorText, formatDateTime } from "@/lib/profiles";
 import { type ProfileRun, recipesApi, type Run } from "@/lib/recipes";
 import { useApp } from "@/lib/store";
 
-const STATE_COLOR: Record<string, string> = { waiting: "#64748b", opening: "#0ea5e9", running: "#6d5efc", closing: "#64748b", done: "#10b981" };
+const STATE_COLOR: Record<string, string> = { waiting: "#64748b", opening: "#0ea5e9", running: "#2563eb", closing: "#64748b", done: "#10b981" };
 
 export function RunsView({ onOpenTable }: { onOpenTable: (name: string) => void }) {
   const { t } = useTranslation();
@@ -95,7 +95,7 @@ export function RunsView({ onOpenTable }: { onOpenTable: (name: string) => void 
                   </div>
                 </div>
                 {r.state === "running" ? (
-                  <Badge color="#6d5efc">{t("automation.runs.progress", { done, total: r.profiles.length })}</Badge>
+                  <Badge color="#2563eb">{t("automation.runs.progress", { done, total: r.profiles.length })}</Badge>
                 ) : (
                   <span className="text-xs whitespace-nowrap">
                     <span className="text-success">{t("automation.runs.okCount", { count: r.ok })}</span>

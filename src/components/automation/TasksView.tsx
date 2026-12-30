@@ -125,7 +125,7 @@ export function TasksView({ prefill, onPrefillUsed, onShowRuns, onShowChats }: {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-semibold">{task.name}</span>
-                    {task.runningRun && <Badge color="#6d5efc">{t("automation.tasks.running")}</Badge>}
+                    {task.runningRun && <Badge color="#2563eb">{t("automation.tasks.running")}</Badge>}
                     {task.notify.kind && (
                       <span title={t("automation.notify.on", { kind: t(`automation.notify.kind_${task.notify.kind}`) })}>
                         <Bell size={12} className="text-muted" />

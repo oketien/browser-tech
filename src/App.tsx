@@ -35,7 +35,7 @@ import { recordingShortcut, ShortcutsPage } from "@/pages/ShortcutsPage";
 
 function useTheme() {
   const theme = useApp((s) => s.settings?.theme ?? "system");
-  const accent = useApp((s) => s.settings?.accentColor ?? "#6d5efc");
+  const accent = useApp((s) => s.settings?.accentColor ?? "#2563eb");
   const scale = useApp((s) => s.settings?.uiScale ?? 1);
   const setDark = useApp((s) => s.setDark);
   useEffect(() => {

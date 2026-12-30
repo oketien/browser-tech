@@ -109,7 +109,7 @@ export function RobotView() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-semibold">{task.name}</span>
-                    {running && <Badge color="#6d5efc">{t("cookies.robot.runningCount", { done, total: states.length })}</Badge>}
+                    {running && <Badge color="#2563eb">{t("cookies.robot.runningCount", { done, total: states.length })}</Badge>}
                   </div>
                   <div className="mt-0.5 text-xs text-muted">
                     {schedText(task.schedule)} · {t("cookies.robot.targets", { count: targetCount })} · {t("cookies.robot.sites", { count: task.urls.length })} ·{" "}
@@ -139,7 +139,7 @@ export function RobotView() {
                     return (
                       <div key={pid} className="flex items-center gap-2 text-xs">
                         <span className="w-40 truncate">{profiles[pid]?.name ?? pid}</span>
-                        <Badge color={st === "done" ? "#10b981" : st === "browsing" ? "#6d5efc" : "#64748b"}>{t(`cookies.robot.state.${st}`)}</Badge>
+                        <Badge color={st === "done" ? "#10b981" : st === "browsing" ? "#2563eb" : "#64748b"}>{t(`cookies.robot.state.${st}`)}</Badge>
                         {st === "browsing" && pr && (
                           <span className="min-w-0 flex-1 truncate text-muted">
                             {pr.done + 1}/{pr.total} · {pr.url}

@@ -4,7 +4,7 @@
 
 /* Runtime colours: the accent comes from settings, the rest from the theme. */
 :root {
-  --accent: #6d5efc;
+  --accent: #2563eb;
   --bg: #f6f6f9;
   --panel: #ffffff;
   --panel-2: #f0f0f5;

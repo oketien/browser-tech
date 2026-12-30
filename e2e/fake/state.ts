@@ -56,7 +56,7 @@ export function defaultSettings(): Settings {
   return {
     language: "vi",
     theme: "system",
-    accentColor: "#6d5efc",
+    accentColor: "#2563eb",
     uiScale: 1,
     soundEnabled: false,
     soundVolume: 0.5,

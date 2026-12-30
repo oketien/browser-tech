@@ -118,7 +118,7 @@ impl Default for Settings {
     Self {
       language: "vi".into(),
       theme: Theme::System,
-      accent_color: "#6d5efc".into(),
+      accent_color: DEFAULT_ACCENT.into(),
       ui_scale: 1.0,
       sound_enabled: true,
       sound_volume: 0.5,
@@ -195,13 +195,22 @@ fn is_hex_color(s: &str) -> bool {
   s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The accent a new install starts with.
+const DEFAULT_ACCENT: &str = "#2563eb";
+/// The earlier default (purple). A file that still holds it never had an
+/// accent picked, as the settings page no longer offers it: it takes the new one.
+const OLD_DEFAULT_ACCENT: &str = "#6d5efc";
+
 pub fn load() -> Settings {
   let path = &paths::get().settings_file;
   let mut reseal = false;
   let settings = match std::fs::read(path) {
     Ok(bytes) => match crate::vault::from_slice_sealed::<Settings>(&bytes, SECRET_FIELDS) {
-      Ok((s, found)) => {
+      Ok((mut s, found)) => {
         reseal = found.plain > 0 && crate::vault::ready();
+        if s.accent_color.eq_ignore_ascii_case(OLD_DEFAULT_ACCENT) {
+          s.accent_color = DEFAULT_ACCENT.into();
+        }
         s
       }
       Err(err) => {
@@ -338,7 +347,7 @@ mod tests {
     .sanitized();
     assert_eq!(s.language, "vi");
     assert_eq!(s.ui_scale, 1.4);
-    assert_eq!(s.accent_color, "#6d5efc");
+    assert_eq!(s.accent_color, DEFAULT_ACCENT);
   }
 
   #[test]

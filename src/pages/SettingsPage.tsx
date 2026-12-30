@@ -14,7 +14,7 @@ import { LANGUAGES } from "@/lib/languages";
 import { useApp } from "@/lib/store";
 import { platform } from "@/lib/platform";
 
-const ACCENTS = ["#6d5efc", "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"];
+const ACCENTS = ["#2563eb", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#64748b"];
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
