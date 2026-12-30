@@ -9,6 +9,7 @@ test.use({
     profiles: [
       { id: "p1", name: "Firefox một", engine: "camoucat" },
       { id: "p2", name: "Chrome một", engine: "camouwolf" },
+      { id: "p3", name: "Firefox hai", engine: "camoucat", fingerprintOptions: { overrides: { fonts: ["Arial"] } } },
     ],
   },
 });
@@ -127,6 +128,18 @@ test("saves added fonts and only-these-fonts (Camoucat)", async ({ page, fake })
   await dialog.getByRole("button", { name: "Lưu", exact: true }).click();
   const [call] = await fake.calls("profiles_update");
   expect(call.args).toMatchObject({ id: "p1", patch: { fingerprintOptions: { fonts: ["Bahnschrift", "Cambria"], customFontsOnly: true } } });
+});
+
+test("a Camoucat profile has one fonts field, and the replacing override only when it holds one", async ({ page }) => {
+  await openApp(page);
+  // The override's row shows its key, "fonts", under the label.
+  let dialog = await fingerprintTab(page, "Firefox một");
+  await expect(dialog.getByRole("textbox", { name: "Font thêm" })).toHaveCount(1);
+  await expect(dialog.getByText("fonts", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  dialog = await fingerprintTab(page, "Firefox hai");
+  await expect(dialog.getByText("fonts", { exact: true })).toHaveCount(1);
 });
 
 test("Camouwolf offers neither added fonts nor a display profile", async ({ page }) => {

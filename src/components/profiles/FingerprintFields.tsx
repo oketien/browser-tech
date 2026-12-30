@@ -185,7 +185,11 @@ export function FingerprintFields({
   const setOverride = (key: string, v: unknown) => {
     set({ overrides: { ...(fo.overrides ?? {}), [key]: v === undefined ? null : v } });
   };
-  const fieldList = FIELDS.filter((f) => props.size === 0 || props.has(f.key));
+  // Camoucat has its own fonts field above (added to the list, or only these);
+  // the override, which replaces the list, shows only on a profile that has one.
+  const fieldList = FIELDS.filter(
+    (f) => (props.size === 0 || props.has(f.key)) && !(isCat && f.key === "fonts" && overrides.fonts === undefined),
+  );
   const known = new Set(FIELDS.map((f) => f.key));
   const extra = Object.fromEntries(Object.entries(overrides).filter(([k]) => !known.has(k)));
   const [rawText, setRawText] = useState(() => (Object.keys(extra).length ? JSON.stringify(extra, null, 2) : ""));
